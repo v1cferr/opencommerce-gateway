@@ -1,0 +1,7 @@
+# Security policy
+
+Pre-alpha research software; no supported production release yet. Do not use for financial transactions or rely on it as the sole source for purchasing decisions.
+
+Report vulnerabilities privately through GitHub private vulnerability reporting if enabled, or contact the maintainer privately. Do not post secrets or exploit details in public issues.
+
+Threats: prompt injection, SSRF/DNS rebinding, malicious MCP providers, credential leakage, incorrect prices/variants, resource exhaustion and future duplicate payments. Use localhost binding by default, explicit authentication for remote access, bounded requests, restricted browser workers, secret redaction and data minimization. Do not place provider credentials in source control. Payment functionality is disabled and outside MVP.
