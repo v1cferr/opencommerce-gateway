@@ -1,0 +1,78 @@
+# Development
+
+## Prerequisites
+
+- Docker with Compose v2.
+- Either Nix with flakes (recommended: `nix develop` provides Go 1.27,
+  golangci-lint, goose, sqlc, govulncheck, gitleaks, syft, markdownlint
+  and psql at pinned versions) or the same tools installed by hand at the
+  versions in `flake.lock` and `.github/workflows/ci.yml`.
+
+## Run the local testbed
+
+```sh
+# One-time: generate the two database passwords (git-ignored).
+mkdir -p -m 700 secrets
+for f in ocg_postgres_admin_password ocg_db_password; do
+  [ -s "secrets/$f" ] || (umask 022; openssl rand -hex 24 > "secrets/$f")
+done
+
+docker compose up -d --build --wait
+curl -s http://127.0.0.1:8080/healthz   # {"status":"ok"}
+curl -s http://127.0.0.1:8080/readyz    # {"status":"ok","checks":{"database":"up"}}
+docker compose logs -f gateway
+docker compose down          # keep data
+docker compose down -v       # also delete the database volume
+```
+
+Both passwords reach the containers as files under `/run/secrets`, never as
+environment variables, so `docker inspect` does not show them. The folder is
+`0700`; the files are world-readable inside it because the PostgreSQL and
+gateway containers run as different non-root users. `cp .env.example .env`
+is optional and only changes ports and log level. The init script that
+creates the `ocg_app` role runs only on an empty volume: after changing
+`secrets/ocg_db_password`, run `docker compose down -v`.
+
+## Run the gateway outside Docker
+
+```sh
+docker compose up -d --wait postgres
+export OCG_DATABASE_URL="postgres://ocg_app@127.0.0.1:55432/opencommerce?sslmode=disable"
+export OCG_DATABASE_PASSWORD_FILE="$PWD/secrets/ocg_db_password"
+nix develop -c go run ./cmd/gateway
+```
+
+## Configuration
+
+| Variable                     | Default          | Notes                                                                       |
+| ---------------------------- | ---------------- | --------------------------------------------------------------------------- |
+| `OCG_DATABASE_URL`           | (required)       | `postgres://` URL; never logged                                             |
+| `OCG_DATABASE_PASSWORD_FILE` | (unset)          | File holding the DB password; overrides the URL's password. Compose uses it |
+| `OCG_HTTP_ADDR`              | `127.0.0.1:8080` | Must be loopback unless `OCG_ALLOW_NON_LOOPBACK=true`                       |
+| `OCG_ALLOW_NON_LOOPBACK`     | `false`          | Deliberate exposure; there is no authentication yet                         |
+| `OCG_MIGRATE_ON_START`       | `true`           | Applies embedded migrations at startup                                      |
+| `OCG_LOG_LEVEL`              | `info`           | `debug`, `info`, `warn`, `error`                                            |
+| `OCG_SHUTDOWN_TIMEOUT`       | `15s`            | Drain time on SIGTERM, at most `5m`                                         |
+| `OCG_INFERENCE_MODE`         | `mock`           | Only `mock` is accepted (V1C-141)                                           |
+| `OCG_PAYMENTS_ENABLED`       | `false`          | `true` is refused                                                           |
+
+## Tests and checks
+
+```sh
+nix develop                                   # enter the pinned toolchain
+go test -race ./...                           # unit tests
+PGPASSWORD="$(cat secrets/ocg_db_password)" OCG_TEST_DATABASE_URL="postgres://ocg_app@127.0.0.1:55432/opencommerce?sslmode=disable" \
+  go test -race -count=1 -tags integration ./...   # needs the Compose database
+golangci-lint run --build-tags=integration ./...
+govulncheck ./...
+gitleaks git .
+markdownlint-cli2 "**/*.md"
+```
+
+CI runs the same checks on every pull request (`.github/workflows/ci.yml`).
+
+## Migrations
+
+Add `internal/postgres/migrations/NNNNN_name.sql` with `-- +goose Up` and
+`-- +goose Down` sections. The gateway embeds and applies migrations at
+startup.

@@ -7,9 +7,10 @@ Start with 20–30 pilot queries, then target approximately 200 annotated cases:
 Metrics: Precision@K, recall where ground truth supports it, nDCG, entity matching F1, verified attribute/price/stock/shipping accuracy, freshness, abstention, verification coverage, cost and latency percentiles. Proposed RVP@K = count of top-K results satisfying relevance, verified regional delivery, verified offer and hard constraints / K; missing slots count as failures. Report confidence intervals, limitations and coverage, not only precision. Proposed metric is not established or validated. No results yet.
 
 References to verify before use:
-- https://github.com/wbsg-uni-mannheim/WebMall
-- https://github.com/wbsg-uni-mannheim/WebMall-Interfaces
-- https://github.com/amazon-science/esci-data
-- https://github.com/princeton-nlp/webshop
+
+- <https://github.com/wbsg-uni-mannheim/WebMall>
+- <https://github.com/wbsg-uni-mannheim/WebMall-Interfaces>
+- <https://github.com/amazon-science/esci-data>
+- <https://github.com/princeton-nlp/webshop>
 
 Publish sanitized fixtures and evaluation code only where licensing and terms permit.

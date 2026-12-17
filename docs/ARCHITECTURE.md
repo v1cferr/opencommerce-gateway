@@ -1,6 +1,9 @@
-# Architecture — proposed, not implemented
+# Architecture
+
+Implemented (V1C-137): configuration, REST health and readiness, PostgreSQL connectivity and migrations, Compose testbed. Everything else below is proposed. Decisions are recorded in [ADRs](adr/README.md).
 
 ## Scope
+
 Federated discovery and verification of Brazilian products, initially Southeast Brazil logistics by configurable CEP. Extend to service discovery, price monitoring and eventually secure human-authorized commerce. Self-hosted, provider-agnostic, deterministic-first, evidence-first.
 
 ```mermaid
@@ -18,22 +21,29 @@ flowchart TD
 ```
 
 ## Stack decisions
+
 Go + Chi, official MCP SDK, pgx/sqlc, PostgreSQL; Python/Scrapy/Playwright workers only where beneficial; SearXNG as optional metasearch. React/TypeScript later. Compose and OCI packaging; OpenTelemetry baseline. Pin supported versions at implementation time and record licenses. Temporal for durable workflows when simple persisted jobs no longer suffice; Valkey, NATS, OpenSearch, object storage, OPA, OpenBao and Kubernetes optional after measured need.
 
 ## Canonical contracts
+
 Product, ProductVariant (GTIN/MPN/attributes), Merchant, Offer, Provider, PriceObservation, StockObservation, ShippingQuote, SourceEvidence. Distinguish list price, Pix price, installment total, fees, currency and shipping. Use integer minor units or exact decimals, never floating-point monetary authority. Each observed field includes source URL, timestamp, extraction method and verification status (verified/corroborated/inferred/stale/conflicting/unknown). Never conflate unavailable information with false. Keep service schemas separate.
 
 ## Search pipeline
+
 Parse intent and mandatory constraints; expand query in pt-BR; federate search; normalize/deduplicate; resolve identities; validate attributes; verify live offer, stock and delivery when supported; rank by explicit criteria; return structured results, timestamps, partial errors and evidence. Results without confirmed mandatory attributes must not be represented as verified matches.
 
 ## Provider architecture
+
 Capability-specific ports (search, lookup, verify, shipping, history), versioned contracts, timeout, bounded concurrency, circuit breakers, rate limiting, backoff and provider health. Prefer official integrations and respect access restrictions. Browser automation is fallback, not a bypass. External MCP servers are untrusted integrations.
 
 ## Runtime AI
+
 No local model required. Anthropic API for opt-in experiments; mock/replay defaults. User-configurable API keys and external MCP clients; subscription adapters only where officially authorized. Model/version pinning, per-task and aggregate cost limits, reservations, redaction, consent for fallback. Development billing is separate from runtime.
 
 ## Monitoring and future payments
+
 Persist watchlists and observations; adaptive polling or webhooks; idempotent notification delivery and restart recovery. Measure freshness, do not guarantee instantaneous updates. Payments disabled in MVP. Future protocols ACP/UCP/AP2 and authorized providers require separate trust zone, amount/payee-bound consent, bank-side authentication, expiration, idempotency, reconciliation, audit and security review.
 
 ## Quality gates
+
 Contract/unit/integration/E2E tests, offline and opt-in live benchmarks, threat model, secret scanning, dependency/license review, reproducible setup. All performance targets are hypotheses until measured.

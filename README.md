@@ -1,10 +1,15 @@
 # OpenCommerce Gateway
 
-Open-source, local-first, Brazil-first agentic commerce infrastructure for reliable product and service discovery, price intelligence, continuous monitoring, and eventually human-authorized transactions.
+Source-available, local-first, Brazil-first agentic commerce infrastructure for reliable product and service discovery, price intelligence, continuous monitoring, and eventually human-authorized transactions.
 
-**Status: pre-alpha. Architecture and roadmap only; no working search, monitoring or payment features are claimed.**
+**Status: pre-alpha. Only the foundation exists: a local testbed with configuration, health checks and PostgreSQL migrations. No search, monitoring or payment features are claimed.**
+
+## Quick start
+
+See [Development](docs/DEVELOPMENT.md). In short: generate the two password files in `secrets/`, run `docker compose up -d --build --wait`, then `curl http://127.0.0.1:8080/readyz`.
 
 ## Goals
+
 - Federated search across Brazilian providers, with evidence-backed price, product identity, availability and CEP-specific delivery verification.
 - Unified read-only REST and MCP tools, independent of any specific LLM.
 - Deterministic monitoring and optional remote inference through user-configured providers.
@@ -12,11 +17,18 @@ Open-source, local-first, Brazil-first agentic commerce infrastructure for relia
 - Local self-hosting, with payments explicitly disabled in the MVP.
 
 ## Documentation
-- [Architecture](docs/ARCHITECTURE.md)
+
+- [Architecture](docs/ARCHITECTURE.md) and [decision records](docs/adr/README.md)
+- [Development](docs/DEVELOPMENT.md)
+- [Threat model](docs/THREAT_MODEL.md)
 - [Roadmap](docs/ROADMAP.md)
 - [CommerceBench-BR](docs/research/COMMERCEBENCH-BR.md)
 - [Engineering instructions](CLAUDE.md)
 - [Contributing](CONTRIBUTING.md)
 - [Security](SECURITY.md)
 
-Proposed stack: Go, Python, PostgreSQL, MCP, REST, Compose. No local LLM required. Apache-2.0 is the intended license; the license file must be installed before code distribution.
+Stack: Go, PostgreSQL and Compose today; MCP, Python acquisition workers and others are added when a task needs them ([ADR 0007](docs/adr/0007-deferred-components.md)). No local LLM required.
+
+## License
+
+Source-available under the [PolyForm Shield License 1.0.0](LICENSE.md). You may use, study, modify and self-host it, including inside a company, but not to provide a product that competes with it. This is not an OSI open source license. Contributions require agreeing to the [CLA](CLA.md).
