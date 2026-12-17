@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
+	"net/url"
 	"os"
 	"os/signal"
 	"syscall"
@@ -65,7 +67,8 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer, read
 		logger.Info("migrations complete", "applied", n)
 	}
 
-	ln, err := net.Listen("tcp", cfg.HTTPAddr)
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "tcp", cfg.HTTPAddr)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
@@ -98,19 +101,33 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer, read
 }
 
 // healthcheck probes the readiness endpoint of a gateway in the same
-// container. url defaults to the local readiness endpoint.
-func healthcheck(url string) error {
-	if url == "" {
-		url = "http://127.0.0.1:8080/readyz"
+// container. rawURL defaults to the local readiness endpoint and must point
+// at a loopback address, so the probe cannot be turned into an SSRF primitive.
+func healthcheck(rawURL string) error {
+	if rawURL == "" {
+		rawURL = "http://127.0.0.1:8080/readyz"
 	}
-	client := http.Client{Timeout: 2 * time.Second}
-	resp, err := client.Get(url)
+	u, err := url.Parse(rawURL)
+	if err != nil || u.Scheme != "http" {
+		return fmt.Errorf("%q is not an http URL", rawURL)
+	}
+	if ip, err := netip.ParseAddr(u.Hostname()); u.Hostname() != "localhost" && (err != nil || !ip.IsLoopback()) {
+		return fmt.Errorf("%q is not a loopback URL", rawURL)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil) //nolint:gosec // G704: host validated as loopback above
 	if err != nil {
 		return err
 	}
-	defer resp.Body.Close()
+	resp, err := http.DefaultClient.Do(req) //nolint:gosec // G704: host validated as loopback above
+	if err != nil {
+		return err
+	}
+	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("%s returned %d", url, resp.StatusCode)
+		return fmt.Errorf("%s returned %d", u, resp.StatusCode)
 	}
 	return nil
 }

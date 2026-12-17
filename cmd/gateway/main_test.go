@@ -39,3 +39,11 @@ func TestHealthcheck(t *testing.T) {
 		t.Fatal("closed server reported healthy")
 	}
 }
+
+func TestHealthcheckRefusesNonLoopback(t *testing.T) {
+	for _, u := range []string{"http://169.254.169.254/latest/meta-data", "http://example.com/readyz", "file:///etc/passwd", "://bad"} {
+		if err := healthcheck(u); err == nil {
+			t.Errorf("%s: accepted", u)
+		}
+	}
+}

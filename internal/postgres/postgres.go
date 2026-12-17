@@ -56,7 +56,8 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger) (int,
 		return 0, err
 	}
 	db := stdlib.OpenDBFromPool(pool)
-	defer db.Close()
+	// Closing the wrapper does not close the shared pool.
+	defer func() { _ = db.Close() }()
 
 	provider, err := goose.NewProvider(goose.DialectPostgres, db, sub)
 	if err != nil {
