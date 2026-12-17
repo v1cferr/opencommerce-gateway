@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/config"
 	"github.com/v1cferr/opencommerce-gateway/internal/httpapi"
@@ -22,6 +23,14 @@ import (
 var version = "dev"
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "healthcheck" {
+		// The runtime image has no shell or curl; Compose probes with this.
+		if err := healthcheck(os.Getenv("OCG_HEALTHCHECK_URL")); err != nil {
+			fmt.Fprintln(os.Stderr, "healthcheck:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Getenv, os.Stdout, nil); err != nil {
@@ -85,5 +94,23 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer, read
 		return fmt.Errorf("serve: %w", err)
 	}
 	logger.Info("stopped")
+	return nil
+}
+
+// healthcheck probes the readiness endpoint of a gateway in the same
+// container. url defaults to the local readiness endpoint.
+func healthcheck(url string) error {
+	if url == "" {
+		url = "http://127.0.0.1:8080/readyz"
+	}
+	client := http.Client{Timeout: 2 * time.Second}
+	resp, err := client.Get(url)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("%s returned %d", url, resp.StatusCode)
+	}
 	return nil
 }

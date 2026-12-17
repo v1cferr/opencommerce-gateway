@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -17,5 +19,23 @@ func TestRunFailsFastOnInvalidConfig(t *testing.T) {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("error %q does not mention %s", err, want)
 		}
+	}
+}
+
+func TestHealthcheck(t *testing.T) {
+	code := http.StatusOK
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(code) }))
+	defer srv.Close()
+
+	if err := healthcheck(srv.URL); err != nil {
+		t.Fatalf("healthy server: %v", err)
+	}
+	code = http.StatusServiceUnavailable
+	if err := healthcheck(srv.URL); err == nil {
+		t.Fatal("unready server reported healthy")
+	}
+	srv.Close()
+	if err := healthcheck(srv.URL); err == nil {
+		t.Fatal("closed server reported healthy")
 	}
 }
