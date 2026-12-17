@@ -64,3 +64,16 @@ repository (`secrets/`, see docs/DEVELOPMENT.md):
 - VTEX Intelligent Search API: <https://developers.vtex.com/docs/api-reference/intelligent-search-api>
 - SearXNG search API: <https://docs.searxng.org/dev/search_api.html>
 - Correios CEP API manual: <https://www.correios.com.br/atendimento/developers/manuais/manual-api-busca-cep>
+
+## Implementation status
+
+| Provider         | Package                         | Capability     | Wired                                                   | Tested against                             |
+| ---------------- | ------------------------------- | -------------- | ------------------------------------------------------- | ------------------------------------------ |
+| Lomadee          | `internal/provider/lomadee`     | search         | `GET /v1/search` when `OCG_LOMADEE_API_KEY_FILE` is set | Synthetic fixture in the documented format |
+| JSON-LD verifier | `internal/provider/jsonld`      | offer_lookup   | Library only, until the API exposes lookups (V1C-143)   | Synthetic page; robots.txt cases; 20s fuzz |
+| Melhor Envio     | `internal/provider/melhorenvio` | shipping_quote | Library only: needs an explicit parcel                  | Synthetic fixture in the documented format |
+
+Not yet checked against the live APIs: Lomadee's real response for the
+`search` parameter, and whether Melhor Envio returns an `error` field for
+unavailable services (handled defensively; not in its schema). Both need
+the maintainer's accounts.
