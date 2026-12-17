@@ -1,0 +1,9 @@
+OpenCommerce Gateway
+Required Notice: Copyright 2026 Victor Ferreira (https://github.com/v1cferr)
+
+This software is source-available under the PolyForm Shield License 1.0.0
+(see LICENSE.md). It is not open source: you may use, study and modify it,
+but not to provide a product that competes with it.
+
+Third-party components keep their own licenses (MIT, BSD-3-Clause and
+PostgreSQL License at the time of writing); see go.mod and docs/adr.
