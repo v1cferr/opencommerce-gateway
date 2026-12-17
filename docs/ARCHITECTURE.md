@@ -1,4 +1,6 @@
-# Architecture — proposed, not implemented
+# Architecture
+
+Implemented (V1C-137): configuration, REST health and readiness, PostgreSQL connectivity and migrations, Compose testbed. Everything else below is proposed. Decisions are recorded in [ADRs](adr/README.md).
 
 ## Scope
 

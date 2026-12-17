@@ -2,7 +2,11 @@
 
 Source-available, local-first, Brazil-first agentic commerce infrastructure for reliable product and service discovery, price intelligence, continuous monitoring, and eventually human-authorized transactions.
 
-**Status: pre-alpha. Architecture and roadmap only; no working search, monitoring or payment features are claimed.**
+**Status: pre-alpha. Only the foundation exists: a local testbed with configuration, health checks and PostgreSQL migrations. No search, monitoring or payment features are claimed.**
+
+## Quick start
+
+See [Development](docs/DEVELOPMENT.md). In short: generate the two password files in `secrets/`, run `docker compose up -d --build --wait`, then `curl http://127.0.0.1:8080/readyz`.
 
 ## Goals
 
@@ -14,14 +18,16 @@ Source-available, local-first, Brazil-first agentic commerce infrastructure for 
 
 ## Documentation
 
-- [Architecture](docs/ARCHITECTURE.md)
+- [Architecture](docs/ARCHITECTURE.md) and [decision records](docs/adr/README.md)
+- [Development](docs/DEVELOPMENT.md)
+- [Threat model](docs/THREAT_MODEL.md)
 - [Roadmap](docs/ROADMAP.md)
 - [CommerceBench-BR](docs/research/COMMERCEBENCH-BR.md)
 - [Engineering instructions](CLAUDE.md)
 - [Contributing](CONTRIBUTING.md)
 - [Security](SECURITY.md)
 
-Proposed stack: Go, Python, PostgreSQL, MCP, REST, Compose. No local LLM required.
+Stack: Go, PostgreSQL and Compose today; MCP, Python acquisition workers and others are added when a task needs them ([ADR 0007](docs/adr/0007-deferred-components.md)). No local LLM required.
 
 ## License
 
