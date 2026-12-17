@@ -1,0 +1,376 @@
+// Package jsonld verifies an offer by re-reading its product page and the
+// schema.org JSON-LD the merchant publishes there for search engines. It
+// only reads domains on the egress allowlist whose robots.txt allows it.
+package jsonld
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/temoto/robotstxt"
+	"golang.org/x/net/html"
+
+	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
+	"github.com/v1cferr/opencommerce-gateway/internal/egress"
+	"github.com/v1cferr/opencommerce-gateway/internal/provider"
+)
+
+// ID is the provider ID.
+const ID = "jsonld-verifier"
+
+// robotsAgent is the product token matched against robots.txt groups.
+const robotsAgent = "OpenCommerceGatewayBot"
+
+// ErrDisallowed means robots.txt, or the site itself, does not allow access.
+var ErrDisallowed = errors.New("jsonld: access not allowed by the site")
+
+// Fetcher is the egress client (an interface so tests can serve fixtures).
+type Fetcher interface {
+	Get(ctx context.Context, rawURL string) (egress.Response, error)
+}
+
+// Verifier implements provider.OfferLookup.
+type Verifier struct {
+	fetch    Fetcher
+	robotTTL time.Duration
+	now      func() time.Time
+
+	mu     sync.Mutex
+	robots map[string]robotsEntry
+}
+
+type robotsEntry struct {
+	group   *robotstxt.Group // nil means everything is disallowed
+	expires time.Time
+}
+
+// New returns a Verifier that fetches through f.
+func New(f Fetcher) *Verifier {
+	return &Verifier{fetch: f, robotTTL: 24 * time.Hour, now: time.Now, robots: map[string]robotsEntry{}}
+}
+
+// Info describes the provider.
+func (v *Verifier) Info() provider.Info {
+	return provider.Info{ID: ID, Name: "Merchant page JSON-LD verifier", Kind: provider.KindExtraction}
+}
+
+// LookupOffer reads ref.URL and returns what its JSON-LD states, as
+// verified at fetch time. Fields the page does not state stay unknown.
+func (v *Verifier) LookupOffer(ctx context.Context, ref provider.OfferRef) (commerce.Offer, error) {
+	u, err := url.Parse(ref.URL)
+	if err != nil || u.Host == "" {
+		return commerce.Offer{}, fmt.Errorf("jsonld: invalid offer URL")
+	}
+	if err := v.allowed(ctx, u); err != nil {
+		return commerce.Offer{}, err
+	}
+	resp, err := v.fetch.Get(ctx, u.String())
+	if err != nil {
+		return commerce.Offer{}, err
+	}
+	if err := statusErr(resp.StatusCode); err != nil {
+		return commerce.Offer{}, err
+	}
+	products, err := extractProducts(resp.Body)
+	if err != nil {
+		return commerce.Offer{}, err
+	}
+	if len(products) == 0 {
+		return commerce.Offer{}, fmt.Errorf("%w: no schema.org Product on the page", provider.ErrNotFound)
+	}
+	o := toOffer(products[0], resp)
+	return o, o.Validate()
+}
+
+func statusErr(code int) error {
+	switch {
+	case code == http.StatusOK:
+		return nil
+	case code == http.StatusNotFound || code == http.StatusGone:
+		return provider.ErrNotFound
+	case code == http.StatusTooManyRequests:
+		return provider.ErrRateLimited
+	case code == http.StatusUnauthorized || code == http.StatusForbidden:
+		// A refusal is final: no retries with other identities.
+		return ErrDisallowed
+	case code >= 500:
+		return provider.ErrUnavailable
+	}
+	return fmt.Errorf("jsonld: unexpected HTTP %d", code)
+}
+
+// allowed applies robots.txt (RFC 9309) with one deliberate tightening:
+// 401/403 on robots.txt means the site refuses automated clients, so it is
+// treated as "disallow all" instead of RFC 9309's "allow all".
+func (v *Verifier) allowed(ctx context.Context, u *url.URL) error {
+	host := strings.ToLower(u.Host)
+	v.mu.Lock()
+	e, ok := v.robots[host]
+	v.mu.Unlock()
+	if !ok || v.now().After(e.expires) {
+		e = robotsEntry{expires: v.now().Add(v.robotTTL)}
+		resp, err := v.fetch.Get(ctx, u.Scheme+"://"+u.Host+"/robots.txt")
+		switch {
+		case err != nil:
+			return fmt.Errorf("%w: robots.txt unreachable: %w", provider.ErrUnavailable, err)
+		case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden || resp.StatusCode >= 500:
+			// group stays nil: disallow everything
+		case resp.StatusCode >= 400:
+			e.group = (&robotstxt.RobotsData{}).FindGroup(robotsAgent) // no rules: allow
+		default:
+			data, err := robotstxt.FromBytes(resp.Body)
+			if err != nil {
+				return fmt.Errorf("%w: robots.txt unparseable", ErrDisallowed)
+			}
+			e.group = data.FindGroup(robotsAgent)
+		}
+		v.mu.Lock()
+		v.robots[host] = e
+		v.mu.Unlock()
+	}
+	path := u.EscapedPath()
+	if u.RawQuery != "" {
+		path += "?" + u.RawQuery
+	}
+	if e.group == nil || !e.group.Test(path) {
+		return fmt.Errorf("%w: %s%s", ErrDisallowed, host, path)
+	}
+	return nil
+}
+
+// --- JSON-LD extraction ---
+
+type ldProduct struct {
+	name   string
+	gtin   string
+	brand  string
+	offers []ldOffer
+}
+
+type ldOffer struct {
+	price        json.Number
+	currency     string
+	availability string
+	seller       string
+}
+
+func extractProducts(page []byte) ([]ldProduct, error) {
+	var out []ldProduct
+	z := html.NewTokenizer(bytes.NewReader(page))
+	inLD := false
+	for {
+		switch z.Next() {
+		case html.ErrorToken:
+			return out, nil
+		case html.StartTagToken:
+			name, hasAttr := z.TagName()
+			inLD = false
+			if string(name) == "script" && hasAttr {
+				for {
+					k, val, more := z.TagAttr()
+					if string(k) == "type" && strings.EqualFold(strings.TrimSpace(string(val)), "application/ld+json") {
+						inLD = true
+					}
+					if !more {
+						break
+					}
+				}
+			}
+		case html.TextToken:
+			if !inLD {
+				continue
+			}
+			inLD = false
+			dec := json.NewDecoder(bytes.NewReader(z.Text()))
+			dec.UseNumber() // keep "1234.56" exact: never a float
+			var doc any
+			if err := dec.Decode(&doc); err != nil {
+				continue // one broken block must not hide the others
+			}
+			walk(doc, &out)
+		}
+	}
+}
+
+func walk(n any, out *[]ldProduct) {
+	switch t := n.(type) {
+	case []any:
+		for _, x := range t {
+			walk(x, out)
+		}
+	case map[string]any:
+		if hasType(t, "Product") {
+			*out = append(*out, product(t))
+			return
+		}
+		if g, ok := t["@graph"]; ok {
+			walk(g, out)
+		}
+	}
+}
+
+func hasType(m map[string]any, want string) bool {
+	switch t := m["@type"].(type) {
+	case string:
+		return t == want || t == "http://schema.org/"+want || t == "https://schema.org/"+want
+	case []any:
+		for _, x := range t {
+			if s, ok := x.(string); ok && (s == want || strings.HasSuffix(s, "/"+want)) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func str(v any) string {
+	switch t := v.(type) {
+	case string:
+		return strings.TrimSpace(t)
+	case json.Number:
+		return t.String()
+	case map[string]any:
+		return str(t["name"])
+	}
+	return ""
+}
+
+func product(m map[string]any) ldProduct {
+	p := ldProduct{name: str(m["name"]), brand: str(m["brand"])}
+	for _, k := range []string{"gtin13", "gtin14", "gtin12", "gtin8", "gtin"} {
+		if g := str(m[k]); g != "" {
+			p.gtin = g
+			break
+		}
+	}
+	var offers []any
+	switch t := m["offers"].(type) {
+	case []any:
+		offers = t
+	case map[string]any:
+		offers = []any{t}
+	}
+	for _, x := range offers {
+		om, ok := x.(map[string]any)
+		if !ok {
+			continue
+		}
+		price := m2num(om["price"])
+		if price == "" && hasType(om, "AggregateOffer") {
+			price = m2num(om["lowPrice"])
+		}
+		p.offers = append(p.offers, ldOffer{
+			price: price, currency: str(om["priceCurrency"]),
+			availability: str(om["availability"]), seller: str(om["seller"]),
+		})
+	}
+	return p
+}
+
+func m2num(v any) json.Number {
+	switch t := v.(type) {
+	case json.Number:
+		return t
+	case string:
+		return json.Number(strings.TrimSpace(t))
+	}
+	return ""
+}
+
+const evidenceID = "ev-page"
+
+func toOffer(p ldProduct, resp egress.Response) commerce.Offer {
+	host := strings.TrimPrefix(strings.ToLower(resp.URL.Hostname()), "www.")
+	o := commerce.Offer{
+		SchemaVersion: commerce.SchemaVersion,
+		ID:            "jsonld:" + resp.URL.String(),
+		VariantID:     "url:" + resp.URL.String(),
+		Merchant:      commerce.Merchant{ID: host, Name: host, Domain: host},
+		URL:           resp.URL.String(),
+		ObservedAt:    resp.FetchedAt,
+		ListPrice:     commerce.Unknown[commerce.Money](),
+		PixPrice:      commerce.Unknown[commerce.Money](), // JSON-LD has no Pix concept
+		Installments:  commerce.Unknown[commerce.InstallmentPlan](),
+		Stock:         commerce.Unknown[commerce.StockState](),
+		Evidence: []commerce.Evidence{{
+			ID: evidenceID, ProviderID: ID, SourceURL: resp.URL.String(),
+			RetrievedAt: resp.FetchedAt, Method: commerce.MethodJSONLD,
+		}},
+	}
+	if commerce.ValidGTIN(p.gtin) {
+		o.VariantID = "gtin:" + p.gtin
+	}
+
+	// Prices: one distinct value is verified; several distinct values on
+	// the same page are reported as a conflict, never silently picked.
+	var prices []commerce.Money
+	var stock []commerce.StockState
+	for _, of := range p.offers {
+		if of.seller != "" && o.Merchant.Name == host {
+			o.Merchant.Name = of.seller
+		}
+		if of.currency == string(commerce.BRL) {
+			if m, err := commerce.Parse(string(of.price), commerce.BRL); err == nil && !containsMoney(prices, m) {
+				prices = append(prices, m)
+			}
+		}
+		if s, ok := availability(of.availability); ok {
+			stock = append(stock, s)
+		}
+	}
+	switch len(prices) {
+	case 0:
+	case 1:
+		o.ListPrice = commerce.Known(commerce.StatusVerified, prices[0], evidenceID)
+	default:
+		f := commerce.Field[commerce.Money]{Status: commerce.StatusConflicting}
+		for _, m := range prices {
+			f.Candidates = append(f.Candidates, commerce.Candidate[commerce.Money]{Value: m, Evidence: []string{evidenceID}})
+		}
+		o.ListPrice = f
+	}
+	if len(stock) > 0 && allSame(stock) {
+		o.Stock = commerce.Known(commerce.StatusVerified, stock[0], evidenceID)
+	}
+	return o
+}
+
+func containsMoney(ms []commerce.Money, m commerce.Money) bool {
+	for _, x := range ms {
+		if x == m {
+			return true
+		}
+	}
+	return false
+}
+
+func allSame(s []commerce.StockState) bool {
+	for _, x := range s[1:] {
+		if x != s[0] {
+			return false
+		}
+	}
+	return true
+}
+
+func availability(s string) (commerce.StockState, bool) {
+	switch s[strings.LastIndex(s, "/")+1:] {
+	case "InStock", "InStoreOnly", "OnlineOnly":
+		return commerce.StockInStock, true
+	case "LimitedAvailability":
+		return commerce.StockLimited, true
+	case "OutOfStock", "SoldOut", "Discontinued":
+		return commerce.StockOutOfStock, true
+	case "PreOrder", "PreSale", "BackOrder":
+		return commerce.StockPreorder, true
+	}
+	return "", false
+}
