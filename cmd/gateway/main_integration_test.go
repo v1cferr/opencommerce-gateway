@@ -97,6 +97,9 @@ func TestGatewayLifecycle(t *testing.T) {
 		t.Errorf("no clean stop in logs:\n%s", out)
 	}
 	// The password must never reach the logs.
+	if pw := os.Getenv("PGPASSWORD"); pw != "" && strings.Contains(out, pw) {
+		t.Error("PGPASSWORD leaked into logs")
+	}
 	if i := strings.Index(dsn, "@"); i > 0 {
 		if j := strings.LastIndex(dsn[:i], ":"); j > 0 && strings.Contains(out, dsn[j+1:i]) {
 			t.Error("database password leaked into logs")
@@ -106,7 +109,7 @@ func TestGatewayLifecycle(t *testing.T) {
 
 func TestMigrateIsIdempotent(t *testing.T) {
 	ctx := context.Background()
-	pool, err := postgres.Open(ctx, databaseURL(t))
+	pool, err := postgres.Open(ctx, databaseURL(t), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +132,7 @@ func TestMigrateIsIdempotent(t *testing.T) {
 }
 
 func TestOpenRejectsBadURLWithoutLeaking(t *testing.T) {
-	_, err := postgres.Open(context.Background(), "postgres://u:s3cr3t@%zz")
+	_, err := postgres.Open(context.Background(), "postgres://u:s3cr3t@%zz", "")
 	if err == nil || strings.Contains(err.Error(), "s3cr3t") {
 		t.Fatalf("want redacted error, got %v", err)
 	}

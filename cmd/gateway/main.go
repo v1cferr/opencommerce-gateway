@@ -42,7 +42,7 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer, read
 	logger.Info("starting", "version", version, "addr", cfg.HTTPAddr,
 		"inference_mode", cfg.InferenceMode, "payments_enabled", cfg.PaymentsEnabled)
 
-	pool, err := postgres.Open(ctx, cfg.DatabaseURL.Reveal())
+	pool, err := postgres.Open(ctx, cfg.DatabaseURL.Reveal(), cfg.DatabasePassword.Reveal())
 	if err != nil {
 		return err
 	}

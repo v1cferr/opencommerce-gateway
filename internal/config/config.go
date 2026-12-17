@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/netip"
+	"os"
 	"strconv"
 	"strings"
 	"time"
@@ -34,8 +35,12 @@ type Config struct {
 	HTTPAddr         string
 	AllowNonLoopback bool
 
-	DatabaseURL    Secret
-	MigrateOnStart bool
+	DatabaseURL Secret
+	// DatabasePassword, when set, overrides any password in DatabaseURL.
+	// It is read from OCG_DATABASE_PASSWORD_FILE so the password can stay
+	// out of the process environment (Docker and Compose secrets).
+	DatabasePassword Secret
+	MigrateOnStart   bool
 
 	LogLevel        slog.Level
 	ShutdownTimeout time.Duration
@@ -75,6 +80,14 @@ func Load(getenv func(string) string) (Config, error) {
 		PaymentsEnabled:  boolean("OCG_PAYMENTS_ENABLED", false),
 	}
 
+	if path := get("OCG_DATABASE_PASSWORD_FILE", ""); path != "" {
+		pw, err := readSecretFile(path)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("OCG_DATABASE_PASSWORD_FILE: %w", err))
+		}
+		cfg.DatabasePassword = pw
+	}
+
 	if err := cfg.LogLevel.UnmarshalText([]byte(get("OCG_LOG_LEVEL", "info"))); err != nil {
 		errs = append(errs, fmt.Errorf("OCG_LOG_LEVEL: %w", err))
 	}
@@ -94,6 +107,20 @@ func Load(getenv func(string) string) (Config, error) {
 		return Config{}, fmt.Errorf("invalid configuration: %w", errors.Join(errs...))
 	}
 	return cfg, nil
+}
+
+// readSecretFile returns the file's content without its trailing newline.
+// Errors name the path but never the content.
+func readSecretFile(path string) (Secret, error) {
+	b, err := os.ReadFile(path) //nolint:gosec // G304: the operator chooses this path.
+	if err != nil {
+		return "", fmt.Errorf("cannot read %s", path)
+	}
+	v := strings.TrimRight(string(b), "\r\n")
+	if v == "" {
+		return "", fmt.Errorf("%s is empty", path)
+	}
+	return Secret(v), nil
 }
 
 func (c Config) validate() []error {

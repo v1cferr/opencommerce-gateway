@@ -21,12 +21,16 @@ import (
 var migrations embed.FS
 
 // Open creates a connection pool and checks that the database answers.
-// Errors never include the connection string, which holds a password.
-func Open(ctx context.Context, url string) (*pgxpool.Pool, error) {
+// password, when not empty, overrides any password in url. Errors never
+// include the connection string, which may hold a password.
+func Open(ctx context.Context, url, password string) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		// pgx parse errors can quote the URL; drop the detail.
 		return nil, errors.New("postgres: invalid connection string")
+	}
+	if password != "" {
+		cfg.ConnConfig.Password = password
 	}
 	cfg.MaxConns = 10
 	cfg.MaxConnIdleTime = 5 * time.Minute

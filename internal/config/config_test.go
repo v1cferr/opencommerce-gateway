@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -114,5 +116,34 @@ func TestInvalidDatabaseURLErrorDoesNotLeak(t *testing.T) {
 	_, err := Load(env(map[string]string{"OCG_DATABASE_URL": "mysql://user:hunter2@db"}))
 	if err == nil || strings.Contains(err.Error(), "hunter2") {
 		t.Fatalf("want error without secret, got %v", err)
+	}
+}
+
+func TestDatabasePasswordFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "pw")
+	if err := os.WriteFile(path, []byte("from-file-secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(env(map[string]string{
+		"OCG_DATABASE_URL":           "postgres://ocg@127.0.0.1/db",
+		"OCG_DATABASE_PASSWORD_FILE": path,
+	}))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.DatabasePassword.Reveal() != "from-file-secret" {
+		t.Errorf("trailing newline not trimmed or value wrong")
+	}
+
+	empty := filepath.Join(dir, "empty")
+	if err := os.WriteFile(empty, []byte("\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{empty, filepath.Join(dir, "missing")} {
+		_, err := Load(env(map[string]string{"OCG_DATABASE_URL": testDSN, "OCG_DATABASE_PASSWORD_FILE": p}))
+		if err == nil || !strings.Contains(err.Error(), "OCG_DATABASE_PASSWORD_FILE") {
+			t.Errorf("%s: got %v", p, err)
+		}
 	}
 }
