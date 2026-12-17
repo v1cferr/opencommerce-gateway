@@ -1,0 +1,61 @@
+# ADR 0009: Federated discovery and provider access rules
+
+Status: Accepted (V1C-139)
+
+## Context
+
+Search answers come from third parties with different limits, terms and
+reliability. One slow or failing source must not block an answer, and no
+source may be used beyond the access its owner offers. The provider audit
+(docs/research/PROVIDER-AUDIT.md) found few official Brazilian search
+sources: Mercado Livre search is reported as blocked, Amazon requires
+affiliate sales, and large retailers refuse automated clients outright.
+
+## Decision
+
+- **Fan-out with an explicit outcome per provider.** `internal/federation`
+  queries every Searcher concurrently. Each call has a timeout, a
+  token-bucket rate limit and a consecutive-failure circuit breaker with
+  a half-open trial. The answer lists every provider as `ok`, `timeout`,
+  `error`, `rate_limited` or `circuit_open`, and is flagged partial when
+  any is not `ok`. A provider that ignores cancellation is abandoned, not
+  awaited.
+- **Refuse, never queue, at a rate limit.** A provider's documented limit
+  is configured so it cannot be exceeded in any window (Lomadee: burst 1
+  plus 9 per minute for a 10-per-minute limit). An exhausted bucket skips
+  the provider for that search.
+- **The contract is enforced at the boundary.** Offers that fail
+  `Validate` (no source URL, no timestamp, invented values) are dropped
+  and counted, never forwarded.
+- **Freshness is reported, not hidden.** Aggregator data is `verified`
+  only while its own update time is under 24 hours old, then `stale`.
+  Carrier quotes are always `inferred`: they are not the merchant's price.
+- **Page reads go through one egress client.** HTTPS only, a domain
+  allowlist, private and special addresses refused after DNS resolution
+  with the vetted IP dialed (no rebinding), redirects re-checked, bodies
+  capped, an honest bot User-Agent.
+- **robots.txt is stricter than RFC 9309.** A 401 or 403 on robots.txt
+  means "disallow all" (the RFC says "allow all"), because a site that
+  refuses robots.txt to us is refusing automated clients. A 403 on a page
+  is final: no retry with another identity, header set or proxy.
+- **No automatic fallback.** Providers run only when their credentials
+  are configured. With none, searches succeed with zero sources rather
+  than reaching for an unconfigured, scraped or paid source.
+
+## Alternatives considered
+
+- **Waiting for rate-limit tokens:** gives complete answers but lets one
+  provider's quota set the latency of every search.
+- **A resilience library** (e.g. a generic circuit breaker package): the
+  breaker needed is about 50 lines; `golang.org/x/time/rate` covers the
+  token bucket.
+- **SERP-scraping APIs for Google Shopping:** broad coverage, but they
+  depend on violating Google's terms. Rejected.
+
+## Consequences
+
+- Coverage is limited to what official channels offer. The audit, not
+  the code, is where coverage grows.
+- Partial answers are normal; clients must read `sources`.
+- Shipping estimates need an explicit parcel (ADR 0008 amendment), so
+  they are not attached to search results automatically.

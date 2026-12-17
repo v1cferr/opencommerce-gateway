@@ -42,6 +42,15 @@ type Config struct {
 	DatabasePassword Secret
 	MigrateOnStart   bool
 
+	// LomadeeAPIKey enables the Lomadee search provider when set. It is
+	// read from OCG_LOMADEE_API_KEY_FILE only, never from a plain variable.
+	LomadeeAPIKey Secret
+
+	// Country (ISO 3166-1 alpha-2) and Locale (BCP 47) scope searches.
+	// Brazil is the only supported market for now.
+	Country string
+	Locale  string
+
 	LogLevel        slog.Level
 	ShutdownTimeout time.Duration
 
@@ -77,6 +86,8 @@ func Load(getenv func(string) string) (Config, error) {
 		DatabaseURL:      Secret(getenv("OCG_DATABASE_URL")),
 		MigrateOnStart:   boolean("OCG_MIGRATE_ON_START", true),
 		InferenceMode:    get("OCG_INFERENCE_MODE", "mock"),
+		Country:          get("OCG_COUNTRY", "BR"),
+		Locale:           get("OCG_LOCALE", "pt-BR"),
 		PaymentsEnabled:  boolean("OCG_PAYMENTS_ENABLED", false),
 	}
 
@@ -86,6 +97,14 @@ func Load(getenv func(string) string) (Config, error) {
 			errs = append(errs, fmt.Errorf("OCG_DATABASE_PASSWORD_FILE: %w", err))
 		}
 		cfg.DatabasePassword = pw
+	}
+
+	if path := get("OCG_LOMADEE_API_KEY_FILE", ""); path != "" {
+		key, err := readSecretFile(path)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("OCG_LOMADEE_API_KEY_FILE: %w", err))
+		}
+		cfg.LomadeeAPIKey = key
 	}
 
 	if err := cfg.LogLevel.UnmarshalText([]byte(get("OCG_LOG_LEVEL", "info"))); err != nil {
@@ -135,6 +154,13 @@ func (c Config) validate() []error {
 	} else if u := c.DatabaseURL.Reveal(); !strings.HasPrefix(u, "postgres://") && !strings.HasPrefix(u, "postgresql://") {
 		// The value is a secret: report the problem, never the value.
 		errs = append(errs, errors.New("OCG_DATABASE_URL: must be a postgres:// or postgresql:// URL"))
+	}
+
+	if c.Country != "BR" {
+		errs = append(errs, fmt.Errorf("OCG_COUNTRY: %q is not supported yet; only \"BR\"", c.Country))
+	}
+	if c.Locale != "pt-BR" && c.Locale != "en-US" {
+		errs = append(errs, fmt.Errorf("OCG_LOCALE: %q is not supported; use \"pt-BR\" or \"en-US\"", c.Locale))
 	}
 
 	if c.InferenceMode != "mock" {

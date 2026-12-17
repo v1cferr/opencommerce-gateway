@@ -17,8 +17,11 @@ import (
 	"time"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/config"
+	"github.com/v1cferr/opencommerce-gateway/internal/federation"
 	"github.com/v1cferr/opencommerce-gateway/internal/httpapi"
 	"github.com/v1cferr/opencommerce-gateway/internal/postgres"
+	"github.com/v1cferr/opencommerce-gateway/internal/provider"
+	"github.com/v1cferr/opencommerce-gateway/internal/provider/lomadee"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -72,7 +75,11 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer, read
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
-	srv := httpapi.NewServer(cfg.HTTPAddr, httpapi.NewRouter(logger, pool), logger)
+	router, err := newSearchRouter(cfg, logger)
+	if err != nil {
+		return err
+	}
+	srv := httpapi.NewServer(cfg.HTTPAddr, httpapi.NewRouter(logger, pool, router), logger)
 
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
@@ -130,4 +137,28 @@ func healthcheck(rawURL string) error {
 		return fmt.Errorf("%s returned %d", u, resp.StatusCode)
 	}
 	return nil
+}
+
+// newSearchRouter registers every provider whose credentials are
+// configured. With none, searches succeed with no sources: the gateway
+// never falls back to an unconfigured or paid source on its own.
+func newSearchRouter(cfg config.Config, logger *slog.Logger) (*federation.Router, error) {
+	reg := provider.NewRegistry()
+	var opts []federation.Option
+	if key := cfg.LomadeeAPIKey.Reveal(); key != "" {
+		if err := reg.Register(lomadee.New(key)); err != nil {
+			return nil, err
+		}
+		// Documented limit: 10 requests per minute. Burst 1 plus 9 per
+		// minute can never exceed 10 in any 60-second window.
+		pol := federation.DefaultPolicy
+		pol.RatePerSecond, pol.Burst = float64(lomadee.RatePerMinute-1)/60, 1
+		opts = append(opts, federation.WithPolicy(lomadee.ID, pol))
+	}
+	var ids []string
+	for _, p := range reg.Searchers() {
+		ids = append(ids, p.Info().ID)
+	}
+	logger.Info("search providers", "enabled", ids)
+	return federation.NewRouter(reg, provider.Region{Country: cfg.Country, Locale: cfg.Locale}, logger, opts...), nil
 }

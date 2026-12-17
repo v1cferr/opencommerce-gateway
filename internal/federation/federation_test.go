@@ -1,0 +1,233 @@
+package federation
+
+import (
+	"context"
+	"log/slog"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
+	"github.com/v1cferr/opencommerce-gateway/internal/provider"
+)
+
+var t0 = time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+
+func offer(id, providerID string) commerce.Offer {
+	price, _ := commerce.New(19990, commerce.BRL)
+	return commerce.Offer{
+		SchemaVersion: commerce.SchemaVersion, ID: id, VariantID: "v-1",
+		Merchant:     commerce.Merchant{ID: "m-1", Name: "Loja", Domain: "loja.example"},
+		URL:          "https://loja.example/p/" + id,
+		ObservedAt:   t0,
+		ListPrice:    commerce.Known(commerce.StatusVerified, price, "e1"),
+		PixPrice:     commerce.Unknown[commerce.Money](),
+		Installments: commerce.Unknown[commerce.InstallmentPlan](),
+		Stock:        commerce.Unknown[commerce.StockState](),
+		Evidence:     []commerce.Evidence{{ID: "e1", ProviderID: providerID, SourceURL: "https://loja.example/p/" + id, RetrievedAt: t0, Method: commerce.MethodOfficialAPI}},
+	}
+}
+
+// fake is a Searcher whose behavior each test sets.
+type fake struct {
+	id    string
+	calls atomic.Int32
+	fn    func(ctx context.Context, q provider.SearchQuery) ([]commerce.Offer, error)
+}
+
+func (f *fake) Info() provider.Info {
+	return provider.Info{ID: f.id, Name: f.id, Kind: provider.KindOfficialAPI}
+}
+
+func (f *fake) Search(ctx context.Context, q provider.SearchQuery) ([]commerce.Offer, error) {
+	f.calls.Add(1)
+	return f.fn(ctx, q)
+}
+
+func returns(offers ...commerce.Offer) func(context.Context, provider.SearchQuery) ([]commerce.Offer, error) {
+	return func(context.Context, provider.SearchQuery) ([]commerce.Offer, error) { return offers, nil }
+}
+
+func fails(err error) func(context.Context, provider.SearchQuery) ([]commerce.Offer, error) {
+	return func(context.Context, provider.SearchQuery) ([]commerce.Offer, error) { return nil, err }
+}
+
+var br = provider.Region{Country: "BR", Locale: "pt-BR"}
+
+func router(t *testing.T, opts []Option, fakes ...*fake) *Router {
+	t.Helper()
+	reg := provider.NewRegistry()
+	for _, f := range fakes {
+		if err := reg.Register(f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return NewRouter(reg, br, slog.New(slog.DiscardHandler), opts...)
+}
+
+func fast(ids ...string) []Option {
+	var o []Option
+	for _, id := range ids {
+		o = append(o, WithPolicy(id, Policy{Timeout: 50 * time.Millisecond, RatePerSecond: 1000, Burst: 1000, FailureThreshold: 2, Cooldown: time.Minute}))
+	}
+	return o
+}
+
+func report(t *testing.T, r Result, id string) SourceReport {
+	t.Helper()
+	for _, s := range r.Sources {
+		if s.ProviderID == id {
+			return s
+		}
+	}
+	t.Fatalf("no report for %s in %+v", id, r.Sources)
+	return SourceReport{}
+}
+
+func TestDegradedProvidersYieldPartialResults(t *testing.T) {
+	healthy := &fake{id: "healthy", fn: returns(offer("o1", "healthy"), offer("o2", "healthy"))}
+	slow := &fake{id: "slow", fn: func(ctx context.Context, _ provider.SearchQuery) ([]commerce.Offer, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}}
+	ignoresCtx := &fake{id: "stuck", fn: func(context.Context, provider.SearchQuery) ([]commerce.Offer, error) {
+		time.Sleep(time.Second)
+		return nil, nil
+	}}
+	broken := &fake{id: "broken", fn: fails(provider.ErrUnavailable)}
+	panics := &fake{id: "panics", fn: func(context.Context, provider.SearchQuery) ([]commerce.Offer, error) { panic("boom") }}
+	limited := &fake{id: "limited", fn: fails(provider.ErrRateLimited)}
+	empty := &fake{id: "empty", fn: fails(provider.ErrNotFound)}
+
+	r := router(t, fast("healthy", "slow", "stuck", "broken", "panics", "limited", "empty"),
+		healthy, slow, ignoresCtx, broken, panics, limited, empty)
+
+	start := time.Now()
+	res, err := r.Search(context.Background(), provider.SearchQuery{Text: "fone bluetooth"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+		t.Fatalf("a stuck provider held the search for %s", elapsed)
+	}
+	if len(res.Offers) != 2 || !res.Partial {
+		t.Fatalf("offers=%d partial=%v", len(res.Offers), res.Partial)
+	}
+	want := map[string]Outcome{
+		"healthy": OutcomeOK, "slow": OutcomeTimeout, "stuck": OutcomeTimeout, "broken": OutcomeError,
+		"panics": OutcomeError, "limited": OutcomeRateLimited, "empty": OutcomeOK,
+	}
+	for id, outcome := range want {
+		if got := report(t, res, id).Outcome; got != outcome {
+			t.Errorf("%s: outcome %s, want %s", id, got, outcome)
+		}
+	}
+	for i := 1; i < len(res.Sources); i++ {
+		if res.Sources[i-1].ProviderID > res.Sources[i].ProviderID {
+			t.Fatal("sources are not sorted by provider")
+		}
+	}
+	// Every offer that reaches the caller carries its source URL and time.
+	for _, o := range res.Offers {
+		if len(o.Evidence) == 0 || o.Evidence[0].SourceURL == "" || o.Evidence[0].RetrievedAt.IsZero() {
+			t.Fatalf("offer %s lacks provenance", o.ID)
+		}
+	}
+}
+
+func TestCircuitOpensAndRecovers(t *testing.T) {
+	now := t0
+	var healthy atomic.Bool
+	flaky := &fake{id: "flaky", fn: func(context.Context, provider.SearchQuery) ([]commerce.Offer, error) {
+		if healthy.Load() {
+			return []commerce.Offer{offer("o1", "flaky")}, nil
+		}
+		return nil, provider.ErrUnavailable
+	}}
+	r := router(t, append(fast("flaky"), withClock(func() time.Time { return now })), flaky)
+	q := provider.SearchQuery{Text: "geladeira"}
+
+	for range 2 { // threshold is 2
+		res, _ := r.Search(context.Background(), q)
+		if report(t, res, "flaky").Outcome != OutcomeError {
+			t.Fatal("expected an error before the circuit opens")
+		}
+	}
+	res, _ := r.Search(context.Background(), q)
+	if report(t, res, "flaky").Outcome != OutcomeCircuitOpen || flaky.calls.Load() != 2 {
+		t.Fatalf("circuit should be open and skip the call (calls=%d)", flaky.calls.Load())
+	}
+
+	healthy.Store(true)
+	now = now.Add(2 * time.Minute) // past the cooldown: one trial call
+	res, _ = r.Search(context.Background(), q)
+	if report(t, res, "flaky").Outcome != OutcomeOK {
+		t.Fatalf("trial call should succeed and close the circuit: %+v", res.Sources)
+	}
+	res, _ = r.Search(context.Background(), q)
+	if report(t, res, "flaky").Outcome != OutcomeOK {
+		t.Fatal("circuit should stay closed after recovery")
+	}
+}
+
+func TestLocalRateLimitDoesNotQueue(t *testing.T) {
+	p := &fake{id: "strict", fn: returns()}
+	r := router(t, []Option{WithPolicy("strict", Policy{Timeout: time.Second, RatePerSecond: 10.0 / 60, Burst: 1, FailureThreshold: 3, Cooldown: time.Minute})}, p)
+	q := provider.SearchQuery{Text: "tv"}
+	if res, _ := r.Search(context.Background(), q); report(t, res, "strict").Outcome != OutcomeOK {
+		t.Fatal("first call within the burst")
+	}
+	start := time.Now()
+	res, _ := r.Search(context.Background(), q)
+	if report(t, res, "strict").Outcome != OutcomeRateLimited || time.Since(start) > 100*time.Millisecond {
+		t.Fatalf("second call should be refused immediately: %+v", res.Sources)
+	}
+	if p.calls.Load() != 1 {
+		t.Fatalf("provider called %d times, want 1", p.calls.Load())
+	}
+}
+
+func TestInvalidOffersAreDropped(t *testing.T) {
+	bad := offer("bad", "solo")
+	bad.Evidence = nil // no source URL or timestamp
+	p := &fake{id: "solo", fn: returns(offer("good", "solo"), bad)}
+	res, _ := router(t, fast("solo"), p).Search(context.Background(), provider.SearchQuery{Text: "x"})
+	rep := report(t, res, "solo")
+	if len(res.Offers) != 1 || rep.Offers != 1 || rep.Rejected != 1 {
+		t.Fatalf("offers=%d report=%+v", len(res.Offers), rep)
+	}
+}
+
+func TestRegionDefaultsAndValidation(t *testing.T) {
+	var seen provider.SearchQuery
+	p := &fake{id: "solo", fn: func(_ context.Context, q provider.SearchQuery) ([]commerce.Offer, error) {
+		seen = q
+		return nil, nil
+	}}
+	r := router(t, fast("solo"), p)
+	if _, err := r.Search(context.Background(), provider.SearchQuery{Text: "x", CEP: "01001000"}); err != nil {
+		t.Fatal(err)
+	}
+	if seen.Region != br || seen.CEP != "01001000" {
+		t.Fatalf("query passed as %+v", seen)
+	}
+	if _, err := r.Search(context.Background(), provider.SearchQuery{Text: "x", CEP: "123"}); err == nil {
+		t.Fatal("invalid CEP accepted")
+	}
+	if _, err := r.Search(context.Background(), provider.SearchQuery{}); err == nil {
+		t.Fatal("empty query accepted")
+	}
+}
+
+func TestCallerCancellation(t *testing.T) {
+	p := &fake{id: "solo", fn: func(ctx context.Context, _ provider.SearchQuery) ([]commerce.Offer, error) {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	res, err := router(t, fast("solo"), p).Search(ctx, provider.SearchQuery{Text: "x"})
+	if err != nil || report(t, res, "solo").Outcome != OutcomeError || !res.Partial {
+		t.Fatalf("res=%+v err=%v", res, err)
+	}
+}

@@ -51,6 +51,9 @@ nix develop -c go run ./cmd/gateway
 | `OCG_HTTP_ADDR`              | `127.0.0.1:8080` | Must be loopback unless `OCG_ALLOW_NON_LOOPBACK=true`                       |
 | `OCG_ALLOW_NON_LOOPBACK`     | `false`          | Deliberate exposure; there is no authentication yet                         |
 | `OCG_MIGRATE_ON_START`       | `true`           | Applies embedded migrations at startup                                      |
+| `OCG_LOMADEE_API_KEY_FILE`   | unset            | File with a Lomadee affiliate API key; enables the Lomadee provider         |
+| `OCG_COUNTRY`                | `BR`             | Market for searches; only `BR` for now                                      |
+| `OCG_LOCALE`                 | `pt-BR`          | `pt-BR` or `en-US`                                                          |
 | `OCG_LOG_LEVEL`              | `info`           | `debug`, `info`, `warn`, `error`                                            |
 | `OCG_SHUTDOWN_TIMEOUT`       | `15s`            | Drain time on SIGTERM, at most `5m`                                         |
 | `OCG_INFERENCE_MODE`         | `mock`           | Only `mock` is accepted (V1C-141)                                           |

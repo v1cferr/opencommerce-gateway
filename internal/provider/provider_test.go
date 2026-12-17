@@ -24,7 +24,7 @@ func (full) LookupOffer(context.Context, OfferRef) (commerce.Offer, error) {
 	return commerce.Offer{}, ErrNotFound
 }
 
-func (full) QuoteShipping(context.Context, OfferRef, commerce.CEP) ([]commerce.ShippingQuote, []commerce.Evidence, error) {
+func (full) QuoteShipping(context.Context, ShippingRequest) ([]commerce.ShippingQuote, []commerce.Evidence, error) {
 	return nil, nil, ErrUnavailable
 }
 
@@ -65,6 +65,28 @@ func TestRegistry(t *testing.T) {
 	} {
 		if err := r.Register(tc.p); err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%s: got %v", name, err)
+		}
+	}
+}
+
+func TestShippingRequestValidate(t *testing.T) {
+	value, _ := commerce.New(34990, commerce.BRL)
+	ok := ShippingRequest{
+		Origin: "01001000", Destination: "20040002",
+		Parcel: Parcel{WidthCM: 15, HeightCM: 10, LengthCM: 20, WeightGrams: 400, DeclaredValue: value},
+	}
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	bad := ok
+	bad.Origin = "123"
+	bad.Parcel.WeightGrams = 0
+	bad.Parcel.WidthCM = 500
+	bad.Parcel.DeclaredValue = commerce.Money{AmountMinor: -1, Currency: commerce.BRL}
+	err := bad.Validate()
+	for _, want := range []string{"origin", "weight", "width", "declared value"} {
+		if err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("missing %q in %v", want, err)
 		}
 	}
 }

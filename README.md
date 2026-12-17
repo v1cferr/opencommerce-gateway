@@ -23,6 +23,7 @@ See [Development](docs/DEVELOPMENT.md). In short: generate the two password file
 - [Threat model](docs/THREAT_MODEL.md)
 - [Roadmap](docs/ROADMAP.md)
 - [CommerceBench-BR](docs/research/COMMERCEBENCH-BR.md)
+- [Provider audit](docs/research/PROVIDER-AUDIT.md)
 - [Engineering instructions](CLAUDE.md)
 - [Contributing](CONTRIBUTING.md)
 - [Security](SECURITY.md)
