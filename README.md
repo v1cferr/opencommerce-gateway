@@ -2,8 +2,21 @@
 
 Open-source, local-first, Brazil-first agentic commerce infrastructure for reliable product and service discovery, price intelligence, continuous monitoring, and eventually human-authorized transactions.
 
-**Status: pre-alpha — design and implementation planning. No working search, monitoring or payment features are claimed yet.**
+**Status: pre-alpha. Architecture and roadmap only; no working search, monitoring or payment features are claimed.**
 
-The project aims to unify commerce providers through a common, evidence-grounded API and MCP interface. It is designed to run on user-owned infrastructure and support user-configured AI providers without requiring a local language model.
+## Goals
+- Federated search across Brazilian providers, with evidence-backed price, product identity, availability and CEP-specific delivery verification.
+- Unified read-only REST and MCP tools, independent of any specific LLM.
+- Deterministic monitoring and optional remote inference through user-configured providers.
+- Reproducible quality evaluation with CommerceBench-BR.
+- Local self-hosting, with payments explicitly disabled in the MVP.
 
-See the upcoming architecture and contribution documentation for implementation scope. Payments are out of scope for the initial release.
+## Documentation
+- [Architecture](docs/ARCHITECTURE.md)
+- [Roadmap](docs/ROADMAP.md)
+- [CommerceBench-BR](docs/research/COMMERCEBENCH-BR.md)
+- [Engineering instructions](CLAUDE.md)
+- [Contributing](CONTRIBUTING.md)
+- [Security](SECURITY.md)
+
+Proposed stack: Go, Python, PostgreSQL, MCP, REST, Compose. No local LLM required. Apache-2.0 is the intended license; the license file must be installed before code distribution.
