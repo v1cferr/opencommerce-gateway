@@ -5,14 +5,15 @@ reason survives after the people who made it move on. Records are
 immutable once accepted: to change a decision, add a record that
 supersedes it.
 
-| ADR                                       | Decision                                                | Status   |
-| ----------------------------------------- | ------------------------------------------------------- | -------- |
-| [0001](0001-modular-monolith.md)          | Go modular monolith with hexagonal boundaries           | Accepted |
-| [0002](0002-http-and-logging.md)          | Chi router and standard-library structured logging      | Accepted |
-| [0003](0003-postgresql-access.md)         | PostgreSQL 17 with pgx, embedded goose migrations, sqlc | Accepted |
-| [0004](0004-local-runtime.md)             | Compose testbed, loopback by default, Nix dev shell     | Accepted |
-| [0005](0005-license.md)                   | PolyForm Shield 1.0.0 with a CLA                        | Accepted |
-| [0006](0006-supply-chain.md)              | Pinning, vulnerability and secret scanning, SBOM        | Accepted |
-| [0007](0007-deferred-components.md)       | Components deferred until a measured need               | Accepted |
+| ADR                                 | Decision                                                | Status   |
+| ----------------------------------- | ------------------------------------------------------- | -------- |
+| [0001](0001-modular-monolith.md)    | Go modular monolith with hexagonal boundaries           | Accepted |
+| [0002](0002-http-and-logging.md)    | Chi router and standard-library structured logging      | Accepted |
+| [0003](0003-postgresql-access.md)   | PostgreSQL 17 with pgx, embedded goose migrations, sqlc | Accepted |
+| [0004](0004-local-runtime.md)       | Compose testbed, loopback by default, Nix dev shell     | Accepted |
+| [0005](0005-license.md)             | PolyForm Shield 1.0.0 with a CLA                        | Accepted |
+| [0006](0006-supply-chain.md)        | Pinning, vulnerability and secret scanning, SBOM        | Accepted |
+| [0007](0007-deferred-components.md) | Components deferred until a measured need               | Accepted |
+| [0008](0008-commerce-contracts.md)  | Commerce contracts, money and field-level provenance    | Accepted |
 
 Template: Context, Decision, Alternatives considered, Consequences.

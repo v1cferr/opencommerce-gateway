@@ -1,0 +1,70 @@
+package provider
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
+)
+
+type base struct{ id string }
+
+func (b base) Info() Info { return Info{ID: b.id, Name: b.id, Kind: KindFeed} }
+
+// searchOnly supports search and nothing else.
+type searchOnly struct{ base }
+
+func (searchOnly) Search(context.Context, SearchQuery) ([]commerce.Offer, error) { return nil, nil }
+
+// full supports every capability.
+type full struct{ searchOnly }
+
+func (full) LookupOffer(context.Context, OfferRef) (commerce.Offer, error) {
+	return commerce.Offer{}, ErrNotFound
+}
+
+func (full) QuoteShipping(context.Context, OfferRef, commerce.CEP) ([]commerce.ShippingQuote, []commerce.Evidence, error) {
+	return nil, nil, ErrUnavailable
+}
+
+func TestCapabilitiesFollowImplementation(t *testing.T) {
+	if got := Capabilities(searchOnly{base{"a"}}); len(got) != 1 || got[0] != CapSearch {
+		t.Errorf("searchOnly = %v", got)
+	}
+	if got := Capabilities(full{searchOnly{base{"b"}}}); len(got) != 3 {
+		t.Errorf("full = %v", got)
+	}
+	if got := Capabilities(base{"c"}); len(got) != 0 {
+		t.Errorf("base = %v", got)
+	}
+}
+
+func TestRegistry(t *testing.T) {
+	r := NewRegistry()
+	for _, p := range []Provider{full{searchOnly{base{"zeta-store"}}}, searchOnly{base{"alpha-feed"}}} {
+		if err := r.Register(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := r.With(CapShippingQuote); len(got) != 1 || got[0].Info().ID != "zeta-store" {
+		t.Errorf("shipping providers = %v", got)
+	}
+	s := r.Searchers()
+	if len(s) != 2 || s[0].Info().ID != "alpha-feed" {
+		t.Errorf("searchers not sorted by id: %v", s)
+	}
+
+	for name, tc := range map[string]struct {
+		p    Provider
+		want string
+	}{
+		"duplicate":     {searchOnly{base{"alpha-feed"}}, "already registered"},
+		"no capability": {base{"bare"}, "implements no capability"},
+		"bad id":        {searchOnly{base{"Bad ID"}}, "lowercase"},
+	} {
+		if err := r.Register(tc.p); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: got %v", name, err)
+		}
+	}
+}
