@@ -1,0 +1,92 @@
+package egress
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"strings"
+	"testing"
+)
+
+func TestBlocksBeforeConnecting(t *testing.T) {
+	c := New(Config{AllowedDomains: []string{"loja.example"}})
+	for _, u := range []string{
+		"http://loja.example/p/1",                  // not https
+		"https://evil.example/p/1",                 // not allowlisted
+		"https://loja.example.evil.example/",       // suffix trick
+		"https://user:pw@loja.example/",            // credentials
+		"https://169.254.169.254/latest/meta-data", // metadata IP, not allowlisted
+		"file:///etc/passwd",
+		"://bad",
+	} {
+		if _, err := c.Get(context.Background(), u); !errors.Is(err, ErrBlocked) {
+			t.Errorf("%s: err = %v, want ErrBlocked", u, err)
+		}
+	}
+	if !c.Allowed("www.loja.example") || !c.Allowed("LOJA.example.") || c.Allowed("xloja.example") {
+		t.Error("allowlist matching is wrong")
+	}
+}
+
+func TestRefusesPrivateAddresses(t *testing.T) {
+	c := New(Config{})
+	for _, s := range []string{"10.0.0.1", "192.168.1.1", "127.0.0.1", "169.254.169.254", "100.64.0.1", "::1", "fe80::1", "fd00::1", "0.0.0.0", "224.0.0.1"} {
+		if err := c.checkIP(netip.MustParseAddr(s)); err == nil {
+			t.Errorf("%s allowed", s)
+		}
+	}
+	for _, s := range []string{"8.8.8.8", "2001:4860:4860::8888"} {
+		if err := c.checkIP(netip.MustParseAddr(s)); err != nil {
+			t.Errorf("%s refused: %v", s, err)
+		}
+	}
+}
+
+// A public name that resolves to loopback (DNS rebinding) is refused at
+// dial time: "localhost" stands in for such a name here.
+func TestDialRefusesNamesResolvingToLoopback(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	defer srv.Close()
+	port := srv.URL[strings.LastIndex(srv.URL, ":"):]
+	c := New(Config{AllowedDomains: []string{"localhost"}})
+	c.cfg.allowPrivate = false
+	// Bypass the scheme check to exercise the dialer alone.
+	req, _ := http.NewRequest(http.MethodGet, "http://localhost"+port, nil)
+	resp, err := c.http.Do(req)
+	if resp != nil {
+		_ = resp.Body.Close()
+	}
+	if err == nil || !strings.Contains(err.Error(), "disallowed addresses") {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestRedirectAndSizeLimits(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/big", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(make([]byte, 100)) })
+	mux.HandleFunc("/out", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "https://evil.example/", http.StatusFound)
+	})
+	mux.HandleFunc("/ok", func(w http.ResponseWriter, r *http.Request) {
+		if r.UserAgent() != UserAgent {
+			w.WriteHeader(http.StatusBadRequest)
+		}
+		_, _ = w.Write([]byte("hi"))
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	c := New(Config{AllowedDomains: []string{"127.0.0.1"}, MaxBodyBytes: 10, allowPrivate: true})
+
+	if _, err := c.Get(context.Background(), srv.URL+"/big"); !errors.Is(err, ErrBlocked) {
+		t.Errorf("oversized body: %v", err)
+	}
+	if _, err := c.Get(context.Background(), srv.URL+"/out"); !errors.Is(err, ErrBlocked) {
+		t.Errorf("redirect off the allowlist: %v", err)
+	}
+	resp, err := c.Get(context.Background(), srv.URL+"/ok")
+	if err != nil || resp.StatusCode != 200 || string(resp.Body) != "hi" || resp.FetchedAt.IsZero() {
+		t.Fatalf("ok fetch: %+v %v", resp, err)
+	}
+}
