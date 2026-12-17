@@ -42,6 +42,10 @@ type Config struct {
 	DatabasePassword Secret
 	MigrateOnStart   bool
 
+	// LomadeeAPIKey enables the Lomadee search provider when set. It is
+	// read from OCG_LOMADEE_API_KEY_FILE only, never from a plain variable.
+	LomadeeAPIKey Secret
+
 	// Country (ISO 3166-1 alpha-2) and Locale (BCP 47) scope searches.
 	// Brazil is the only supported market for now.
 	Country string
@@ -93,6 +97,14 @@ func Load(getenv func(string) string) (Config, error) {
 			errs = append(errs, fmt.Errorf("OCG_DATABASE_PASSWORD_FILE: %w", err))
 		}
 		cfg.DatabasePassword = pw
+	}
+
+	if path := get("OCG_LOMADEE_API_KEY_FILE", ""); path != "" {
+		key, err := readSecretFile(path)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("OCG_LOMADEE_API_KEY_FILE: %w", err))
+		}
+		cfg.LomadeeAPIKey = key
 	}
 
 	if err := cfg.LogLevel.UnmarshalText([]byte(get("OCG_LOG_LEVEL", "info"))); err != nil {

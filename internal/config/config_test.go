@@ -141,6 +141,18 @@ func TestDatabasePasswordFile(t *testing.T) {
 		t.Errorf("trailing newline not trimmed or value wrong")
 	}
 
+	keyPath := filepath.Join(dir, "lomadee")
+	if err := os.WriteFile(keyPath, []byte("lomadee-key\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = Load(env(map[string]string{"OCG_DATABASE_URL": testDSN, "OCG_LOMADEE_API_KEY_FILE": keyPath}))
+	if err != nil || cfg.LomadeeAPIKey.Reveal() != "lomadee-key" {
+		t.Errorf("lomadee key: %v", err)
+	}
+	if _, err := Load(env(map[string]string{"OCG_DATABASE_URL": testDSN, "OCG_LOMADEE_API_KEY_FILE": filepath.Join(dir, "nope")})); err == nil {
+		t.Error("missing key file accepted")
+	}
+
 	empty := filepath.Join(dir, "empty")
 	if err := os.WriteFile(empty, []byte("\n"), 0o600); err != nil {
 		t.Fatal(err)
