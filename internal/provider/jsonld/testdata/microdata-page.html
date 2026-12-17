@@ -1,0 +1,24 @@
+<!doctype html>
+<!-- Synthetic fixture: fictional store and product, written for tests. -->
+<html lang="pt-BR"><body>
+<div itemscope itemtype="https://schema.org/Product">
+  <h1 itemprop="name">Caixa de som Exemplo</h1>
+  <span itemprop="brand" itemscope itemtype="https://schema.org/Brand"><span itemprop="name">Exemplo</span></span>
+  <meta itemprop="gtin13" content="7891234567895">
+  <div itemprop="offers" itemscope itemtype="https://schema.org/Offer">
+    <span itemprop="priceCurrency" content="BRL">R$</span>
+    <span itemprop="price" content="199.90">199,90</span>
+    <link itemprop="availability" href="https://schema.org/OutOfStock">
+    <div itemprop="seller" itemscope itemtype="https://schema.org/Organization"><span itemprop="name">Loja Exemplo</span></div>
+  </div>
+  <section>
+    <h2>Quem viu também viu</h2>
+    <div itemprop="isRelatedTo" itemscope itemtype="https://schema.org/Product">
+      <span itemprop="name">Outro produto</span>
+      <div itemprop="offers" itemscope itemtype="https://schema.org/Offer">
+        <span itemprop="price" content="9.90"></span><span itemprop="priceCurrency" content="BRL"></span>
+      </div>
+    </div>
+  </section>
+</div>
+</body></html>

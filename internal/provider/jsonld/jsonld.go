@@ -1,5 +1,6 @@
 // Package jsonld verifies an offer by re-reading its product page and the
-// schema.org JSON-LD the merchant publishes there for search engines. It
+// structured data the merchant publishes there for search engines:
+// schema.org JSON-LD first, then microdata, then OpenGraph product tags. It
 // only reads domains on the egress allowlist whose robots.txt allows it.
 package jsonld
 
@@ -79,14 +80,11 @@ func (v *Verifier) LookupOffer(ctx context.Context, ref provider.OfferRef) (comm
 	if err := statusErr(resp.StatusCode); err != nil {
 		return commerce.Offer{}, err
 	}
-	products, err := extractProducts(resp.Body)
-	if err != nil {
-		return commerce.Offer{}, err
-	}
+	products, method := extract(resp.Body)
 	if len(products) == 0 {
-		return commerce.Offer{}, fmt.Errorf("%w: no schema.org Product on the page", provider.ErrNotFound)
+		return commerce.Offer{}, fmt.Errorf("%w: no product data (JSON-LD, microdata or OpenGraph) on the page", provider.ErrNotFound)
 	}
-	o := toOffer(products[0], resp)
+	o := toOffer(products[0], resp, method)
 	return o, o.Validate()
 }
 
@@ -287,7 +285,7 @@ func m2num(v any) json.Number {
 
 const evidenceID = "ev-page"
 
-func toOffer(p ldProduct, resp egress.Response) commerce.Offer {
+func toOffer(p ldProduct, resp egress.Response, method commerce.Method) commerce.Offer {
 	host := strings.TrimPrefix(strings.ToLower(resp.URL.Hostname()), "www.")
 	o := commerce.Offer{
 		SchemaVersion: commerce.SchemaVersion,
@@ -302,7 +300,7 @@ func toOffer(p ldProduct, resp egress.Response) commerce.Offer {
 		Stock:         commerce.Unknown[commerce.StockState](),
 		Evidence: []commerce.Evidence{{
 			ID: evidenceID, ProviderID: ID, SourceURL: resp.URL.String(),
-			RetrievedAt: resp.FetchedAt, Method: commerce.MethodJSONLD,
+			RetrievedAt: resp.FetchedAt, Method: method,
 		}},
 	}
 	if commerce.ValidGTIN(p.gtin) {

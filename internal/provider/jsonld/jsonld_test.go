@@ -193,11 +193,84 @@ func TestInvalidRef(t *testing.T) {
 func FuzzExtract(f *testing.F) {
 	f.Add([]byte(`<script type="application/ld+json">{"@type":"Product","offers":{"price":"1.00"}}</script>`))
 	f.Add([]byte(`<script type="application/ld+json">[{"@graph":[{"@type":["Product"]}]}]</script>`))
+	f.Add([]byte(`<div itemscope itemtype="https://schema.org/Product"><div itemprop="offers" itemscope itemtype="https://schema.org/Offer"><span itemprop="price" content="1.00"></span></div></div>`))
+	f.Add([]byte(`<meta property="product:price:amount" content="1.00">`))
 	f.Fuzz(func(t *testing.T, b []byte) {
-		ps, _ := extractProducts(b)
+		ps, method := extract(b)
 		for _, p := range ps {
 			u, _ := url.Parse(productURL)
-			_ = toOffer(p, egress.Response{URL: u, FetchedAt: fetchedAt})
+			_ = toOffer(p, egress.Response{URL: u, FetchedAt: fetchedAt}, method)
 		}
 	})
+}
+
+func lookupPage(t *testing.T, body string) commerce.Offer {
+	t.Helper()
+	f := &fakeFetcher{pages: map[string]page{"https://loja.example/robots.txt": {200, ""}, productURL: {200, body}}}
+	o, err := lookup(t, f, productURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return o
+}
+
+func readFixture(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile("testdata/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestMicrodata(t *testing.T) {
+	o := lookupPage(t, readFixture(t, "microdata-page.html"))
+	want, _ := commerce.Parse("199.90", commerce.BRL)
+	if o.ListPrice.Status != commerce.StatusVerified || *o.ListPrice.Value != want {
+		t.Errorf("price = %+v (the related product's R$9.90 must not leak in)", o.ListPrice)
+	}
+	if *o.Stock.Value != commerce.StockOutOfStock || o.VariantID != "gtin:7891234567895" || o.Merchant.Name != "Loja Exemplo" {
+		t.Errorf("stock %+v variant %s merchant %+v", o.Stock, o.VariantID, o.Merchant)
+	}
+	if o.Evidence[0].Method != commerce.MethodDeterministic {
+		t.Errorf("method = %s", o.Evidence[0].Method)
+	}
+}
+
+func TestOpenGraph(t *testing.T) {
+	o := lookupPage(t, readFixture(t, "opengraph-page.html"))
+	want, _ := commerce.Parse("89.90", commerce.BRL)
+	if *o.ListPrice.Value != want || *o.Stock.Value != commerce.StockInStock || o.Evidence[0].Method != commerce.MethodDeterministic {
+		t.Errorf("price %+v stock %+v method %s", o.ListPrice, o.Stock, o.Evidence[0].Method)
+	}
+	noPrice := `<meta property="og:type" content="product"><meta property="og:title" content="x">`
+	f := &fakeFetcher{pages: map[string]page{"https://loja.example/robots.txt": {200, ""}, productURL: {200, noPrice}}}
+	if _, err := lookup(t, f, productURL); !errors.Is(err, provider.ErrNotFound) {
+		t.Errorf("og page without price: %v", err)
+	}
+	comma := `<meta property="product:price:amount" content="89,90"><meta property="product:price:currency" content="BRL">`
+	if o := lookupPage(t, comma); o.ListPrice.Status != commerce.StatusUnknown {
+		t.Errorf("comma decimal guessed: %+v", o.ListPrice)
+	}
+}
+
+func TestJSONLDWinsAndFormatsAreNotMixed(t *testing.T) {
+	both := readFixture(t, "product-page.html") + `<meta property="product:price:amount" content="1.00"><meta property="product:price:currency" content="BRL">`
+	o := lookupPage(t, both)
+	want, _ := commerce.Parse("349.90", commerce.BRL)
+	if *o.ListPrice.Value != want || o.Evidence[0].Method != commerce.MethodJSONLD {
+		t.Errorf("price %+v method %s", o.ListPrice, o.Evidence[0].Method)
+	}
+}
+
+func TestOGAvailability(t *testing.T) {
+	for in, want := range map[string]commerce.StockState{"in stock": commerce.StockInStock, "OOS": commerce.StockOutOfStock, "preorder": commerce.StockPreorder} {
+		got, ok := availability(ogAvailability(in))
+		if !ok || got != want {
+			t.Errorf("%q -> %s", in, got)
+		}
+	}
+	if _, ok := availability(ogAvailability("talvez")); ok {
+		t.Error("unknown value mapped")
+	}
 }
