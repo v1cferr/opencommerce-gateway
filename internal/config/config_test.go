@@ -28,6 +28,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.ShutdownTimeout != 15*time.Second {
 		t.Errorf("ShutdownTimeout = %s", cfg.ShutdownTimeout)
 	}
+	if cfg.Country != "BR" || cfg.Locale != "pt-BR" {
+		t.Errorf("region defaults = %s/%s", cfg.Country, cfg.Locale)
+	}
 	if cfg.LogLevel != slog.LevelInfo || !cfg.MigrateOnStart || cfg.PaymentsEnabled || cfg.InferenceMode != "mock" {
 		t.Errorf("unexpected defaults: %+v", cfg)
 	}
@@ -53,6 +56,8 @@ func TestLoadRejects(t *testing.T) {
 		{"live inference", map[string]string{"OCG_INFERENCE_MODE": "anthropic"}, "only \"mock\""},
 		{"bad bool", map[string]string{"OCG_MIGRATE_ON_START": "yes please"}, "not a boolean"},
 		{"bad level", map[string]string{"OCG_LOG_LEVEL": "loud"}, "OCG_LOG_LEVEL"},
+		{"other country", map[string]string{"OCG_COUNTRY": "AR"}, "only \"BR\""},
+		{"bad locale", map[string]string{"OCG_LOCALE": "pt_BR"}, "OCG_LOCALE"},
 		{"bad timeout", map[string]string{"OCG_SHUTDOWN_TIMEOUT": "soon"}, "not a duration"},
 		{"zero timeout", map[string]string{"OCG_SHUTDOWN_TIMEOUT": "0s"}, "outside (0, 5m]"},
 	}
