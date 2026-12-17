@@ -47,12 +47,20 @@ const (
 	CapShippingQuote Capability = "shipping_quote"
 )
 
+// Region scopes a search: the market and the language queries are written
+// in. Providers use it to pick a site (e.g. a ".com.br" storefront).
+type Region struct {
+	Country string // ISO 3166-1 alpha-2, e.g. "BR"
+	Locale  string // BCP 47, e.g. "pt-BR"
+}
+
 // SearchQuery is a product search. CEP, when set, asks for delivery
 // information to that destination.
 type SearchQuery struct {
-	Text  string
-	CEP   commerce.CEP
-	Limit int
+	Text   string
+	Region Region
+	CEP    commerce.CEP
+	Limit  int
 }
 
 // Searcher finds offers for free text.
