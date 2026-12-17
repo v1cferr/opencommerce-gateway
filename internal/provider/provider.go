@@ -86,7 +86,48 @@ type OfferLookup interface {
 // the returned quotes.
 type ShippingQuoter interface {
 	Provider
-	QuoteShipping(ctx context.Context, ref OfferRef, cep commerce.CEP) ([]commerce.ShippingQuote, []commerce.Evidence, error)
+	QuoteShipping(ctx context.Context, req ShippingRequest) ([]commerce.ShippingQuote, []commerce.Evidence, error)
+}
+
+// ShippingRequest is everything a carrier needs to price a delivery. The
+// origin and parcel are rarely published by merchants, so the caller must
+// supply them explicitly; a quoter never assumes a default parcel.
+type ShippingRequest struct {
+	Ref         OfferRef
+	Origin      commerce.CEP
+	Destination commerce.CEP
+	Parcel      Parcel
+}
+
+// Parcel is a package's size, weight and declared value.
+type Parcel struct {
+	WidthCM, HeightCM, LengthCM int
+	WeightGrams                 int
+	DeclaredValue               commerce.Money
+}
+
+// Validate rejects missing or implausible parcels.
+func (r ShippingRequest) Validate() error {
+	var errs []error
+	if err := r.Origin.Validate(); err != nil {
+		errs = append(errs, fmt.Errorf("origin: %w", err))
+	}
+	if err := r.Destination.Validate(); err != nil {
+		errs = append(errs, fmt.Errorf("destination: %w", err))
+	}
+	p := r.Parcel
+	for name, v := range map[string]int{"width": p.WidthCM, "height": p.HeightCM, "length": p.LengthCM} {
+		if v < 1 || v > 200 {
+			errs = append(errs, fmt.Errorf("parcel %s %d cm out of 1..200", name, v))
+		}
+	}
+	if p.WeightGrams < 1 || p.WeightGrams > 100_000 {
+		errs = append(errs, fmt.Errorf("parcel weight %d g out of 1..100000", p.WeightGrams))
+	}
+	if err := p.DeclaredValue.Validate(); err != nil || p.DeclaredValue.AmountMinor < 0 {
+		errs = append(errs, errors.New("parcel declared value must be a non-negative BRL amount"))
+	}
+	return errors.Join(errs...)
 }
 
 // Errors providers return so callers can tell outcomes apart.
