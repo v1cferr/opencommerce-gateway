@@ -22,8 +22,10 @@
             syft
             postgresql_17
           ];
-          # Keep Go from downloading a different toolchain behind the pinned one.
-          GOTOOLCHAIN = "local";
+          # go.mod's toolchain directive is the source of truth: when it is
+          # newer than this Go, the go command fetches that release and
+          # verifies it against the checksum database.
+          GOTOOLCHAIN = "auto";
         };
       });
     };
