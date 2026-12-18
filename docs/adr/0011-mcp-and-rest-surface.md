@@ -1,0 +1,54 @@
+# ADR 0011: MCP and REST surface
+
+Status: Accepted (V1C-143)
+
+## Context
+
+External agents and applications need the gateway's search, comparison,
+verification and shipping estimates. Agents speak MCP, applications speak
+HTTP, and both read text that third parties wrote. The MVP must expose no
+financial or state-changing capability.
+
+## Decision
+
+- **One service layer, thin adapters.** `internal/service` owns the use
+  cases, their input limits and their error classes. REST (`/v1`) and MCP
+  are adapters over it, so they cannot drift apart.
+- **Four read-only tools:** `search_products`, `compare_offers`,
+  `verify_offer` and `quote_shipping`. Each is annotated read-only and
+  non-destructive. Tools whose capability is not configured are not
+  advertised at all. `get_offer` waits for offer persistence.
+- **MCP through the official Go SDK**, over two transports:
+  - stdio (`gateway mcp`): no port and no database, for local agents;
+  - streamable HTTP at `/mcp`: stateless with JSON responses, the SDK's
+    DNS-rebinding protection, standard-library cross-origin protection
+    and a 1 MiB body cap.
+- **Untrusted content stays data.**
+  - Results are structured JSON, and each one carries a notice that
+    offer text is third-party data.
+  - Free text is stripped of control and format characters and bounded.
+  - The server instructions restate the evidence rules.
+  - Because every tool is read-only, injected text has no action to
+    trigger.
+- **Errors are classified once.** `service.Describe` maps errors to a
+  status and a fixed message. Provider responses and internal details
+  never reach clients.
+- **Optional Bearer token** on `/v1` and `/mcp`, read from a file and
+  compared in constant time. Health probes stay open. The gateway warns
+  at startup when it listens beyond loopback without a token.
+- **OpenAPI 3.1** documents REST and reuses the v1 commerce schema.
+  Contract tests keep routes, references and responses in line with it.
+
+## Alternatives considered
+
+- **Stateful MCP sessions:** they enable server-to-client requests, which
+  no tool needs, and add a session to protect.
+- **Separate MCP and REST implementations:** faster to write, but two
+  places for limits and error handling to diverge.
+- **OAuth for MCP:** right for a hosted, multi-user gateway. That is not
+  this deployment yet (V1C-145, V1C-146).
+
+## Consequences
+
+- Adding a capability means one service method plus two short adapters.
+- A token becomes mandatory with the hosted deployment work (V1C-146).

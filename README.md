@@ -24,6 +24,7 @@ See [Development](docs/DEVELOPMENT.md). In short: generate the two password file
 - [Roadmap](docs/ROADMAP.md)
 - [CommerceBench-BR](docs/research/COMMERCEBENCH-BR.md)
 - [Provider audit](docs/research/PROVIDER-AUDIT.md)
+- [Integrating agents and applications (MCP and REST)](docs/INTEGRATIONS.md)
 - [Engineering instructions](CLAUDE.md)
 - [Contributing](CONTRIBUTING.md)
 - [Security](SECURITY.md)
