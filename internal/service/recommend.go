@@ -1,0 +1,265 @@
+package service
+
+import (
+	"context"
+	"slices"
+	"strings"
+
+	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
+	"github.com/v1cferr/opencommerce-gateway/internal/federation"
+	"github.com/v1cferr/opencommerce-gateway/internal/resolve"
+)
+
+// RecommendMethod names the ranking rules, so results can be compared
+// across versions and evaluated (V1C-142).
+const RecommendMethod = "confirmed_price_v1"
+
+// Limits on recommend_products.
+const (
+	DefaultAlternatives = 5
+	MaxAlternatives     = 20
+)
+
+// Caveats every recommendation carries: what the ranking does not do.
+const (
+	CaveatPriceOnly    = "Ranked by confirmed price only. Specifications, condition (new, used, refurbished), warranty and seller reputation are not weighed: compare them before buying."
+	CaveatNoShipping   = "Shipping is not included in the prices: it depends on the merchant and the destination."
+	CaveatPartial      = "Some providers did not answer; cheaper offers may exist."
+	CaveatNoSources    = "No provider is configured or none answered: there is nothing to recommend."
+	CaveatNoConfirmed  = "No offer has both a confirmed price and confirmed stock; see to_check."
+	reasonCheapest     = "lowest confirmed price for this item among the offers found"
+	reasonCorroborated = "price confirmed by more than one source"
+	reasonPix          = "price is the Pix price"
+)
+
+// RecommendInput asks for the best options for a product.
+type RecommendInput struct {
+	Query        string `json:"query" jsonschema:"the product, as a person would type it, 1 to 200 characters"`
+	CEP          string `json:"cep,omitempty" jsonschema:"optional Brazilian postal code (8 digits) for delivery context"`
+	MaxPrice     string `json:"max_price,omitempty" jsonschema:"optional budget in BRL as a decimal string, e.g. 2500.00"`
+	GTIN         string `json:"gtin,omitempty" jsonschema:"optional exact item (GTIN-8, 12, 13 or 14)"`
+	Alternatives int    `json:"alternatives,omitempty" jsonschema:"how many alternatives besides the pick, 0 to 20 (default 5)"`
+}
+
+// Choice is one recommended item: its best offer and why.
+type Choice struct {
+	// Product groups offers of the same item: "gtin:<GTIN-14>" when the
+	// item is identified, otherwise the offer id (one merchant).
+	Product string         `json:"product"`
+	Offer   commerce.Offer `json:"offer"`
+	// Price is the lowest confirmed price of the offer; PriceKind says
+	// whether it is the Pix or the list price.
+	Price     commerce.Money `json:"price"`
+	PriceKind string         `json:"price_kind" jsonschema:"pix or list"`
+	// OtherMerchants counts other offers of the same item with a
+	// confirmed price and stock; NextPrice is the cheapest of them.
+	OtherMerchants int             `json:"other_merchants"`
+	NextPrice      *commerce.Money `json:"next_price,omitempty"`
+	Reasons        []string        `json:"reasons"`
+}
+
+// ToCheck is an offer that may be cheaper but whose price or stock is not
+// confirmed. It is never recommended.
+type ToCheck struct {
+	Offer  commerce.Offer `json:"offer"`
+	Reason string         `json:"reason"`
+}
+
+// RecommendOutput is the pick, ranked alternatives and what to check.
+type RecommendOutput struct {
+	Notice       string                    `json:"notice"`
+	Method       string                    `json:"method"`
+	Pick         *Choice                   `json:"pick,omitempty"`
+	Alternatives []Choice                  `json:"alternatives"`
+	ToCheck      []ToCheck                 `json:"to_check"`
+	Caveats      []string                  `json:"caveats"`
+	Sources      []federation.SourceReport `json:"sources"`
+	Partial      bool                      `json:"partial"`
+	Rejected     int                       `json:"rejected_by_constraints"`
+}
+
+// RecommendProducts searches every configured provider and recommends the
+// item with the lowest confirmed price, then the next distinct items.
+//
+// Only offers whose price and stock are both verified or corroborated can
+// be recommended. Offers of the same item (same GTIN) form one choice,
+// represented by its cheapest merchant. Cheaper offers that lack
+// confirmation are listed under to_check, never recommended. No inference
+// is used: the same offers always give the same answer.
+func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (RecommendOutput, error) {
+	n := in.Alternatives
+	switch {
+	case n == 0:
+		n = DefaultAlternatives
+	case n < 0 || n > MaxAlternatives:
+		return RecommendOutput{}, invalid("alternatives must be 0 to %d", MaxAlternatives)
+	}
+	res, err := s.SearchProducts(ctx, SearchInput{Query: in.Query, CEP: in.CEP, MaxPrice: in.MaxPrice, GTIN: in.GTIN, Limit: MaxResults})
+	if err != nil {
+		return RecommendOutput{}, err
+	}
+	out := RecommendOutput{
+		Notice: Notice, Method: RecommendMethod, Alternatives: []Choice{}, ToCheck: []ToCheck{},
+		Sources: res.Sources, Partial: res.Partial, Rejected: res.Rejected,
+		Caveats: []string{CaveatPriceOnly, CaveatNoShipping},
+	}
+
+	type cand struct {
+		offer commerce.Offer
+		price commerce.Money
+		kind  string
+	}
+	groups := map[string][]cand{}
+	var order []string
+	for _, o := range res.Offers {
+		// With constraints, only offers that satisfy them for certain.
+		if a, ok := res.Assessments[o.ID]; ok && a.Verdict != resolve.Match {
+			out.ToCheck = append(out.ToCheck, ToCheck{o, "does not confirm every constraint: " + strings.Join(a.Reasons, "; ")})
+			continue
+		}
+		p, kind, okPrice := bestConfirmedPrice(o)
+		okStock := confirmed(o.Stock.Status) && o.Stock.Value != nil &&
+			(*o.Stock.Value == commerce.StockInStock || *o.Stock.Value == commerce.StockLimited)
+		switch {
+		case !okPrice:
+			out.ToCheck = append(out.ToCheck, ToCheck{o, "price not confirmed (" + string(o.ListPrice.Status) + ")"})
+			continue
+		case !okStock:
+			out.ToCheck = append(out.ToCheck, ToCheck{o, "stock not confirmed as available (" + string(o.Stock.Status) + ")"})
+			continue
+		}
+		key := o.ID
+		if g, ok := strings.CutPrefix(o.VariantID, "gtin:"); ok {
+			if g14, ok := resolve.GTIN14(g); ok {
+				key = "gtin:" + g14
+			}
+		}
+		if _, seen := groups[key]; !seen {
+			order = append(order, key)
+		}
+		groups[key] = append(groups[key], cand{o, p, kind})
+	}
+
+	better := func(a, b cand) int {
+		if c, _ := a.price.Cmp(b.price); c != 0 {
+			return c
+		}
+		// Same price: more sources, then fresher, then stable by id.
+		if ca, cb := a.offer.ListPrice.Status == commerce.StatusCorroborated, b.offer.ListPrice.Status == commerce.StatusCorroborated; ca != cb {
+			if ca {
+				return -1
+			}
+			return 1
+		}
+		if c := b.offer.ObservedAt.Compare(a.offer.ObservedAt); c != 0 {
+			return c
+		}
+		return strings.Compare(a.offer.ID, b.offer.ID)
+	}
+	choices := make([]Choice, 0, len(order))
+	bests := make([]cand, 0, len(order))
+	for _, key := range order {
+		g := groups[key]
+		slices.SortStableFunc(g, better)
+		c := Choice{Product: key, Offer: g[0].offer, Price: g[0].price, PriceKind: g[0].kind, OtherMerchants: len(g) - 1, Reasons: []string{reasonCheapest}}
+		if len(g) > 1 {
+			next := g[1].price
+			c.NextPrice = &next
+		}
+		if g[0].offer.ListPrice.Status == commerce.StatusCorroborated {
+			c.Reasons = append(c.Reasons, reasonCorroborated)
+		}
+		if g[0].kind == "pix" {
+			c.Reasons = append(c.Reasons, reasonPix)
+		}
+		choices = append(choices, c)
+		bests = append(bests, g[0])
+	}
+	idx := make([]int, len(choices))
+	for i := range idx {
+		idx[i] = i
+	}
+	slices.SortStableFunc(idx, func(a, b int) int { return better(bests[a], bests[b]) })
+	for rank, i := range idx {
+		switch {
+		case rank == 0:
+			c := choices[i]
+			out.Pick = &c
+		case len(out.Alternatives) < n:
+			out.Alternatives = append(out.Alternatives, choices[i])
+		}
+	}
+
+	// Cheapest unconfirmed first: those are the ones worth checking.
+	slices.SortStableFunc(out.ToCheck, func(a, b ToCheck) int {
+		pa, oka := anyPrice(a.Offer)
+		pb, okb := anyPrice(b.Offer)
+		switch {
+		case oka && okb:
+			c, _ := pa.Cmp(pb)
+			return c
+		case oka:
+			return -1
+		case okb:
+			return 1
+		}
+		return 0
+	})
+	if len(out.ToCheck) > n {
+		out.ToCheck = out.ToCheck[:n]
+	}
+
+	switch {
+	case len(out.Sources) == 0 || allFailed(out.Sources):
+		out.Caveats = append(out.Caveats, CaveatNoSources)
+	case out.Pick == nil:
+		out.Caveats = append(out.Caveats, CaveatNoConfirmed)
+	}
+	if out.Partial {
+		out.Caveats = append(out.Caveats, CaveatPartial)
+	}
+	return out, nil
+}
+
+func confirmed(s commerce.Status) bool {
+	return s == commerce.StatusVerified || s == commerce.StatusCorroborated
+}
+
+// bestConfirmedPrice is the lower of the confirmed Pix and list prices.
+func bestConfirmedPrice(o commerce.Offer) (commerce.Money, string, bool) {
+	var best commerce.Money
+	kind := ""
+	for _, c := range []struct {
+		f    commerce.Field[commerce.Money]
+		kind string
+	}{{o.ListPrice, "list"}, {o.PixPrice, "pix"}} {
+		if !confirmed(c.f.Status) || c.f.Value == nil {
+			continue
+		}
+		if cmp, err := c.f.Value.Cmp(best); kind == "" || (err == nil && cmp < 0) {
+			best, kind = *c.f.Value, c.kind
+		}
+	}
+	return best, kind, kind != ""
+}
+
+// anyPrice is any single price an offer states, confirmed or not, used
+// only to order offers to check.
+func anyPrice(o commerce.Offer) (commerce.Money, bool) {
+	if o.ListPrice.Value != nil {
+		return *o.ListPrice.Value, true
+	}
+	if o.PixPrice.Value != nil {
+		return *o.PixPrice.Value, true
+	}
+	return commerce.Money{}, false
+}
+
+func allFailed(rs []federation.SourceReport) bool {
+	for _, r := range rs {
+		if r.Outcome == federation.OutcomeOK {
+			return false
+		}
+	}
+	return true
+}

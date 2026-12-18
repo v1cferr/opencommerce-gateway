@@ -1,12 +1,13 @@
 // Command mcp-client shows how an external agent talks to the gateway over
 // MCP: it starts "gateway mcp" as a subprocess (stdio, no network), lists
-// the tools and runs one search. Build the gateway first:
+// the tools and asks for the best options for one product. Build the
+// gateway first:
 //
 //	go build -o bin/gateway ./cmd/gateway
-//	go run ./examples/mcp-client -gateway bin/gateway -q "fone bluetooth"
+//	go run ./examples/mcp-client -gateway bin/gateway -q "thinkpad t480"
 //
-// Without provider credentials the search succeeds with no sources; see
-// docs/DEVELOPMENT.md to enable providers.
+// Without provider credentials the answer has no sources and no pick; see
+// docs/DEVELOPMENT.md to enable providers. -json prints the raw result.
 package main
 
 import (
@@ -25,7 +26,8 @@ import (
 func main() {
 	gateway := flag.String("gateway", "bin/gateway", "path to the gateway binary")
 	query := flag.String("q", "fone bluetooth", "search text")
-	maxPrice := flag.String("max-price", "", "optional maximum price in BRL, e.g. 350.00")
+	maxPrice := flag.String("max-price", "", "optional budget in BRL, e.g. 2500.00")
+	raw := flag.Bool("json", false, "print the raw structured result")
 	flag.Parse()
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
@@ -52,7 +54,7 @@ func main() {
 	if *maxPrice != "" {
 		args["max_price"] = *maxPrice
 	}
-	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "search_products", Arguments: args})
+	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "recommend_products", Arguments: args})
 	if err != nil {
 		log.Fatalf("call: %v", err)
 	}
@@ -63,8 +65,85 @@ func main() {
 			}
 		}
 	}
-	out, _ := json.MarshalIndent(res.StructuredContent, "", "  ")
-	// An agent must read each field's status before repeating a value:
-	// only "verified" and "corroborated" are confirmed.
-	fmt.Println(string(out))
+	if *raw {
+		out, _ := json.MarshalIndent(res.StructuredContent, "", "  ")
+		fmt.Println(string(out))
+		return
+	}
+	b, _ := json.Marshal(res.StructuredContent)
+	var rec recommendation
+	if err := json.Unmarshal(b, &rec); err != nil {
+		log.Fatalf("decode: %v", err)
+	}
+	show(rec)
+}
+
+// recommendation is the part of recommend_products' result shown here.
+type recommendation struct {
+	Pick         *choice  `json:"pick"`
+	Alternatives []choice `json:"alternatives"`
+	ToCheck      []struct {
+		Offer  offer  `json:"offer"`
+		Reason string `json:"reason"`
+	} `json:"to_check"`
+	Caveats []string `json:"caveats"`
+	Sources []struct {
+		ProviderID string `json:"provider_id"`
+		Outcome    string `json:"outcome"`
+	} `json:"sources"`
+}
+
+type choice struct {
+	Offer          offer  `json:"offer"`
+	Price          money  `json:"price"`
+	PriceKind      string `json:"price_kind"`
+	OtherMerchants int    `json:"other_merchants"`
+}
+
+type offer struct {
+	URL   string `json:"url"`
+	Title *struct {
+		Value string `json:"value"`
+	} `json:"title"`
+	Merchant struct {
+		Name string `json:"name"`
+	} `json:"merchant"`
+}
+
+type money struct {
+	AmountMinor int64 `json:"amount_minor"`
+}
+
+func (m money) String() string {
+	return fmt.Sprintf("R$ %d,%02d", m.AmountMinor/100, m.AmountMinor%100)
+}
+
+func (o offer) name() string {
+	if o.Title != nil && o.Title.Value != "" {
+		return o.Title.Value
+	}
+	return o.URL
+}
+
+// show prints offer text as plain data: it came from third parties.
+func show(r recommendation) {
+	for _, s := range r.Sources {
+		fmt.Printf("source %s: %s\n", s.ProviderID, s.Outcome)
+	}
+	if r.Pick == nil {
+		fmt.Println("\nNo recommendation: no offer has a confirmed price and stock.")
+	} else {
+		c := r.Pick
+		fmt.Printf("\nPICK  %s (%s) at %s, %s price, %d other merchant(s)\n      %s\n",
+			c.Offer.name(), c.Offer.Merchant.Name, c.Price, c.PriceKind, c.OtherMerchants, c.Offer.URL)
+	}
+	for i, c := range r.Alternatives {
+		fmt.Printf("%2d.   %s (%s) at %s\n      %s\n", i+1, c.Offer.name(), c.Offer.Merchant.Name, c.Price, c.Offer.URL)
+	}
+	for _, t := range r.ToCheck {
+		fmt.Printf("check %s (%s): %s\n", t.Offer.name(), t.Offer.Merchant.Name, t.Reason)
+	}
+	for _, c := range r.Caveats {
+		fmt.Println("note:", c)
+	}
 }

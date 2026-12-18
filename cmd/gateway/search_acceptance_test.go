@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -89,6 +90,51 @@ func TestBrazilianSearchCarriesProvenance(t *testing.T) {
 		if len(o.Evidence) == 0 || o.Evidence[0].SourceURL == "" || o.Evidence[0].RetrievedAt.IsZero() {
 			t.Errorf("offer without source URL or timestamp: %s", raw)
 		}
+	}
+}
+
+// The recommendation over the same providers: one pick with a confirmed
+// price and stock, the rest to check, and the partial answer flagged.
+func TestRecommendationEndToEnd(t *testing.T) {
+	fixture, err := os.ReadFile("../../internal/provider/lomadee/testdata/products.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(fixture) }))
+	defer upstream.Close()
+	down := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusServiceUnavailable) }))
+	defer down.Close()
+	now := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
+	reg := provider.NewRegistry()
+	for _, p := range []provider.Provider{
+		lomadee.New("k", lomadee.WithBaseURL(upstream.URL), lomadee.WithClock(func() time.Time { return now })),
+		renamed{lomadee.New("k", lomadee.WithBaseURL(down.URL)), "lomadee-down"},
+	} {
+		if err := reg.Register(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	logger := slog.New(slog.DiscardHandler)
+	router := federation.NewRouter(reg, provider.Region{Country: "BR", Locale: "pt-BR"}, logger)
+	h := httpapi.NewRouter(logger, pingOK{}, &service.Service{Searcher: router, Now: func() time.Time { return now }})
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/recommend?q=fone+bluetooth", nil))
+	var out service.RecommendOutput
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if out.Pick == nil || out.Pick.Price.AmountMinor != 34990 || out.Pick.Offer.Title == nil ||
+		*out.Pick.Offer.Title.Value != "Fone de ouvido Bluetooth Exemplo" {
+		t.Fatalf("pick = %+v", out.Pick)
+	}
+	// Out of stock (white option) and two different prices on one page
+	// (speaker): both only to check.
+	if len(out.ToCheck) != 2 || !slices.Contains(out.Caveats, service.CaveatPartial) {
+		t.Errorf("to_check = %d, caveats = %v", len(out.ToCheck), out.Caveats)
+	}
+	if err := out.Pick.Offer.Validate(); err != nil {
+		t.Error(err)
 	}
 }
 
