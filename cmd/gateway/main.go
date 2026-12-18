@@ -98,6 +98,8 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer, read
 	if err != nil {
 		return err
 	}
+	svc.Store = postgres.NewOfferStore(pool)
+	svc.OnStoreError = func(err error) { logger.Warn("offer observations not recorded", "error", err) }
 	opts := []httpapi.Option{httpapi.WithMCP(mcpserver.HTTPHandler(mcpserver.New(svc, version), logger))}
 	if tok := cfg.APIToken.Reveal(); tok != "" {
 		opts = append(opts, httpapi.WithAPIToken(tok))

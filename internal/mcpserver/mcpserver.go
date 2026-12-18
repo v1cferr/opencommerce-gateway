@@ -52,6 +52,13 @@ func New(svc *service.Service, version string) *mcp.Server {
 			Annotations: ro("Verify offer"),
 		}, adapt(svc.VerifyOffer))
 	}
+	if svc.Store != nil {
+		mcp.AddTool(s, &mcp.Tool{
+			Name:        "get_offer",
+			Description: "Return the latest stored observation of an offer seen in an earlier result, by id. It does not contact the source: fields past their freshness window come back stale; use verify_offer to re-read the page.",
+			Annotations: ro("Get offer"),
+		}, adapt(svc.GetOffer))
+	}
 	if svc.Quoter != nil {
 		mcp.AddTool(s, &mcp.Tool{
 			Name:        "quote_shipping",

@@ -193,6 +193,53 @@
         }
       }
     },
+    "/v1/offers": {
+      "get": {
+        "operationId": "get_offer",
+        "summary": "Latest stored observation of an offer",
+        "description": "Returns the newest observation of an offer seen in an earlier search, compare or verify result. The source is not contacted: fields past their freshness window are returned as stale. 501 when the gateway runs without a database.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "description": "Offer id from an earlier result. Ids embed URLs, so the id is a query parameter.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2112
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The latest observation, re-assessed for freshness",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetOfferOutput"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Err"
+          },
+          "401": {
+            "$ref": "#/components/responses/Err"
+          },
+          "404": {
+            "$ref": "#/components/responses/Err"
+          },
+          "500": {
+            "$ref": "#/components/responses/Err"
+          },
+          "501": {
+            "$ref": "#/components/responses/Err"
+          }
+        }
+      }
+    },
     "/v1/offers/verify": {
       "post": {
         "operationId": "verify_offer",
@@ -570,6 +617,21 @@
             "items": {
               "$ref": "../schemas/v1/commerce.schema.json#/$defs/evidence"
             }
+          }
+        }
+      },
+      "GetOfferOutput": {
+        "type": "object",
+        "required": [
+          "notice",
+          "offer"
+        ],
+        "properties": {
+          "notice": {
+            "type": "string"
+          },
+          "offer": {
+            "$ref": "../schemas/v1/commerce.schema.json#/$defs/offer"
           }
         }
       }

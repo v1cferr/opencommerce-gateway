@@ -14,10 +14,16 @@ financial or state-changing capability.
 - **One service layer, thin adapters.** `internal/service` owns the use
   cases, their input limits and their error classes. REST (`/v1`) and MCP
   are adapters over it, so they cannot drift apart.
-- **Four read-only tools:** `search_products`, `compare_offers`,
-  `verify_offer` and `quote_shipping`. Each is annotated read-only and
+- **Five read-only tools:** `search_products`, `compare_offers`,
+  `verify_offer`, `quote_shipping` and `get_offer`. Each is annotated read-only and
   non-destructive. Tools whose capability is not configured are not
-  advertised at all. `get_offer` waits for offer persistence.
+  advertised at all.
+- **`get_offer` reads stored observations.** Search and verify record
+  what they return in `commerce.offer_observations`, append-only and only
+  when an offer's prices, stock or URL change. `get_offer` returns the
+  latest row, re-assessed for freshness, without contacting the source.
+  Offer ids embed URLs, so REST takes the id as a query parameter
+  (`GET /v1/offers?id=`). Recording never fails a read.
 - **MCP through the official Go SDK**, over two transports:
   - stdio (`gateway mcp`): no port and no database, for local agents;
   - streamable HTTP at `/mcp`: stateless with JSON responses, the SDK's

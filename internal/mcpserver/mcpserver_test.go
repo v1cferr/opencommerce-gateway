@@ -169,3 +169,42 @@ func TestStreamableHTTP(t *testing.T) {
 		t.Errorf("cross-origin request: %d, want 403", resp.StatusCode)
 	}
 }
+
+type memStore map[string]commerce.Offer
+
+func (m memStore) RecordOffers(_ context.Context, os []commerce.Offer) error {
+	for _, o := range os {
+		m[o.ID] = o
+	}
+	return nil
+}
+
+func (m memStore) LatestOffer(_ context.Context, id string) (commerce.Offer, error) {
+	if o, ok := m[id]; ok {
+		return o, nil
+	}
+	return commerce.Offer{}, provider.ErrNotFound
+}
+
+// An agent can come back to an offer from an earlier search by its id.
+func TestGetOfferAfterSearch(t *testing.T) {
+	svc := newService()
+	svc.Store = memStore{}
+	cs := connect(t, New(svc, "test"))
+	if _, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "search_products", Arguments: map[string]any{"query": "fone"}}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_offer", Arguments: map[string]any{"id": "lomadee:1"}})
+	if err != nil || res.IsError {
+		t.Fatalf("get_offer: %v %+v", err, res)
+	}
+	raw, _ := json.Marshal(res.StructuredContent)
+	var out service.GetOfferOutput
+	if err := json.Unmarshal(raw, &out); err != nil || out.Offer.ID != "lomadee:1" || out.Notice == "" {
+		t.Fatalf("out = %s", raw)
+	}
+	res, _ = cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_offer", Arguments: map[string]any{"id": "lomadee:nope"}})
+	if !res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "404") {
+		t.Errorf("unknown id: %+v", res.Content)
+	}
+}

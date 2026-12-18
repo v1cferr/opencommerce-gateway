@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -327,5 +328,41 @@ func TestAPIToken(t *testing.T) {
 	}
 	if rec, _ := getRaw(h, "/healthz"); rec.Code != http.StatusOK {
 		t.Error("health probe must stay open")
+	}
+}
+
+type memStore map[string]commerce.Offer
+
+func (m memStore) RecordOffers(_ context.Context, os []commerce.Offer) error {
+	for _, o := range os {
+		m[o.ID] = o
+	}
+	return nil
+}
+
+func (m memStore) LatestOffer(_ context.Context, id string) (commerce.Offer, error) {
+	if o, ok := m[id]; ok {
+		return o, nil
+	}
+	return commerce.Offer{}, provider.ErrNotFound
+}
+
+func TestGetOfferEndpoint(t *testing.T) {
+	h := NewRouter(slog.New(slog.DiscardHandler), fakePinger{}, svcFor(fakeSearch{}))
+	if rec, _ := getRaw(h, "/v1/offers?id=x"); rec.Code != http.StatusNotImplemented {
+		t.Errorf("without a database: %d", rec.Code)
+	}
+	o := searchOffer("jsonld", "url:https://loja.example/p/1?a=b", 100, commerce.StockInStock)
+	svc := svcFor(fakeSearch{})
+	svc.Store = memStore{o.ID: o}
+	h = NewRouter(slog.New(slog.DiscardHandler), fakePinger{}, svc)
+	for path, want := range map[string]int{
+		"/v1/offers?id=" + url.QueryEscape(o.ID): http.StatusOK,
+		"/v1/offers?id=jsonld:nope":              http.StatusNotFound,
+		"/v1/offers":                             http.StatusBadRequest,
+	} {
+		if rec, body := getRaw(h, path); rec.Code != want {
+			t.Errorf("%s: %d %s", path, rec.Code, body)
+		}
 	}
 }

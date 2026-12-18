@@ -79,6 +79,11 @@ func NewRouter(logger *slog.Logger, db Pinger, svc *service.Service, opts ...Opt
 		}
 		r.Get("/v1/search", searchHandler(logger, svc))
 		r.Get("/v1/compare", compareHandler(logger, svc))
+		r.Get("/v1/offers", func(w http.ResponseWriter, req *http.Request) {
+			// The id goes in the query string: offer ids embed URLs.
+			out, err := svc.GetOffer(req.Context(), service.GetOfferInput{ID: req.URL.Query().Get("id")})
+			respond(w, req, logger, out, err)
+		})
 		r.Post("/v1/offers/verify", jsonHandler(logger, svc.VerifyOffer))
 		r.Post("/v1/shipping/quote", jsonHandler(logger, svc.QuoteShipping))
 		if o.mcp != nil {

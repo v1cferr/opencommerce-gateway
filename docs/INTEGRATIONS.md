@@ -8,15 +8,17 @@ The gateway offers the same read-only operations over three transports:
 | MCP over HTTP  | `POST http://127.0.0.1:8080/mcp` | Agents that connect to a running gateway        |
 | REST           | `http://127.0.0.1:8080/v1/...`   | Applications; contract in `api/openapi/v1.json` |
 
-| Operation         | MCP tool          | REST                      | Enabled when                        |
-| ----------------- | ----------------- | ------------------------- | ----------------------------------- |
-| Search            | `search_products` | `GET /v1/search`          | Always (empty without providers)    |
-| Compare one GTIN  | `compare_offers`  | `GET /v1/compare`         | Always                              |
-| Re-read a page    | `verify_offer`    | `POST /v1/offers/verify`  | `OCG_EGRESS_ALLOWED_DOMAINS` is set |
-| Shipping estimate | `quote_shipping`  | `POST /v1/shipping/quote` | `OCG_MELHORENVIO_TOKEN_FILE` is set |
+| Operation         | MCP tool          | REST                      | Enabled when                                           |
+| ----------------- | ----------------- | ------------------------- | ------------------------------------------------------ |
+| Search            | `search_products` | `GET /v1/search`          | Always (empty without providers)                       |
+| Compare one GTIN  | `compare_offers`  | `GET /v1/compare`         | Always                                                 |
+| Re-read a page    | `verify_offer`    | `POST /v1/offers/verify`  | `OCG_EGRESS_ALLOWED_DOMAINS` is set                    |
+| Offer by id       | `get_offer`       | `GET /v1/offers?id=`      | The gateway runs with its database (not `gateway mcp`) |
+| Shipping estimate | `quote_shipping`  | `POST /v1/shipping/quote` | `OCG_MELHORENVIO_TOKEN_FILE` is set                    |
 
-No operation can buy, reserve or pay. `get_offer` (by stored ID) waits
-for offer persistence.
+No operation can buy, reserve or pay. `get_offer` returns the latest
+stored observation of an offer from an earlier result without contacting
+the source; fields past their freshness window come back `stale`.
 
 ## Rules for agents
 
@@ -77,6 +79,7 @@ go run ./examples/mcp-client -gateway bin/gateway -q "fone bluetooth" -max-price
 ```sh
 curl -s 'http://127.0.0.1:8080/v1/search?q=fone+bluetooth&max_price=350.00&in_stock=true'
 curl -s 'http://127.0.0.1:8080/v1/compare?q=fone+exemplo&gtin=7891234567895'
+curl -s -G http://127.0.0.1:8080/v1/offers --data-urlencode 'id=jsonld:https://loja.example/p/fone'
 curl -s -X POST http://127.0.0.1:8080/v1/offers/verify \
   -H 'Content-Type: application/json' -d '{"url":"https://loja.example/p/fone"}'
 curl -s -X POST http://127.0.0.1:8080/v1/shipping/quote -H 'Content-Type: application/json' \

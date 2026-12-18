@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -108,7 +109,7 @@ func TestOpenAPIReferencesResolve(t *testing.T) {
 func TestResponsesHonorContract(t *testing.T) {
 	spec := loadSpec(t)
 	offer := searchOffer("lomadee", "gtin:7891234567895", 34990, commerce.StockInStock)
-	svc := &service.Service{Searcher: fakeSearch{res: federation.Result{Offers: []commerce.Offer{offer}}}, Verifier: stubVerifier{}}
+	svc := &service.Service{Searcher: fakeSearch{res: federation.Result{Offers: []commerce.Offer{offer}}}, Verifier: stubVerifier{}, Store: memStore{offer.ID: offer}}
 	h := NewRouter(slog.New(slog.DiscardHandler), fakePinger{}, svc)
 	offerSchema, err := api.CompileV1(api.Offer)
 	if err != nil {
@@ -118,6 +119,10 @@ func TestResponsesHonorContract(t *testing.T) {
 		"SearchOutput":  func() string { _, b := getRaw(h, "/v1/search?q=fone&max_price=400.00"); return b },
 		"CompareOutput": func() string { _, b := getRaw(h, "/v1/compare?q=fone&gtin=7891234567895"); return b },
 		"VerifyOutput":  func() string { _, b := post(h, "/v1/offers/verify", `{"url":"https://loja.example/p/1"}`); return b },
+		"GetOfferOutput": func() string {
+			_, b := getRaw(h, "/v1/offers?id="+url.QueryEscape(offer.ID))
+			return b
+		},
 	} {
 		var body map[string]any
 		if err := json.Unmarshal([]byte(call()), &body); err != nil {
