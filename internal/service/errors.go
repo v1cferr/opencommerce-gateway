@@ -24,7 +24,13 @@ func Describe(err error) (status int, message string) {
 	case errors.Is(err, egress.ErrBlocked):
 		return http.StatusUnprocessableEntity, "url is not on the egress allowlist or resolves to a disallowed address"
 	case errors.Is(err, jsonld.ErrDisallowed):
-		return http.StatusUnprocessableEntity, "the site does not allow automated access to this page"
+		return http.StatusUnprocessableEntity, "the site does not allow automated or AI-agent access to this page"
+	case errors.Is(err, jsonld.ErrRedirectedAway):
+		return http.StatusUnprocessableEntity, "the site redirected away from the product page; it may require a human check or login"
+	case errors.Is(err, jsonld.ErrNoProductData):
+		return http.StatusUnprocessableEntity, "the page has no machine-readable product data (JSON-LD, microdata or OpenGraph)"
+	case errors.Is(err, jsonld.ErrAmbiguous):
+		return http.StatusUnprocessableEntity, "the page describes several products and the URL does not identify one"
 	case errors.Is(err, melhorenvio.ErrRejected):
 		return http.StatusUnprocessableEntity, "the carrier rejected the request"
 	case errors.Is(err, provider.ErrNotFound):
