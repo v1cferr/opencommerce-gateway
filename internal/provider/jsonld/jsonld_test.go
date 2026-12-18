@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -272,5 +273,112 @@ func TestOGAvailability(t *testing.T) {
 	}
 	if _, ok := availability(ogAvailability("talvez")); ok {
 		t.Error("unknown value mapped")
+	}
+}
+
+func lookupAt(t *testing.T, pageURL, robots, body string) (commerce.Offer, error) {
+	t.Helper()
+	u, _ := url.Parse(pageURL)
+	f := &fakeFetcher{pages: map[string]page{u.Scheme + "://" + u.Host + "/robots.txt": {200, robots}, pageURL: {200, body}}}
+	return New(f).LookupOffer(context.Background(), provider.OfferRef{URL: pageURL})
+}
+
+func TestVariantChosenByURL(t *testing.T) {
+	body := readFixture(t, "variants-page.html")
+	// The page for the 512 GB variant: sold out, price 0 is a placeholder.
+	o, err := lookupAt(t, "https://loja.example/p/notebook-t48/135891c/", "", body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if o.ListPrice.Status != commerce.StatusUnknown || *o.Stock.Value != commerce.StockOutOfStock {
+		t.Errorf("512 GB variant: price %+v stock %+v (the group's R$1899.90 must not be used)", o.ListPrice, o.Stock)
+	}
+	// The page for the 256 GB variant.
+	o, err = lookupAt(t, "https://loja.example/p/notebook-t48/45199/", "", body)
+	want, _ := commerce.Parse("1799.90", commerce.BRL)
+	if err != nil || *o.ListPrice.Value != want {
+		t.Errorf("256 GB variant: %+v %v", o.ListPrice, err)
+	}
+	// A URL that names no variant: several items, nothing guessed.
+	if _, err := lookupAt(t, "https://loja.example/p/notebook-t48/", "", body); !errors.Is(err, ErrAmbiguous) {
+		t.Errorf("ambiguous page: %v", err)
+	}
+}
+
+func TestSKUInPath(t *testing.T) {
+	for _, tc := range []struct {
+		sku, path string
+		want      bool
+	}{
+		{"135891", "/en-de/p/x/135891c/", true},
+		{"135891", "/p/135891", true},
+		{"135891", "/p/1358910/", false},
+		{"135891", "/p/9135891/", false},
+		{"147", "/p/147/", false}, // too short to trust
+		{"45199", "/a/45199-b/45199/", true},
+	} {
+		if got := skuInPath(tc.sku, tc.path); got != tc.want {
+			t.Errorf("skuInPath(%q, %q) = %v", tc.sku, tc.path, got)
+		}
+	}
+}
+
+func TestAIAgentOptOutIsHonored(t *testing.T) {
+	body := readFixture(t, "product-page.html")
+	optOut := "User-agent: ClaudeBot\nUser-agent: Claude-User\nUser-agent: ChatGPT-User\nDisallow: /\n\nUser-agent: *\nAllow: /\n"
+	if _, err := lookupAt(t, productURL, optOut, body); !errors.Is(err, ErrDisallowed) {
+		t.Errorf("site opting out AI agents: %v", err)
+	}
+	// Opting out a training crawler only is not an opt-out of agents.
+	trainingOnly := "User-agent: GPTBot\nDisallow: /\n\nUser-agent: *\nAllow: /\n"
+	if _, err := lookupAt(t, productURL, trainingOnly, body); err != nil {
+		t.Errorf("training-crawler opt-out blocked an agent fetch: %v", err)
+	}
+	// An agent group that allows the path is fine.
+	allowed := "User-agent: Claude-User\nDisallow: /checkout\n"
+	if _, err := lookupAt(t, productURL, allowed, body); err != nil {
+		t.Errorf("allowed path: %v", err)
+	}
+}
+
+// redirectFetcher answers the page with a response whose final URL is a
+// bot check, as a real marketplace did.
+type redirectFetcher struct{ fakeFetcher }
+
+func (f *redirectFetcher) Get(ctx context.Context, raw string) (egress.Response, error) {
+	resp, err := f.fakeFetcher.Get(ctx, raw)
+	if raw == productURL {
+		resp.URL, _ = url.Parse("https://loja.example/gz/account-verification?go=x")
+		resp.StatusCode, resp.Body = 200, []byte("<html>confirme que você é humano</html>")
+	}
+	return resp, err
+}
+
+func TestRedirectToBotCheck(t *testing.T) {
+	f := &redirectFetcher{fakeFetcher{pages: map[string]page{"https://loja.example/robots.txt": {200, ""}}}}
+	if _, err := New(f).LookupOffer(context.Background(), provider.OfferRef{URL: productURL}); !errors.Is(err, ErrRedirectedAway) {
+		t.Fatalf("bot check: %v", err)
+	}
+	// Same page, no product data, no redirect: a distinct error.
+	if _, err := lookupAt(t, productURL, "", "<html>nada</html>"); !errors.Is(err, ErrNoProductData) || !errors.Is(err, provider.ErrNotFound) {
+		t.Fatalf("no data: %v", err)
+	}
+}
+
+// An offer that names the page itself outranks a SKU found in the path:
+// a real marketplace page carried both, with opposite stock states.
+func TestOfferURLOutranksSKU(t *testing.T) {
+	body := readFixture(t, "variants-page.html")
+	o, err := lookupAt(t, "https://loja.example/p/notebook-t48/main/", "", body)
+	want, _ := commerce.Parse("1899.90", commerce.BRL)
+	if err != nil || *o.ListPrice.Value != want || *o.Stock.Value != commerce.StockInStock {
+		t.Fatalf("page-URL offer: %+v %+v %v", o.ListPrice, o.Stock, err)
+	}
+	// Both signals in one URL: "/main/" names the offer and "135891" a
+	// variant. The stronger signal decides.
+	body = strings.ReplaceAll(body, "notebook-t48/main/", "notebook-t48/135891c/")
+	o, err = lookupAt(t, "https://loja.example/p/notebook-t48/135891c/", "", body)
+	if err != nil || *o.Stock.Value != commerce.StockInStock {
+		t.Fatalf("offer URL must outrank the SKU: %+v %v", o.Stock, err)
 	}
 }

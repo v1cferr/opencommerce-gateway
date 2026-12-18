@@ -58,6 +58,8 @@ func TestLoadRejects(t *testing.T) {
 		{"bad level", map[string]string{"OCG_LOG_LEVEL": "loud"}, "OCG_LOG_LEVEL"},
 		{"other country", map[string]string{"OCG_COUNTRY": "AR"}, "only \"BR\""},
 		{"bad locale", map[string]string{"OCG_LOCALE": "pt_BR"}, "OCG_LOCALE"},
+		{"egress ip", map[string]string{"OCG_EGRESS_ALLOWED_DOMAINS": "loja.example,127.0.0.1"}, "127.0.0.1"},
+		{"egress localhost", map[string]string{"OCG_EGRESS_ALLOWED_DOMAINS": "localhost"}, "localhost"},
 		{"bad timeout", map[string]string{"OCG_SHUTDOWN_TIMEOUT": "soon"}, "not a duration"},
 		{"zero timeout", map[string]string{"OCG_SHUTDOWN_TIMEOUT": "0s"}, "outside (0, 5m]"},
 	}
@@ -162,5 +164,49 @@ func TestDatabasePasswordFile(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "OCG_DATABASE_PASSWORD_FILE") {
 			t.Errorf("%s: got %v", p, err)
 		}
+	}
+}
+
+func TestOptionalCapabilities(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, v string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(v+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	token := write("api", strings.Repeat("a", 32))
+	me := write("me", "me-token")
+	cfg, err := Load(env(map[string]string{
+		"OCG_DATABASE_URL":           testDSN,
+		"OCG_EGRESS_ALLOWED_DOMAINS": " Loja.example, outra.example.com ,",
+		"OCG_MELHORENVIO_TOKEN_FILE": me,
+		"OCG_MELHORENVIO_USER_AGENT": "ocg (ops@example.invalid)",
+		"OCG_API_TOKEN_FILE":         token,
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(cfg.EgressAllowedDomains, ",") != "loja.example,outra.example.com" ||
+		cfg.MelhorEnvioToken.Reveal() != "me-token" || !cfg.MelhorEnvioSandbox || len(cfg.APIToken.Reveal()) != 32 {
+		t.Fatalf("cfg = %+v", cfg)
+	}
+
+	for name, vars := range map[string]map[string]string{
+		"token without user agent": {"OCG_MELHORENVIO_TOKEN_FILE": me},
+		"short api token":          {"OCG_API_TOKEN_FILE": write("short", "abc")},
+	} {
+		vars["OCG_DATABASE_URL"] = testDSN
+		if _, err := Load(env(vars)); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+
+	if _, err := Load(env(map[string]string{})); err == nil {
+		t.Error("Load must require the database")
+	}
+	if _, err := LoadTools(env(map[string]string{})); err != nil {
+		t.Errorf("LoadTools must not require the database: %v", err)
 	}
 }

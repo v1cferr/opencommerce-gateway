@@ -30,8 +30,25 @@ const ID = "jsonld-verifier"
 // robotsAgent is the product token matched against robots.txt groups.
 const robotsAgent = "OpenCommerceGatewayBot"
 
-// ErrDisallowed means robots.txt, or the site itself, does not allow access.
-var ErrDisallowed = errors.New("jsonld: access not allowed by the site")
+// Errors a lookup can end with, besides the provider sentinels.
+var (
+	// ErrDisallowed means robots.txt, or the site itself, does not allow access.
+	ErrDisallowed = errors.New("jsonld: access not allowed by the site")
+	// ErrNoProductData means the page has no JSON-LD, microdata or
+	// OpenGraph product. It also matches provider.ErrNotFound.
+	ErrNoProductData = fmt.Errorf("jsonld: no machine-readable product data on the page: %w", provider.ErrNotFound)
+	// ErrRedirectedAway means the site sent us to another page without
+	// product data, typically a bot check or a login wall. It is final.
+	ErrRedirectedAway = errors.New("jsonld: redirected away from the product page")
+	// ErrAmbiguous means the page describes several products or variants
+	// and none of them is identified by the URL; nothing is guessed.
+	ErrAmbiguous = errors.New("jsonld: the page describes several products and the URL does not single one out")
+)
+
+// aiUserAgents are agents that fetch pages on a person's behalf for an AI
+// assistant. The gateway does the same job, so a site that opts these
+// out in robots.txt has opted us out too, whatever our own token says.
+var aiUserAgents = []string{"ChatGPT-User", "Claude-User", "Perplexity-User"}
 
 // Fetcher is the egress client (an interface so tests can serve fixtures).
 type Fetcher interface {
@@ -49,7 +66,7 @@ type Verifier struct {
 }
 
 type robotsEntry struct {
-	group   *robotstxt.Group // nil means everything is disallowed
+	data    *robotstxt.RobotsData // nil means everything is disallowed
 	expires time.Time
 }
 
@@ -82,9 +99,16 @@ func (v *Verifier) LookupOffer(ctx context.Context, ref provider.OfferRef) (comm
 	}
 	products, method := extract(resp.Body)
 	if len(products) == 0 {
-		return commerce.Offer{}, fmt.Errorf("%w: no product data (JSON-LD, microdata or OpenGraph) on the page", provider.ErrNotFound)
+		if resp.URL != nil && strings.TrimSuffix(resp.URL.Path, "/") != strings.TrimSuffix(u.Path, "/") {
+			return commerce.Offer{}, ErrRedirectedAway
+		}
+		return commerce.Offer{}, ErrNoProductData
 	}
-	o := toOffer(products[0], resp, method)
+	p, err := choose(products, resp.URL)
+	if err != nil {
+		return commerce.Offer{}, err
+	}
+	o := toOffer(p, resp, method)
 	return o, o.Validate()
 }
 
@@ -120,15 +144,15 @@ func (v *Verifier) allowed(ctx context.Context, u *url.URL) error {
 		case err != nil:
 			return fmt.Errorf("%w: robots.txt unreachable: %w", provider.ErrUnavailable, err)
 		case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden || resp.StatusCode >= 500:
-			// group stays nil: disallow everything
+			// data stays nil: disallow everything
 		case resp.StatusCode >= 400:
-			e.group = (&robotstxt.RobotsData{}).FindGroup(robotsAgent) // no rules: allow
+			e.data = &robotstxt.RobotsData{} // no rules: allow
 		default:
 			data, err := robotstxt.FromBytes(resp.Body)
 			if err != nil {
 				return fmt.Errorf("%w: robots.txt unparseable", ErrDisallowed)
 			}
-			e.group = data.FindGroup(robotsAgent)
+			e.data = data
 		}
 		v.mu.Lock()
 		v.robots[host] = e
@@ -138,8 +162,16 @@ func (v *Verifier) allowed(ctx context.Context, u *url.URL) error {
 	if u.RawQuery != "" {
 		path += "?" + u.RawQuery
 	}
-	if e.group == nil || !e.group.Test(path) {
+	if e.data == nil || !e.data.FindGroup(robotsAgent).Test(path) {
 		return fmt.Errorf("%w: %s%s", ErrDisallowed, host, path)
+	}
+	// FindGroup falls back to the "*" group; only a group written for an
+	// AI agent by name expresses an opt-out of AI agents.
+	fallback := e.data.FindGroup("OpenCommerceGatewayNoSuchAgent")
+	for _, agent := range aiUserAgents {
+		if g := e.data.FindGroup(agent); g != fallback && !g.Test(path) {
+			return fmt.Errorf("%w: robots.txt opts out AI agents (%s)", ErrDisallowed, agent)
+		}
 	}
 	return nil
 }
@@ -150,6 +182,8 @@ type ldProduct struct {
 	name   string
 	gtin   string
 	brand  string
+	sku    string
+	url    string
 	offers []ldOffer
 }
 
@@ -158,6 +192,7 @@ type ldOffer struct {
 	currency     string
 	availability string
 	seller       string
+	url          string
 }
 
 func extractProducts(page []byte) ([]ldProduct, error) {
@@ -205,12 +240,29 @@ func walk(n any, out *[]ldProduct) {
 			walk(x, out)
 		}
 	case map[string]any:
-		if hasType(t, "Product") {
+		switch {
+		case hasType(t, "ProductGroup"):
+			// Variants are the products a page sells; a group with
+			// offers of its own and no variants is read as a product.
+			if vs, ok := t["hasVariant"]; ok {
+				walk(vs, out)
+			} else {
+				*out = append(*out, product(t))
+			}
+			return
+		case hasType(t, "Product"):
+			// Products nested in a product (isRelatedTo, isSimilarTo)
+			// are other items: not descended into.
 			*out = append(*out, product(t))
 			return
 		}
-		if g, ok := t["@graph"]; ok {
-			walk(g, out)
+		// Containers that hold the page's own product. Lists such as
+		// ItemList are not descended into: a listing page has no single
+		// product.
+		for _, k := range []string{"@graph", "mainEntity", "object"} {
+			if v, ok := t[k]; ok {
+				walk(v, out)
+			}
 		}
 	}
 }
@@ -242,7 +294,7 @@ func str(v any) string {
 }
 
 func product(m map[string]any) ldProduct {
-	p := ldProduct{name: str(m["name"]), brand: str(m["brand"])}
+	p := ldProduct{name: str(m["name"]), brand: str(m["brand"]), sku: str(m["sku"]), url: str(m["url"])}
 	for _, k := range []string{"gtin13", "gtin14", "gtin12", "gtin8", "gtin"} {
 		if g := str(m[k]); g != "" {
 			p.gtin = g
@@ -268,6 +320,7 @@ func product(m map[string]any) ldProduct {
 		p.offers = append(p.offers, ldOffer{
 			price: price, currency: str(om["priceCurrency"]),
 			availability: str(om["availability"]), seller: str(om["seller"]),
+			url: str(om["url"]),
 		})
 	}
 	return p
@@ -316,7 +369,9 @@ func toOffer(p ldProduct, resp egress.Response, method commerce.Method) commerce
 			o.Merchant.Name = of.seller
 		}
 		if of.currency == string(commerce.BRL) {
-			if m, err := commerce.Parse(string(of.price), commerce.BRL); err == nil && !containsMoney(prices, m) {
+			// A zero price is a placeholder (sold out, "ask for a quote"),
+			// never "free".
+			if m, err := commerce.Parse(string(of.price), commerce.BRL); err == nil && m.AmountMinor > 0 && !containsMoney(prices, m) {
 				prices = append(prices, m)
 			}
 		}
@@ -371,4 +426,97 @@ func availability(s string) (commerce.StockState, bool) {
 		return commerce.StockPreorder, true
 	}
 	return "", false
+}
+
+// choose picks the product the URL refers to, by the strongest signal
+// that singles one out:
+//  1. the only product on the page;
+//  2. a product, or one of its offers, whose url is the page itself;
+//  3. a product whose SKU appears in the page path as a token.
+//
+// A weaker signal is consulted only when the stronger one finds nothing.
+// Several distinct candidates at the deciding level are ambiguous:
+// nothing is guessed.
+func choose(ps []ldProduct, page *url.URL) (ldProduct, error) {
+	if len(ps) == 1 {
+		return ps[0], nil
+	}
+	if page == nil {
+		return ldProduct{}, ErrAmbiguous
+	}
+	for _, match := range []func(ldProduct) bool{
+		func(p ldProduct) bool { return p.pointsTo(page) },
+		func(p ldProduct) bool { return skuInPath(p.sku, page.Path) },
+	} {
+		var found []ldProduct
+		for _, p := range ps {
+			if match(p) {
+				found = append(found, p)
+			}
+		}
+		switch {
+		case len(found) == 1, len(found) > 1 && allSameSKU(found) && found[0].sku != "":
+			return found[0], nil
+		case len(found) > 1:
+			return ldProduct{}, ErrAmbiguous
+		}
+	}
+	return ldProduct{}, ErrAmbiguous
+}
+
+func (p ldProduct) pointsTo(page *url.URL) bool {
+	if sameURL(p.url, page) {
+		return true
+	}
+	for _, o := range p.offers {
+		if sameURL(o.url, page) {
+			return true
+		}
+	}
+	return false
+}
+
+func sameURL(raw string, page *url.URL) bool {
+	u, err := page.Parse(raw) // resolves relative URLs against the page
+	if raw == "" || err != nil {
+		return false
+	}
+	norm := func(u *url.URL) string {
+		return strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.") + strings.TrimSuffix(u.EscapedPath(), "/") + "?" + u.RawQuery
+	}
+	return norm(u) == norm(page)
+}
+
+// skuInPath reports whether sku appears in path right after a
+// non-alphanumeric character and before a non-digit, so "135891" matches
+// "/p/135891c/" but not "/p/1358910/". SKUs shorter than 4 characters
+// are ignored: they would match too much.
+func skuInPath(sku, path string) bool {
+	if len(sku) < 4 {
+		return false
+	}
+	for from := 0; ; {
+		i := strings.Index(path[from:], sku)
+		if i < 0 {
+			return false
+		}
+		i += from
+		end := i + len(sku)
+		if (i == 0 || !isAlnum(path[i-1])) && (end == len(path) || !isDigit(path[end])) {
+			return true
+		}
+		from = i + 1
+	}
+}
+
+func isDigit(c byte) bool { return c >= '0' && c <= '9' }
+func isAlnum(c byte) bool { return isDigit(c) || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
+
+func allSameSKU(ps []ldProduct) bool {
+	for _, p := range ps[1:] {
+		if p.sku != ps[0].sku {
+			return false
+		}
+	}
+	return true
 }

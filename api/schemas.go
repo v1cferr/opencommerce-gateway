@@ -13,6 +13,13 @@ import (
 //go:embed schemas/v1/*.json
 var schemas embed.FS
 
+//go:embed openapi/v1.json
+var openapiV1 []byte
+
+// OpenAPIV1 returns the v1 REST contract. Its response schemas reference
+// the v1 commerce schema by relative path.
+func OpenAPIV1() []byte { return openapiV1 }
+
 // Document names a top-level definition in the v1 commerce schema.
 type Document string
 

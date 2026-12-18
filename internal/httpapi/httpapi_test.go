@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -17,6 +18,7 @@ import (
 	"github.com/v1cferr/opencommerce-gateway/internal/federation"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider"
 	"github.com/v1cferr/opencommerce-gateway/internal/resolve"
+	"github.com/v1cferr/opencommerce-gateway/internal/service"
 )
 
 type fakePinger struct{ err error }
@@ -37,7 +39,7 @@ func get(t *testing.T, h http.Handler, path string) (*httptest.ResponseRecorder,
 }
 
 func TestHealthz(t *testing.T) {
-	h := NewRouter(slog.New(slog.DiscardHandler), fakePinger{err: errors.New("db down")}, fakeSearch{})
+	h := NewRouter(slog.New(slog.DiscardHandler), fakePinger{err: errors.New("db down")}, svcFor(fakeSearch{}))
 	rec, body := get(t, h, "/healthz")
 	// Liveness must not depend on the database.
 	if rec.Code != http.StatusOK || body.Status != "ok" {
@@ -50,7 +52,7 @@ func TestHealthz(t *testing.T) {
 
 func TestReadyz(t *testing.T) {
 	t.Run("ready", func(t *testing.T) {
-		rec, body := get(t, NewRouter(slog.New(slog.DiscardHandler), fakePinger{}, fakeSearch{}), "/readyz")
+		rec, body := get(t, NewRouter(slog.New(slog.DiscardHandler), fakePinger{}, svcFor(fakeSearch{})), "/readyz")
 		if rec.Code != http.StatusOK || body.Checks["database"] != "up" {
 			t.Fatalf("got %d %+v", rec.Code, body)
 		}
@@ -59,7 +61,7 @@ func TestReadyz(t *testing.T) {
 		var logs bytes.Buffer
 		logger := slog.New(slog.NewJSONHandler(&logs, nil))
 		cause := errors.New("dial tcp db.internal:5432: connection refused")
-		rec, body := get(t, NewRouter(logger, fakePinger{err: cause}, fakeSearch{}), "/readyz")
+		rec, body := get(t, NewRouter(logger, fakePinger{err: cause}, svcFor(fakeSearch{})), "/readyz")
 		if rec.Code != http.StatusServiceUnavailable || body.Checks["database"] != "down" {
 			t.Fatalf("got %d %+v", rec.Code, body)
 		}
@@ -73,7 +75,7 @@ func TestReadyz(t *testing.T) {
 }
 
 func TestUnknownRoute(t *testing.T) {
-	rec, _ := get(t, NewRouter(slog.New(slog.DiscardHandler), fakePinger{}, fakeSearch{}), "/nope")
+	rec, _ := get(t, NewRouter(slog.New(slog.DiscardHandler), fakePinger{}, svcFor(fakeSearch{})), "/nope")
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("got %d", rec.Code)
 	}
@@ -82,7 +84,7 @@ func TestUnknownRoute(t *testing.T) {
 func TestRequestLogOmitsQuery(t *testing.T) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	h := NewRouter(logger, fakePinger{}, fakeSearch{})
+	h := NewRouter(logger, fakePinger{}, svcFor(fakeSearch{}))
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/healthz?token=abc123&cep=01001000", nil))
 	if !strings.Contains(logs.String(), `"path":"/healthz"`) {
 		t.Fatalf("request not logged: %s", logs.String())
@@ -104,6 +106,8 @@ func TestBodyLimit(t *testing.T) {
 	}
 }
 
+func svcFor(f fakeSearch) *service.Service { return &service.Service{Searcher: f} }
+
 type fakeSearch struct {
 	got *provider.SearchQuery
 	res federation.Result
@@ -123,7 +127,7 @@ func TestSearchEndpoint(t *testing.T) {
 		Sources: []federation.SourceReport{{ProviderID: "lomadee", Outcome: federation.OutcomeTimeout}},
 		Partial: true,
 	}
-	h := NewRouter(slog.New(slog.DiscardHandler), fakePinger{}, fakeSearch{got: &got, res: res})
+	h := NewRouter(slog.New(slog.DiscardHandler), fakePinger{}, svcFor(fakeSearch{got: &got, res: res}))
 
 	rec, body := getRaw(h, "/v1/search?q=fone+bluetooth&cep=01001-000&limit=5")
 	if rec.Code != http.StatusOK {
@@ -150,7 +154,7 @@ func TestSearchEndpoint(t *testing.T) {
 			t.Errorf("%s: status %d, want 400", bad, rec.Code)
 		}
 	}
-	failing := NewRouter(slog.New(slog.DiscardHandler), fakePinger{}, fakeSearch{err: errors.New("bad")})
+	failing := NewRouter(slog.New(slog.DiscardHandler), fakePinger{}, svcFor(fakeSearch{err: errors.New("bad")}))
 	if rec, _ := getRaw(failing, "/v1/search?q=x"); rec.Code != http.StatusBadRequest {
 		t.Errorf("router error: status %d", rec.Code)
 	}
@@ -159,7 +163,7 @@ func TestSearchEndpoint(t *testing.T) {
 func TestSearchQueryIsNotLogged(t *testing.T) {
 	var buf bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&buf, &slog.HandlerOptions{Level: slog.LevelDebug}))
-	h := NewRouter(logger, fakePinger{}, fakeSearch{})
+	h := NewRouter(logger, fakePinger{}, svcFor(fakeSearch{}))
 	getRaw(h, "/v1/search?q=segredo&cep=01001000")
 	if strings.Contains(buf.String(), "01001000") || strings.Contains(buf.String(), "segredo") {
 		t.Fatalf("query string leaked into logs: %s", buf.String())
@@ -195,7 +199,7 @@ func TestSearchMergesAndAppliesConstraints(t *testing.T) {
 		searchOffer("lomadee", "lomadee:opt-9", 19990, commerce.StockOutOfStock),
 	}}
 	res.Offers[3].Stock = commerce.Unknown[commerce.StockState]()
-	h := NewRouter(slog.New(slog.DiscardHandler), fakePinger{}, fakeSearch{res: res})
+	h := NewRouter(slog.New(slog.DiscardHandler), fakePinger{}, svcFor(fakeSearch{res: res}))
 
 	_, body := getRaw(h, "/v1/search?q=fone&max_price=350.00&in_stock=true")
 	var out struct {
@@ -220,5 +224,145 @@ func TestSearchMergesAndAppliesConstraints(t *testing.T) {
 	_, body = getRaw(h, "/v1/search?q=fone")
 	if strings.Contains(body, "assessments") || !strings.Contains(body, `"rejected_by_constraints":0`) {
 		t.Errorf("unconstrained search: %s", body)
+	}
+}
+
+type stubVerifier struct{ err error }
+
+func (stubVerifier) Info() provider.Info { return provider.Info{ID: "jsonld-verifier"} }
+func (s stubVerifier) LookupOffer(context.Context, provider.OfferRef) (commerce.Offer, error) {
+	return searchOffer("jsonld-verifier", "gtin:7891234567895", 100, commerce.StockInStock), s.err
+}
+
+func post(h http.Handler, path, body string) (*httptest.ResponseRecorder, string) {
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, strings.NewReader(body)))
+	return rec, rec.Body.String()
+}
+
+func TestVerifyAndQuoteEndpoints(t *testing.T) {
+	logger := slog.New(slog.DiscardHandler)
+	disabled := NewRouter(logger, fakePinger{}, svcFor(fakeSearch{}))
+	if rec, body := post(disabled, "/v1/offers/verify", `{"url":"https://loja.example/p/1"}`); rec.Code != http.StatusNotImplemented || !strings.Contains(body, "OCG_EGRESS_ALLOWED_DOMAINS") {
+		t.Errorf("disabled verify: %d %s", rec.Code, body)
+	}
+	if rec, _ := post(disabled, "/v1/shipping/quote", `{}`); rec.Code != http.StatusNotImplemented {
+		t.Errorf("disabled quote: %d", rec.Code)
+	}
+
+	svc := &service.Service{Searcher: fakeSearch{}, Verifier: stubVerifier{}}
+	h := NewRouter(logger, fakePinger{}, svc)
+	if rec, body := post(h, "/v1/offers/verify", `{"url":"https://loja.example/p/1"}`); rec.Code != http.StatusOK || !strings.Contains(body, `"notice"`) {
+		t.Errorf("verify: %d %s", rec.Code, body)
+	}
+	for body, code := range map[string]int{
+		`{"url":"https://loja.example/p/1","extra":1}`: http.StatusBadRequest, // unknown field
+		`not json`:                          http.StatusBadRequest,
+		`{"url":"http://loja.example/p/1"}`: http.StatusBadRequest,
+	} {
+		if rec, _ := post(h, "/v1/offers/verify", body); rec.Code != code {
+			t.Errorf("%s: %d, want %d", body, rec.Code, code)
+		}
+	}
+}
+
+func TestErrorStatus(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		code int
+	}{
+		{provider.ErrNotFound, 404}, {provider.ErrRateLimited, 429}, {provider.ErrUnavailable, 502},
+		{context.DeadlineExceeded, 502}, {errors.New("boom: secret detail"), 500},
+	} {
+		code, msg := ErrorStatus(tc.err)
+		if code != tc.code {
+			t.Errorf("%v: %d, want %d", tc.err, code, tc.code)
+		}
+		if strings.Contains(msg, "secret detail") {
+			t.Errorf("internal error text leaked: %q", msg)
+		}
+	}
+}
+
+func TestCompareEndpoint(t *testing.T) {
+	res := federation.Result{Offers: []commerce.Offer{
+		searchOffer("lomadee", "gtin:7891234567895", 39990, commerce.StockInStock),
+	}}
+	h := NewRouter(slog.New(slog.DiscardHandler), fakePinger{}, svcFor(fakeSearch{res: res}))
+	if rec, body := getRaw(h, "/v1/compare?q=fone&gtin=7891234567895"); rec.Code != http.StatusOK || !strings.Contains(body, `"cheapest"`) {
+		t.Errorf("compare: %d %s", rec.Code, body)
+	}
+	if rec, _ := getRaw(h, "/v1/compare?q=fone"); rec.Code != http.StatusBadRequest {
+		t.Errorf("compare without gtin: %d", rec.Code)
+	}
+}
+
+func TestAPIToken(t *testing.T) {
+	token := strings.Repeat("t", 32)
+	mcpHit := false
+	mcpStub := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { mcpHit = true })
+	h := NewRouter(slog.New(slog.DiscardHandler), fakePinger{}, svcFor(fakeSearch{}), WithAPIToken(token), WithMCP(mcpStub))
+
+	for _, auth := range []string{"", "Bearer wrong", "Bearer " + token + "x", token} {
+		for _, path := range []string{"/v1/search?q=x", "/mcp"} {
+			req := httptest.NewRequest(http.MethodGet, path, nil)
+			if auth != "" {
+				req.Header.Set("Authorization", auth)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusUnauthorized || rec.Header().Get("WWW-Authenticate") == "" {
+				t.Errorf("%s with %q: %d", path, auth, rec.Code)
+			}
+		}
+	}
+	if mcpHit {
+		t.Fatal("MCP reached without a token")
+	}
+	req := httptest.NewRequest(http.MethodGet, "/v1/search?q=x", nil)
+	req.Header.Set("Authorization", "Bearer "+token)
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Errorf("valid token: %d", rec.Code)
+	}
+	if rec, _ := getRaw(h, "/healthz"); rec.Code != http.StatusOK {
+		t.Error("health probe must stay open")
+	}
+}
+
+type memStore map[string]commerce.Offer
+
+func (m memStore) RecordOffers(_ context.Context, os []commerce.Offer) error {
+	for _, o := range os {
+		m[o.ID] = o
+	}
+	return nil
+}
+
+func (m memStore) LatestOffer(_ context.Context, id string) (commerce.Offer, error) {
+	if o, ok := m[id]; ok {
+		return o, nil
+	}
+	return commerce.Offer{}, provider.ErrNotFound
+}
+
+func TestGetOfferEndpoint(t *testing.T) {
+	h := NewRouter(slog.New(slog.DiscardHandler), fakePinger{}, svcFor(fakeSearch{}))
+	if rec, _ := getRaw(h, "/v1/offers?id=x"); rec.Code != http.StatusNotImplemented {
+		t.Errorf("without a database: %d", rec.Code)
+	}
+	o := searchOffer("jsonld", "url:https://loja.example/p/1?a=b", 100, commerce.StockInStock)
+	svc := svcFor(fakeSearch{})
+	svc.Store = memStore{o.ID: o}
+	h = NewRouter(slog.New(slog.DiscardHandler), fakePinger{}, svc)
+	for path, want := range map[string]int{
+		"/v1/offers?id=" + url.QueryEscape(o.ID): http.StatusOK,
+		"/v1/offers?id=jsonld:nope":              http.StatusNotFound,
+		"/v1/offers":                             http.StatusBadRequest,
+	} {
+		if rec, body := getRaw(h, path); rec.Code != want {
+			t.Errorf("%s: %d %s", path, rec.Code, body)
+		}
 	}
 }
