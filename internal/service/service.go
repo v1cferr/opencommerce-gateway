@@ -45,14 +45,18 @@ type Searcher interface {
 	Search(ctx context.Context, q provider.SearchQuery) (federation.Result, error)
 }
 
-// Service holds the configured capabilities. Verifier and Quoter are nil
-// when not configured; their operations then return ErrDisabled.
+// Service holds the configured capabilities. Verifier, Quoter and Store
+// are nil when not configured; their operations then return ErrDisabled.
 type Service struct {
 	Searcher Searcher
 	Verifier provider.OfferLookup
 	Quoter   provider.ShippingQuoter
-	TTL      resolve.TTL
-	Now      func() time.Time
+	// Store, when set, keeps every offer returned by search and verify.
+	Store Store
+	// OnStoreError receives recording failures, which never fail a read.
+	OnStoreError func(error)
+	TTL          resolve.TTL
+	Now          func() time.Time
 }
 
 func (s *Service) now() time.Time {
@@ -162,6 +166,7 @@ func (s *Service) SearchProducts(ctx context.Context, in SearchInput) (SearchOut
 		}
 		out.Offers = append(out.Offers, o)
 	}
+	s.record(ctx, out.Offers)
 	return out, nil
 }
 
@@ -266,7 +271,9 @@ func (s *Service) VerifyOffer(ctx context.Context, in VerifyInput) (VerifyOutput
 	if err != nil {
 		return VerifyOutput{}, err
 	}
-	return VerifyOutput{Notice: Notice, Offer: sanitize(resolve.Freshen(o, s.now(), s.ttl()))}, nil
+	out := VerifyOutput{Notice: Notice, Offer: sanitize(resolve.Freshen(o, s.now(), s.ttl()))}
+	s.record(ctx, []commerce.Offer{out.Offer})
+	return out, nil
 }
 
 // --- quote_shipping ---

@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
+	"github.com/pressly/goose/v3/lock"
 )
 
 //go:embed migrations/*.sql
@@ -59,7 +60,13 @@ func Migrate(ctx context.Context, pool *pgxpool.Pool, logger *slog.Logger) (int,
 	// Closing the wrapper does not close the shared pool.
 	defer func() { _ = db.Close() }()
 
-	provider, err := goose.NewProvider(goose.DialectPostgres, db, sub)
+	// An advisory lock serializes migrations across gateway replicas (and
+	// test packages) that start at the same time.
+	locker, err := lock.NewPostgresSessionLocker()
+	if err != nil {
+		return 0, fmt.Errorf("postgres: migration lock: %w", err)
+	}
+	provider, err := goose.NewProvider(goose.DialectPostgres, db, sub, goose.WithSessionLocker(locker))
 	if err != nil {
 		return 0, fmt.Errorf("postgres: migrations: %w", err)
 	}
