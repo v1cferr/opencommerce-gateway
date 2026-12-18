@@ -333,6 +333,19 @@ func (s *Service) QuoteShipping(ctx context.Context, in QuoteInput) (QuoteOutput
 // Notice and the structured output are the separation.
 func sanitize(o commerce.Offer) commerce.Offer {
 	o.Merchant.Name = clean(o.Merchant.Name)
+	if o.Title != nil {
+		t := *o.Title
+		if t.Value != nil {
+			v := clean(*t.Value)
+			t.Value = &v
+		}
+		cs := make([]commerce.Candidate[string], len(t.Candidates))
+		for i, c := range t.Candidates {
+			cs[i] = commerce.Candidate[string]{Value: clean(c.Value), Evidence: c.Evidence}
+		}
+		t.Candidates = cs
+		o.Title = &t
+	}
 	return o
 }
 

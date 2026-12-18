@@ -4,43 +4,94 @@
   "title": "OpenCommerce Gateway commerce contract v1",
   "description": "Canonical product and offer documents. Every observed value is a field envelope with provenance. Validate a document against #/$defs/product or #/$defs/offer. Cross-field rules (evidence references, corroboration by two providers, installment arithmetic, GTIN check digits) are enforced by the gateway on top of this schema.",
   "$defs": {
-    "id": { "type": "string", "minLength": 1, "maxLength": 200 },
+    "id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 200
+    },
     "dateTime": {
       "description": "RFC 3339 timestamp with an explicit offset.",
       "type": "string",
       "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d+)?(Z|[+-]\\d{2}:\\d{2})$"
     },
-    "httpURL": { "type": "string", "pattern": "^https?://[^\\s/]+", "maxLength": 2048 },
+    "httpURL": {
+      "type": "string",
+      "pattern": "^https?://[^\\s/]+",
+      "maxLength": 2048
+    },
     "money": {
       "description": "Exact amount in minor units (centavos for BRL). Never a float.",
       "type": "object",
-      "required": ["amount_minor", "currency"],
+      "required": [
+        "amount_minor",
+        "currency"
+      ],
       "properties": {
-        "amount_minor": { "type": "integer" },
-        "currency": { "enum": ["BRL"] }
+        "amount_minor": {
+          "type": "integer"
+        },
+        "currency": {
+          "enum": [
+            "BRL"
+          ]
+        }
       },
       "additionalProperties": false
     },
-    "cep": { "description": "Brazilian postal code, 8 digits, no hyphen.", "type": "string", "pattern": "^[0-9]{8}$" },
-    "gtin": { "type": "string", "pattern": "^([0-9]{8}|[0-9]{12,14})$" },
-    "status": { "enum": ["verified", "corroborated", "inferred", "stale", "conflicting", "unknown"] },
-    "evidenceRefs": { "type": "array", "items": { "$ref": "#/$defs/id" }, "uniqueItems": true },
+    "cep": {
+      "description": "Brazilian postal code, 8 digits, no hyphen.",
+      "type": "string",
+      "pattern": "^[0-9]{8}$"
+    },
+    "gtin": {
+      "type": "string",
+      "pattern": "^([0-9]{8}|[0-9]{12,14})$"
+    },
+    "status": {
+      "enum": [
+        "verified",
+        "corroborated",
+        "inferred",
+        "stale",
+        "conflicting",
+        "unknown"
+      ]
+    },
+    "evidenceRefs": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/id"
+      },
+      "uniqueItems": true
+    },
     "field": {
       "description": "Field envelope. unknown: no value. conflicting: two or more candidates, no value. Other statuses: a value and at least one evidence reference.",
       "type": "object",
-      "required": ["status"],
+      "required": [
+        "status"
+      ],
       "properties": {
-        "status": { "$ref": "#/$defs/status" },
+        "status": {
+          "$ref": "#/$defs/status"
+        },
         "value": true,
-        "evidence": { "$ref": "#/$defs/evidenceRefs" },
+        "evidence": {
+          "$ref": "#/$defs/evidenceRefs"
+        },
         "candidates": {
           "type": "array",
           "items": {
             "type": "object",
-            "required": ["value", "evidence"],
+            "required": [
+              "value",
+              "evidence"
+            ],
             "properties": {
               "value": true,
-              "evidence": { "$ref": "#/$defs/evidenceRefs", "minItems": 1 }
+              "evidence": {
+                "$ref": "#/$defs/evidenceRefs",
+                "minItems": 1
+              }
             },
             "additionalProperties": false
           }
@@ -49,23 +100,82 @@
       "additionalProperties": false,
       "allOf": [
         {
-          "if": { "properties": { "status": { "const": "unknown" } } },
-          "then": { "not": { "anyOf": [{ "required": ["value"] }, { "required": ["candidates"] }] } }
-        },
-        {
-          "if": { "properties": { "status": { "const": "conflicting" } } },
+          "if": {
+            "properties": {
+              "status": {
+                "const": "unknown"
+              }
+            }
+          },
           "then": {
-            "required": ["candidates"],
-            "properties": { "candidates": { "minItems": 2 } },
-            "not": { "required": ["value"] }
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "value"
+                  ]
+                },
+                {
+                  "required": [
+                    "candidates"
+                  ]
+                }
+              ]
+            }
           }
         },
         {
-          "if": { "properties": { "status": { "enum": ["verified", "corroborated", "inferred", "stale"] } } },
+          "if": {
+            "properties": {
+              "status": {
+                "const": "conflicting"
+              }
+            }
+          },
           "then": {
-            "required": ["value", "evidence"],
-            "properties": { "evidence": { "minItems": 1 } },
-            "not": { "required": ["candidates"] }
+            "required": [
+              "candidates"
+            ],
+            "properties": {
+              "candidates": {
+                "minItems": 2
+              }
+            },
+            "not": {
+              "required": [
+                "value"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "status": {
+                "enum": [
+                  "verified",
+                  "corroborated",
+                  "inferred",
+                  "stale"
+                ]
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "value",
+              "evidence"
+            ],
+            "properties": {
+              "evidence": {
+                "minItems": 1
+              }
+            },
+            "not": {
+              "required": [
+                "candidates"
+              ]
+            }
           }
         }
       ]
@@ -73,141 +183,372 @@
     "stringField": {
       "$ref": "#/$defs/field",
       "properties": {
-        "value": { "type": "string", "minLength": 1 },
-        "candidates": { "items": { "properties": { "value": { "type": "string", "minLength": 1 } } } }
+        "value": {
+          "type": "string",
+          "minLength": 1
+        },
+        "candidates": {
+          "items": {
+            "properties": {
+              "value": {
+                "type": "string",
+                "minLength": 1
+              }
+            }
+          }
+        }
       }
     },
     "gtinField": {
       "$ref": "#/$defs/field",
       "properties": {
-        "value": { "$ref": "#/$defs/gtin" },
-        "candidates": { "items": { "properties": { "value": { "$ref": "#/$defs/gtin" } } } }
+        "value": {
+          "$ref": "#/$defs/gtin"
+        },
+        "candidates": {
+          "items": {
+            "properties": {
+              "value": {
+                "$ref": "#/$defs/gtin"
+              }
+            }
+          }
+        }
       }
     },
     "moneyField": {
       "$ref": "#/$defs/field",
       "properties": {
-        "value": { "$ref": "#/$defs/money" },
-        "candidates": { "items": { "properties": { "value": { "$ref": "#/$defs/money" } } } }
+        "value": {
+          "$ref": "#/$defs/money"
+        },
+        "candidates": {
+          "items": {
+            "properties": {
+              "value": {
+                "$ref": "#/$defs/money"
+              }
+            }
+          }
+        }
       }
     },
     "installmentPlan": {
       "type": "object",
-      "required": ["count", "installment", "total", "interest_free"],
+      "required": [
+        "count",
+        "installment",
+        "total",
+        "interest_free"
+      ],
       "properties": {
-        "count": { "type": "integer", "minimum": 1, "maximum": 48 },
-        "installment": { "$ref": "#/$defs/money" },
-        "total": { "$ref": "#/$defs/money" },
-        "interest_free": { "type": "boolean" }
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 48
+        },
+        "installment": {
+          "$ref": "#/$defs/money"
+        },
+        "total": {
+          "$ref": "#/$defs/money"
+        },
+        "interest_free": {
+          "type": "boolean"
+        }
       },
       "additionalProperties": false
     },
     "installmentsField": {
       "$ref": "#/$defs/field",
       "properties": {
-        "value": { "$ref": "#/$defs/installmentPlan" },
-        "candidates": { "items": { "properties": { "value": { "$ref": "#/$defs/installmentPlan" } } } }
+        "value": {
+          "$ref": "#/$defs/installmentPlan"
+        },
+        "candidates": {
+          "items": {
+            "properties": {
+              "value": {
+                "$ref": "#/$defs/installmentPlan"
+              }
+            }
+          }
+        }
       }
     },
-    "stockState": { "enum": ["in_stock", "limited", "out_of_stock", "preorder"] },
+    "stockState": {
+      "enum": [
+        "in_stock",
+        "limited",
+        "out_of_stock",
+        "preorder"
+      ]
+    },
     "stockField": {
       "$ref": "#/$defs/field",
       "properties": {
-        "value": { "$ref": "#/$defs/stockState" },
-        "candidates": { "items": { "properties": { "value": { "$ref": "#/$defs/stockState" } } } }
+        "value": {
+          "$ref": "#/$defs/stockState"
+        },
+        "candidates": {
+          "items": {
+            "properties": {
+              "value": {
+                "$ref": "#/$defs/stockState"
+              }
+            }
+          }
+        }
       }
     },
     "dayRange": {
       "type": "object",
-      "required": ["min", "max"],
+      "required": [
+        "min",
+        "max"
+      ],
       "properties": {
-        "min": { "type": "integer", "minimum": 0 },
-        "max": { "type": "integer", "minimum": 0 }
+        "min": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "max": {
+          "type": "integer",
+          "minimum": 0
+        }
       },
       "additionalProperties": false
     },
     "dayRangeField": {
       "$ref": "#/$defs/field",
       "properties": {
-        "value": { "$ref": "#/$defs/dayRange" },
-        "candidates": { "items": { "properties": { "value": { "$ref": "#/$defs/dayRange" } } } }
+        "value": {
+          "$ref": "#/$defs/dayRange"
+        },
+        "candidates": {
+          "items": {
+            "properties": {
+              "value": {
+                "$ref": "#/$defs/dayRange"
+              }
+            }
+          }
+        }
       }
     },
     "evidence": {
       "type": "object",
-      "required": ["id", "provider_id", "source_url", "retrieved_at", "method"],
+      "required": [
+        "id",
+        "provider_id",
+        "source_url",
+        "retrieved_at",
+        "method"
+      ],
       "properties": {
-        "id": { "$ref": "#/$defs/id" },
-        "provider_id": { "$ref": "#/$defs/id" },
-        "source_url": { "$ref": "#/$defs/httpURL" },
-        "retrieved_at": { "$ref": "#/$defs/dateTime" },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "provider_id": {
+          "$ref": "#/$defs/id"
+        },
+        "source_url": {
+          "$ref": "#/$defs/httpURL"
+        },
+        "retrieved_at": {
+          "$ref": "#/$defs/dateTime"
+        },
         "method": {
-          "enum": ["official_api", "merchant_feed", "json_ld", "deterministic_extraction", "browser_render", "llm_extraction", "manual"]
+          "enum": [
+            "official_api",
+            "merchant_feed",
+            "json_ld",
+            "deterministic_extraction",
+            "browser_render",
+            "llm_extraction",
+            "manual"
+          ]
         }
       },
       "additionalProperties": false
     },
     "merchant": {
       "type": "object",
-      "required": ["id", "name", "domain"],
+      "required": [
+        "id",
+        "name",
+        "domain"
+      ],
       "properties": {
-        "id": { "$ref": "#/$defs/id" },
-        "name": { "type": "string", "minLength": 1 },
-        "domain": { "type": "string", "pattern": "^[a-z0-9.-]+\\.[a-z]{2,}$" }
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "domain": {
+          "type": "string",
+          "pattern": "^[a-z0-9.-]+\\.[a-z]{2,}$"
+        }
       },
       "additionalProperties": false
     },
     "shippingQuote": {
       "type": "object",
-      "required": ["destination_cep", "service", "cost", "delivery_days"],
+      "required": [
+        "destination_cep",
+        "service",
+        "cost",
+        "delivery_days"
+      ],
       "properties": {
-        "destination_cep": { "$ref": "#/$defs/cep" },
-        "service": { "type": "string", "minLength": 1 },
-        "cost": { "$ref": "#/$defs/moneyField" },
-        "delivery_days": { "$ref": "#/$defs/dayRangeField" }
+        "destination_cep": {
+          "$ref": "#/$defs/cep"
+        },
+        "service": {
+          "type": "string",
+          "minLength": 1
+        },
+        "cost": {
+          "$ref": "#/$defs/moneyField"
+        },
+        "delivery_days": {
+          "$ref": "#/$defs/dayRangeField"
+        }
       },
       "additionalProperties": false
     },
     "variant": {
       "type": "object",
-      "required": ["id", "gtin", "mpn"],
+      "required": [
+        "id",
+        "gtin",
+        "mpn"
+      ],
       "properties": {
-        "id": { "$ref": "#/$defs/id" },
-        "gtin": { "$ref": "#/$defs/gtinField" },
-        "mpn": { "$ref": "#/$defs/stringField" },
-        "attributes": { "type": "object", "additionalProperties": { "$ref": "#/$defs/stringField" } }
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "gtin": {
+          "$ref": "#/$defs/gtinField"
+        },
+        "mpn": {
+          "$ref": "#/$defs/stringField"
+        },
+        "attributes": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/stringField"
+          }
+        }
       },
       "additionalProperties": false
     },
     "product": {
       "type": "object",
-      "required": ["schema_version", "id", "title", "brand", "variants", "evidence"],
+      "required": [
+        "schema_version",
+        "id",
+        "title",
+        "brand",
+        "variants",
+        "evidence"
+      ],
       "properties": {
-        "schema_version": { "const": "v1" },
-        "id": { "$ref": "#/$defs/id" },
-        "title": { "type": "string", "minLength": 1, "maxLength": 500 },
-        "brand": { "$ref": "#/$defs/stringField" },
-        "variants": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/variant" } },
-        "evidence": { "type": "array", "items": { "$ref": "#/$defs/evidence" } }
+        "schema_version": {
+          "const": "v1"
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "brand": {
+          "$ref": "#/$defs/stringField"
+        },
+        "variants": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/variant"
+          }
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/evidence"
+          }
+        }
       },
       "additionalProperties": false
     },
     "offer": {
       "type": "object",
-      "required": ["schema_version", "id", "variant_id", "merchant", "url", "observed_at", "list_price", "pix_price", "installments", "stock", "evidence"],
+      "required": [
+        "schema_version",
+        "id",
+        "variant_id",
+        "merchant",
+        "url",
+        "observed_at",
+        "list_price",
+        "pix_price",
+        "installments",
+        "stock",
+        "evidence"
+      ],
       "properties": {
-        "schema_version": { "const": "v1" },
-        "id": { "$ref": "#/$defs/id" },
-        "variant_id": { "$ref": "#/$defs/id" },
-        "merchant": { "$ref": "#/$defs/merchant" },
-        "url": { "$ref": "#/$defs/httpURL" },
-        "observed_at": { "$ref": "#/$defs/dateTime" },
-        "list_price": { "$ref": "#/$defs/moneyField" },
-        "pix_price": { "$ref": "#/$defs/moneyField" },
-        "installments": { "$ref": "#/$defs/installmentsField" },
-        "stock": { "$ref": "#/$defs/stockField" },
-        "shipping": { "type": "array", "items": { "$ref": "#/$defs/shippingQuote" } },
-        "evidence": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/evidence" } }
+        "schema_version": {
+          "const": "v1"
+        },
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "variant_id": {
+          "$ref": "#/$defs/id"
+        },
+        "merchant": {
+          "$ref": "#/$defs/merchant"
+        },
+        "url": {
+          "$ref": "#/$defs/httpURL"
+        },
+        "title": {
+          "$ref": "#/$defs/stringField",
+          "description": "Product name as the source states it. Third-party text for display; never used to identify the item."
+        },
+        "observed_at": {
+          "$ref": "#/$defs/dateTime"
+        },
+        "list_price": {
+          "$ref": "#/$defs/moneyField"
+        },
+        "pix_price": {
+          "$ref": "#/$defs/moneyField"
+        },
+        "installments": {
+          "$ref": "#/$defs/installmentsField"
+        },
+        "stock": {
+          "$ref": "#/$defs/stockField"
+        },
+        "shipping": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/shippingQuote"
+          }
+        },
+        "evidence": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/evidence"
+          }
+        }
       },
       "additionalProperties": false
     }

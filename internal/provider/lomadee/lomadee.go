@@ -187,6 +187,10 @@ func (c *Client) toOffers(p product, apiURL string, retrievedAt time.Time) []com
 		if commerce.ValidGTIN(opt.EAN) {
 			o.VariantID = "gtin:" + opt.EAN
 		}
+		if name := strings.TrimSpace(firstNonEmpty(p.Name, opt.Name)); name != "" {
+			t := commerce.Known(status, name, evID)
+			o.Title = &t
+		}
 		o.ListPrice = priceField(opt.Pricing, status, evID)
 		stock := commerce.StockOutOfStock
 		if p.Available && opt.Available {

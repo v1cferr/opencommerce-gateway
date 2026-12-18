@@ -356,6 +356,10 @@ func toOffer(p ldProduct, resp egress.Response, method commerce.Method) commerce
 			RetrievedAt: resp.FetchedAt, Method: method,
 		}},
 	}
+	if name := strings.TrimSpace(p.name); name != "" {
+		t := commerce.Known(commerce.StatusVerified, name, evidenceID)
+		o.Title = &t
+	}
 	if commerce.ValidGTIN(p.gtin) {
 		o.VariantID = "gtin:" + p.gtin
 	}

@@ -42,6 +42,9 @@ func TestSearchMapsDocumentedResponse(t *testing.T) {
 	if len(offers) != 3 {
 		t.Fatalf("got %d offers, want 3 (the product without URL is dropped)", len(offers))
 	}
+	if offers[0].Title == nil || *offers[0].Title.Value != "Fone de ouvido Bluetooth Exemplo" {
+		t.Errorf("title = %+v", offers[0].Title)
+	}
 	for _, o := range offers {
 		if err := o.Validate(); err != nil {
 			t.Errorf("%s invalid: %v", o.ID, err)

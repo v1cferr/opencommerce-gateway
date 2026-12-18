@@ -66,6 +66,9 @@ func TestVerifiesProductPage(t *testing.T) {
 	if o.ListPrice.Status != commerce.StatusVerified || *o.ListPrice.Value != want {
 		t.Errorf("price = %+v", o.ListPrice)
 	}
+	if o.Title == nil || *o.Title.Value != "Fone de ouvido Bluetooth Exemplo" {
+		t.Errorf("title = %+v", o.Title)
+	}
 	if o.Stock.Status != commerce.StatusVerified || *o.Stock.Value != commerce.StockInStock {
 		t.Errorf("stock = %+v", o.Stock)
 	}

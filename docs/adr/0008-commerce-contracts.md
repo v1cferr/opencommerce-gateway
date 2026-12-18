@@ -64,3 +64,15 @@ cannot. Python workers and MCP clients will use the same contract.
   in CI guard v1.
 - Clients receive more structure than a flat price, which is the point:
   they can tell "unknown" apart from "zero".
+
+## Amendment (2026-12-18): offer title
+
+Offers carry an optional `title` field, the product name as the source
+states it. Without it, a list of recommended offers cannot be read by a
+person. The field follows the same rules as every other field: it has a
+status and evidence, and it is cleaned as third-party text. It is for
+display only and never identifies the item, which stays the GTIN's job.
+
+When offers merge, differing titles are not a conflict, because sources
+word names differently. The merged offer shows the title from the most
+trusted source. The change is additive, so the schema stays `v1`.
