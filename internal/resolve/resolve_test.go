@@ -271,3 +271,18 @@ func TestCanonicalURL(t *testing.T) {
 		}
 	}
 }
+
+func TestMergeKeepsOneTitle(t *testing.T) {
+	a := offer("lomadee", "gtin:7891234567895", now)
+	b := offer("jsonld-verifier", "gtin:7891234567895", now)
+	stale := commerce.Known(commerce.StatusStale, "Fone antigo", "e1")
+	fresh := commerce.Known(commerce.StatusVerified, "Fone Exemplo", "e1")
+	a.Title, b.Title = &stale, &fresh
+	m := one(t, a, b)
+	if m.Title == nil || *m.Title.Value != "Fone Exemplo" || m.Title.Evidence[0] != "m1-e1" {
+		t.Errorf("title = %+v, want the verified one with re-keyed evidence", m.Title)
+	}
+	if err := m.Validate(); err != nil {
+		t.Error(err)
+	}
+}

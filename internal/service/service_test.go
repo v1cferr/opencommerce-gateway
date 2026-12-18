@@ -2,7 +2,12 @@ package service
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
+	"fmt"
+	"net"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
@@ -174,5 +179,24 @@ func TestQuoteShipping(t *testing.T) {
 	bad.DeclaredValue = "349,90"
 	if _, err := s.QuoteShipping(context.Background(), bad); !errors.Is(err, ErrInvalidInput) {
 		t.Errorf("comma decimal: %v", err)
+	}
+}
+
+// Real failures seen in a live test get their own messages instead of a
+// generic "provider unavailable".
+func TestDescribeNetworkFailures(t *testing.T) {
+	wrap := func(err error) error {
+		return fmt.Errorf("%w: robots.txt unreachable: %w", provider.ErrUnavailable, err)
+	}
+	cert := &tls.CertificateVerificationError{Err: x509.HostnameError{Certificate: &x509.Certificate{}, Host: "loja.example"}}
+	if code, msg := Describe(wrap(cert)); code != http.StatusBadGateway || !strings.Contains(msg, "certificate") {
+		t.Errorf("certificate: %d %q", code, msg)
+	}
+	dns := &net.DNSError{Err: "no such host", Name: "gone.example", IsNotFound: true}
+	if code, msg := Describe(wrap(dns)); code != http.StatusBadGateway || !strings.Contains(msg, "does not resolve") {
+		t.Errorf("dns: %d %q", code, msg)
+	}
+	if _, msg := Describe(wrap(errors.New("connection reset"))); msg != "provider unavailable" {
+		t.Errorf("other: %q", msg)
 	}
 }

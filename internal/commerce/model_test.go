@@ -56,6 +56,8 @@ func TestOfferInvariants(t *testing.T) {
 		{"foreign currency", func(o *Offer) { o.ListPrice.Value.Currency = "USD" }, "unsupported currency"},
 		{"bad CEP", func(o *Offer) { o.Shipping[0].DestinationCEP = "0100100" }, "8 digits"},
 		{"bad status", func(o *Offer) { o.Stock.Status = "probably" }, "not supported"},
+		{"empty title", func(o *Offer) { t := Known(StatusVerified, " ", "e1"); o.Title = &t }, "title"},
+		{"title without evidence", func(o *Offer) { t := Known(StatusVerified, "Fone"); o.Title = &t }, "verified needs evidence"},
 		{"bad stock value", func(o *Offer) { o.Stock = Known(StatusVerified, StockState("plenty"), "e1") }, `stock state "plenty"`},
 		{"inverted day range", func(o *Offer) { o.Shipping[0].DeliveryDays.Candidates[0].Value = DayRange{5, 2} }, "not a valid range"},
 		{"evidence without URL", func(o *Offer) { o.Evidence[0].SourceURL = "javascript:alert(1)" }, "not an absolute http(s) URL"},

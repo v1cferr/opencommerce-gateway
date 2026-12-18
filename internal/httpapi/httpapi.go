@@ -79,6 +79,7 @@ func NewRouter(logger *slog.Logger, db Pinger, svc *service.Service, opts ...Opt
 		}
 		r.Get("/v1/search", searchHandler(logger, svc))
 		r.Get("/v1/compare", compareHandler(logger, svc))
+		r.Get("/v1/recommend", recommendHandler(logger, svc))
 		r.Get("/v1/offers", func(w http.ResponseWriter, req *http.Request) {
 			// The id goes in the query string: offer ids embed URLs.
 			out, err := svc.GetOffer(req.Context(), service.GetOfferInput{ID: req.URL.Query().Get("id")})
@@ -120,6 +121,25 @@ func searchHandler(logger *slog.Logger, svc *service.Service) http.HandlerFunc {
 			in.InStock = b
 		}
 		out, err := svc.SearchProducts(req.Context(), in)
+		respond(w, req, logger, out, err)
+	}
+}
+
+// recommendHandler serves GET /v1/recommend?q=&cep=&max_price=&gtin=&alternatives=.
+// The query string is never logged: the CEP is personal data.
+func recommendHandler(logger *slog.Logger, svc *service.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		v := req.URL.Query()
+		in := service.RecommendInput{Query: v.Get("q"), CEP: v.Get("cep"), MaxPrice: v.Get("max_price"), GTIN: v.Get("gtin")}
+		if raw := v.Get("alternatives"); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil || n < 1 {
+				writeJSON(w, http.StatusBadRequest, apiError{"alternatives must be 1 to 20"})
+				return
+			}
+			in.Alternatives = n
+		}
+		out, err := svc.RecommendProducts(req.Context(), in)
 		respond(w, req, logger, out, err)
 	}
 }

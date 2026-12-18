@@ -165,6 +165,17 @@ func mergeGroup(key string, members []commerce.Offer) commerce.Offer {
 	out.PixPrice = mergeField(collect(members, func(o commerce.Offer) commerce.Field[commerce.Money] { return o.PixPrice }), remap, providerOf)
 	out.Installments = mergeField(collect(members, func(o commerce.Offer) commerce.Field[commerce.InstallmentPlan] { return o.Installments }), remap, providerOf)
 	out.Stock = mergeField(collect(members, func(o commerce.Offer) commerce.Field[commerce.StockState] { return o.Stock }), remap, providerOf)
+	// Titles differ in wording between sources without being a conflict:
+	// the first one from the most trusted tier is shown.
+	for _, level := range []int{2, 1, 0} {
+		for i, m := range members {
+			if out.Title == nil && m.Title != nil && m.Title.Value != nil && tier(m.Title.Status) == level {
+				t := remapField(*m.Title, remap[i])
+				t.Candidates = nil
+				out.Title = &t
+			}
+		}
+	}
 	for i, m := range members {
 		for _, q := range m.Shipping {
 			q.Cost = remapField(q.Cost, remap[i])
