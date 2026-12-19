@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -114,4 +115,50 @@ func money(f commerce.Field[commerce.Money]) (*int64, *string) {
 	}
 	c := string(f.Value.Currency)
 	return &f.Value.AmountMinor, &c
+}
+
+// OfferHistory returns up to limit observations of id, newest first.
+func (s *OfferStore) OfferHistory(ctx context.Context, id string, limit int) ([]commerce.Offer, error) {
+	rows, err := s.pool.Query(ctx, `
+SELECT document FROM commerce.offer_observations
+WHERE offer_id = $1 ORDER BY observed_at DESC, id DESC LIMIT $2`, id, limit)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: offer history: %w", err)
+	}
+	defer rows.Close()
+	var out []commerce.Offer
+	for rows.Next() {
+		var doc []byte
+		if err := rows.Scan(&doc); err != nil {
+			return nil, fmt.Errorf("postgres: offer history: %w", err)
+		}
+		var o commerce.Offer
+		if err := json.Unmarshal(doc, &o); err != nil {
+			return nil, fmt.Errorf("postgres: decode offer: %w", err)
+		}
+		out = append(out, o)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("postgres: offer history: %w", err)
+	}
+	if len(out) == 0 {
+		return nil, fmt.Errorf("%w: offer has not been observed", provider.ErrNotFound)
+	}
+	return out, nil
+}
+
+// PurgeObservations deletes observations recorded before cutoff, except
+// each offer's latest, so get_offer keeps working. It returns the count.
+func (s *OfferStore) PurgeObservations(ctx context.Context, cutoff time.Time) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `
+DELETE FROM commerce.offer_observations o
+WHERE o.recorded_at < $1
+  AND o.id <> (
+    SELECT l.id FROM commerce.offer_observations l
+    WHERE l.offer_id = o.offer_id ORDER BY l.observed_at DESC, l.id DESC LIMIT 1
+  )`, cutoff)
+	if err != nil {
+		return 0, fmt.Errorf("postgres: purge observations: %w", err)
+	}
+	return tag.RowsAffected(), nil
 }

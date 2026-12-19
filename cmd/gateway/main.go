@@ -17,6 +17,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
@@ -27,6 +28,7 @@ import (
 	"github.com/v1cferr/opencommerce-gateway/internal/federation"
 	"github.com/v1cferr/opencommerce-gateway/internal/httpapi"
 	"github.com/v1cferr/opencommerce-gateway/internal/mcpserver"
+	"github.com/v1cferr/opencommerce-gateway/internal/monitor"
 	"github.com/v1cferr/opencommerce-gateway/internal/postgres"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider/jsonld"
@@ -98,8 +100,12 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer, read
 	if err != nil {
 		return err
 	}
-	svc.Store = postgres.NewOfferStore(pool)
+	offers := postgres.NewOfferStore(pool)
+	svc.Store = offers
 	svc.OnStoreError = func(err error) { logger.Warn("offer observations not recorded", "error", err) }
+	svc.Monitor, svc.WatchInterval, svc.MaxWatches = postgres.NewMonitorStore(pool), cfg.WatchInterval, cfg.MaxWatches
+	background := startBackground(ctx, svc, offers, cfg, logger)
+	defer background.Wait()
 	opts := []httpapi.Option{httpapi.WithMCP(mcpserver.HTTPHandler(mcpserver.New(svc, version), logger))}
 	if tok := cfg.APIToken.Reveal(); tok != "" {
 		opts = append(opts, httpapi.WithAPIToken(tok))
@@ -226,4 +232,38 @@ func runMCPStdio(ctx context.Context, getenv func(string) string, stderr io.Writ
 	}
 	logger.Info("mcp stdio server starting", "version", version)
 	return mcpserver.New(svc, version).Run(ctx, t)
+}
+
+// monitorTick is how often the scheduler looks for due watches.
+const monitorTick = time.Minute
+
+// startBackground runs the watch scheduler and the daily observation
+// purge until ctx ends. Jobs live in the database: stopping mid-check
+// loses nothing, because the lease expires and the next start resumes.
+func startBackground(ctx context.Context, svc *service.Service, offers *postgres.OfferStore, cfg config.Config, logger *slog.Logger) *sync.WaitGroup {
+	var wg sync.WaitGroup
+	sched := &monitor.Scheduler{
+		Store: svc.Monitor, Check: svc.CheckWatch, Logger: logger.With("component", "monitor"),
+		HostGap: monitor.DefaultHostGap,
+	}
+	wg.Go(func() { sched.Run(ctx, monitorTick) })
+	wg.Go(func() {
+		t := time.NewTicker(24 * time.Hour)
+		defer t.Stop()
+		for {
+			n, err := offers.PurgeObservations(ctx, time.Now().Add(-cfg.ObservationRetention))
+			switch {
+			case err != nil && ctx.Err() == nil:
+				logger.Warn("observation purge failed", "error", err)
+			case n > 0:
+				logger.Info("observations purged", "deleted", n, "retention", cfg.ObservationRetention)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+		}
+	})
+	return &wg
 }

@@ -58,3 +58,11 @@ financial or state-changing capability.
 
 - Adding a capability means one service method plus two short adapters.
 - A token becomes mandatory with the hosted deployment work (V1C-146).
+
+## Amendment (2026-12-18): tools that change the gateway's own state
+
+Monitoring (ADR 0013) adds `watch_product` and `unwatch`. They change only
+the gateway's own watches: nothing is bought, reserved or sent to a third
+party. Their annotations say so: neither is read-only, and `unwatch` is
+destructive. Both are registered only when the gateway runs with its
+database. The no-financial-tools rule and its test are unchanged.

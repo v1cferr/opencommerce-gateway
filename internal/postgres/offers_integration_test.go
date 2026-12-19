@@ -99,6 +99,20 @@ func TestOfferStore(t *testing.T) {
 	if err != nil || got.PixPrice.Value.AmountMinor != 32990 {
 		t.Errorf("latest = %+v, %v", got.PixPrice, err)
 	}
+	hist, err := s.OfferHistory(ctx, id, 10)
+	if err != nil || len(hist) != 2 || hist[0].PixPrice.Value.AmountMinor != 32990 {
+		t.Fatalf("history = %d %v", len(hist), err)
+	}
+	// Retention removes old rows but keeps the latest observation.
+	if _, err := s.pool.Exec(ctx, `UPDATE commerce.offer_observations SET recorded_at = now() - interval '400 days' WHERE offer_id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PurgeObservations(ctx, time.Now().Add(-180*24*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if hist, err = s.OfferHistory(ctx, id, 10); err != nil || len(hist) != 1 || hist[0].PixPrice.Value.AmountMinor != 32990 {
+		t.Fatalf("after purge = %d %v", len(hist), err)
+	}
 	if _, err := s.pool.Exec(ctx, `DELETE FROM commerce.offer_observations WHERE offer_id = $1`, id); err != nil {
 		t.Fatal(err)
 	}

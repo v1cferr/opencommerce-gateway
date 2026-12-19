@@ -17,6 +17,7 @@ import (
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
 	"github.com/v1cferr/opencommerce-gateway/internal/federation"
+	"github.com/v1cferr/opencommerce-gateway/internal/monitor"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider"
 	"github.com/v1cferr/opencommerce-gateway/internal/resolve"
 )
@@ -55,8 +56,12 @@ type Service struct {
 	Store Store
 	// OnStoreError receives recording failures, which never fail a read.
 	OnStoreError func(error)
-	TTL          resolve.TTL
-	Now          func() time.Time
+	// Monitor, when set, keeps watches and alerts (V1C-144).
+	Monitor       monitor.Store
+	WatchInterval time.Duration
+	MaxWatches    int
+	TTL           resolve.TTL
+	Now           func() time.Time
 }
 
 func (s *Service) now() time.Time {

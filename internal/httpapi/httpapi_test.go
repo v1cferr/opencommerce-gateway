@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
 	"github.com/v1cferr/opencommerce-gateway/internal/federation"
+	"github.com/v1cferr/opencommerce-gateway/internal/monitor"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider"
 	"github.com/v1cferr/opencommerce-gateway/internal/resolve"
 	"github.com/v1cferr/opencommerce-gateway/internal/service"
@@ -386,5 +388,50 @@ func TestRecommendEndpoint(t *testing.T) {
 		if rec, _ := getRaw(h, q); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: %d", q, rec.Code)
 		}
+	}
+}
+
+func TestWatchEndpoints(t *testing.T) {
+	h := NewRouter(slog.New(slog.DiscardHandler), fakePinger{}, svcFor(fakeSearch{}))
+	if rec, _ := post(h, "/v1/watches", `{"query":"thinkpad t480"}`); rec.Code != http.StatusNotImplemented {
+		t.Errorf("without a database: %d", rec.Code)
+	}
+	svc := svcFor(fakeSearch{})
+	svc.Monitor, svc.MaxWatches = monitor.NewMemoryStore(), 1
+	h = NewRouter(slog.New(slog.DiscardHandler), fakePinger{}, svc)
+	rec, body := post(h, "/v1/watches", `{"query":"thinkpad t480","target_price":"1800.00"}`)
+	var out service.WatchOutput
+	if err := json.Unmarshal([]byte(body), &out); err != nil || rec.Code != http.StatusOK || out.Watch.ID == 0 {
+		t.Fatalf("create: %d %s", rec.Code, body)
+	}
+	if rec, _ := post(h, "/v1/watches", `{"query":"outro produto"}`); rec.Code != http.StatusConflict {
+		t.Errorf("over the cap: %d", rec.Code)
+	}
+	if rec, body := getRaw(h, "/v1/watches"); rec.Code != http.StatusOK || !strings.Contains(body, `"thinkpad t480"`) {
+		t.Errorf("list: %d %s", rec.Code, body)
+	}
+	for path, want := range map[string]int{
+		"/v1/alerts":                 http.StatusOK,
+		"/v1/alerts?after=0&limit=5": http.StatusOK,
+		"/v1/alerts?after=-1":        http.StatusBadRequest,
+		"/v1/alerts?limit=0":         http.StatusBadRequest,
+	} {
+		if rec, body := getRaw(h, path); rec.Code != want {
+			t.Errorf("%s: %d %s", path, rec.Code, body)
+		}
+	}
+	del := func(path string) int {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, path, nil))
+		return rec.Code
+	}
+	if code := del("/v1/watches/x"); code != http.StatusBadRequest {
+		t.Errorf("bad id: %d", code)
+	}
+	if code := del(fmt.Sprintf("/v1/watches/%d", out.Watch.ID)); code != http.StatusOK {
+		t.Errorf("unwatch: %d", code)
+	}
+	if code := del(fmt.Sprintf("/v1/watches/%d", out.Watch.ID)); code != http.StatusNotFound {
+		t.Errorf("unwatch twice: %d", code)
 	}
 }

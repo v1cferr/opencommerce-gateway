@@ -319,6 +319,63 @@
         }
       }
     },
+    "/v1/offers/history": {
+      "get": {
+        "operationId": "price_history",
+        "summary": "How an offer's price and stock changed",
+        "description": "Stored observations, newest first. A point is stored only when prices, stock or URL changed. Points are re-assessed for freshness: old ones come back stale. 501 without the database.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "required": true,
+            "description": "Offer id from an earlier result",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 2112
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PriceHistoryOutput"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Err"
+          },
+          "401": {
+            "$ref": "#/components/responses/Err"
+          },
+          "404": {
+            "$ref": "#/components/responses/Err"
+          },
+          "500": {
+            "$ref": "#/components/responses/Err"
+          },
+          "501": {
+            "$ref": "#/components/responses/Err"
+          }
+        }
+      }
+    },
     "/v1/offers/verify": {
       "post": {
         "operationId": "verify_offer",
@@ -423,6 +480,173 @@
             "$ref": "#/components/responses/Err"
           },
           "502": {
+            "$ref": "#/components/responses/Err"
+          }
+        }
+      }
+    },
+    "/v1/watches": {
+      "get": {
+        "operationId": "list_watches",
+        "summary": "Active watches",
+        "description": "Each watch with its schedule, last confirmed state, failures and a stale flag (last success older than twice its interval).",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListWatchesOutput"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Err"
+          },
+          "500": {
+            "$ref": "#/components/responses/Err"
+          },
+          "501": {
+            "$ref": "#/components/responses/Err"
+          }
+        }
+      },
+      "post": {
+        "operationId": "watch_product",
+        "summary": "Start monitoring a page or a query",
+        "description": "Creates a durable watch, or returns the active one for the same target. Changes only the gateway's own state. A page watch needs OCG_EGRESS_ALLOWED_DOMAINS. 409 when the cap on active watches is reached.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WatchInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WatchOutput"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Err"
+          },
+          "401": {
+            "$ref": "#/components/responses/Err"
+          },
+          "409": {
+            "$ref": "#/components/responses/Err"
+          },
+          "500": {
+            "$ref": "#/components/responses/Err"
+          },
+          "501": {
+            "$ref": "#/components/responses/Err"
+          }
+        }
+      }
+    },
+    "/v1/watches/{id}": {
+      "delete": {
+        "operationId": "unwatch",
+        "summary": "Stop a watch",
+        "description": "Deactivates the watch; its alerts are kept.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UnwatchOutput"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Err"
+          },
+          "401": {
+            "$ref": "#/components/responses/Err"
+          },
+          "404": {
+            "$ref": "#/components/responses/Err"
+          },
+          "500": {
+            "$ref": "#/components/responses/Err"
+          },
+          "501": {
+            "$ref": "#/components/responses/Err"
+          }
+        }
+      }
+    },
+    "/v1/alerts": {
+      "get": {
+        "operationId": "list_alerts",
+        "summary": "Alerts raised by watches",
+        "description": "Oldest first. Pass next as after to receive only new alerts.",
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListAlertsOutput"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Err"
+          },
+          "401": {
+            "$ref": "#/components/responses/Err"
+          },
+          "500": {
+            "$ref": "#/components/responses/Err"
+          },
+          "501": {
             "$ref": "#/components/responses/Err"
           }
         }
@@ -828,6 +1052,248 @@
           "rejected_by_constraints": {
             "type": "integer",
             "minimum": 0
+          }
+        }
+      },
+      "WatchInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "Exactly one of url or query.",
+        "properties": {
+          "url": {
+            "type": "string",
+            "maxLength": 2048,
+            "pattern": "^https://"
+          },
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "target_price": {
+            "type": "string",
+            "pattern": "^[0-9]+(\\.[0-9]{1,2})?$",
+            "description": "BRL decimal string"
+          }
+        }
+      },
+      "Watch": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "target",
+          "active",
+          "created_at",
+          "next_run_at",
+          "failures",
+          "last"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "page",
+              "query"
+            ]
+          },
+          "target": {
+            "type": "string"
+          },
+          "target_price": {
+            "$ref": "../schemas/v1/commerce.schema.json#/$defs/money"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "next_run_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_run_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "last_success_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "failures": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "last_error": {
+            "type": "string"
+          },
+          "last": {
+            "type": "object",
+            "description": "Last confirmed state",
+            "properties": {
+              "offer_id": {
+                "type": "string"
+              },
+              "price": {
+                "$ref": "../schemas/v1/commerce.schema.json#/$defs/money"
+              },
+              "available": {
+                "type": "boolean"
+              }
+            }
+          },
+          "stale": {
+            "type": "boolean"
+          }
+        }
+      },
+      "WatchOutput": {
+        "type": "object",
+        "required": [
+          "watch"
+        ],
+        "properties": {
+          "watch": {
+            "$ref": "#/components/schemas/Watch"
+          }
+        }
+      },
+      "ListWatchesOutput": {
+        "type": "object",
+        "required": [
+          "watches"
+        ],
+        "properties": {
+          "watches": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Watch"
+            }
+          }
+        }
+      },
+      "UnwatchOutput": {
+        "type": "object",
+        "required": [
+          "stopped"
+        ],
+        "properties": {
+          "stopped": {
+            "type": "integer"
+          }
+        }
+      },
+      "Alert": {
+        "type": "object",
+        "required": [
+          "id",
+          "watch_id",
+          "kind",
+          "offer_id",
+          "observed_at",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "watch_id": {
+            "type": "integer"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "price_drop",
+              "below_target",
+              "back_in_stock"
+            ]
+          },
+          "offer_id": {
+            "type": "string"
+          },
+          "price": {
+            "$ref": "../schemas/v1/commerce.schema.json#/$defs/money"
+          },
+          "previous_price": {
+            "$ref": "../schemas/v1/commerce.schema.json#/$defs/money"
+          },
+          "observed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ListAlertsOutput": {
+        "type": "object",
+        "required": [
+          "notice",
+          "alerts",
+          "next"
+        ],
+        "properties": {
+          "notice": {
+            "type": "string"
+          },
+          "alerts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Alert"
+            }
+          },
+          "next": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "PricePoint": {
+        "type": "object",
+        "required": [
+          "observed_at",
+          "list_price",
+          "pix_price",
+          "stock"
+        ],
+        "properties": {
+          "observed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "list_price": {
+            "$ref": "../schemas/v1/commerce.schema.json#/$defs/moneyField"
+          },
+          "pix_price": {
+            "$ref": "../schemas/v1/commerce.schema.json#/$defs/moneyField"
+          },
+          "stock": {
+            "$ref": "../schemas/v1/commerce.schema.json#/$defs/stockField"
+          }
+        }
+      },
+      "PriceHistoryOutput": {
+        "type": "object",
+        "required": [
+          "offer_id",
+          "points"
+        ],
+        "properties": {
+          "offer_id": {
+            "type": "string"
+          },
+          "points": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PricePoint"
+            }
           }
         }
       }
