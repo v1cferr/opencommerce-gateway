@@ -36,6 +36,8 @@ func Describe(err error) (status int, message string) {
 		return http.StatusUnprocessableEntity, "the page describes several products and the URL does not identify one"
 	case errors.Is(err, melhorenvio.ErrRejected):
 		return http.StatusUnprocessableEntity, "the carrier rejected the request"
+	case errors.Is(err, ErrTooManyWatches):
+		return http.StatusConflict, err.Error()
 	case errors.Is(err, provider.ErrNotFound):
 		return http.StatusNotFound, "not found"
 	case errors.Is(err, provider.ErrRateLimited):

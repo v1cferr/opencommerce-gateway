@@ -210,3 +210,26 @@ func TestOptionalCapabilities(t *testing.T) {
 		t.Errorf("LoadTools must not require the database: %v", err)
 	}
 }
+
+func TestMonitoringSettings(t *testing.T) {
+	env := map[string]string{"OCG_DATABASE_URL": "postgres://u@h/db"}
+	get := func(k string) string { return env[k] }
+	cfg, err := Load(get)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.WatchInterval != 6*time.Hour || cfg.MaxWatches != 100 || cfg.ObservationRetention != 180*24*time.Hour {
+		t.Errorf("defaults: %v %d %v", cfg.WatchInterval, cfg.MaxWatches, cfg.ObservationRetention)
+	}
+	for k, v := range map[string]string{
+		"OCG_WATCH_INTERVAL":        "1m", // too aggressive for third-party sites
+		"OCG_MAX_WATCHES":           "0",
+		"OCG_OBSERVATION_RETENTION": "1h",
+	} {
+		env[k] = v
+		if _, err := Load(get); err == nil || !strings.Contains(err.Error(), k) {
+			t.Errorf("%s=%s accepted: %v", k, v, err)
+		}
+		delete(env, k)
+	}
+}

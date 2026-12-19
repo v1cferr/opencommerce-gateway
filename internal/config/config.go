@@ -68,6 +68,14 @@ type Config struct {
 	LogLevel        slog.Level
 	ShutdownTimeout time.Duration
 
+	// Monitoring (V1C-144). WatchInterval is the base interval between
+	// checks of a watch; MaxWatches bounds active watches; observations
+	// older than ObservationRetention are deleted, except each offer's
+	// latest.
+	WatchInterval        time.Duration
+	MaxWatches           int
+	ObservationRetention time.Duration
+
 	// InferenceMode is "mock" only in this milestone; live inference arrives
 	// with V1C-141 behind a budget guard.
 	InferenceMode string
@@ -160,6 +168,26 @@ func load(getenv func(string) string, needDB bool) (Config, error) {
 		errs = append(errs, fmt.Errorf("OCG_SHUTDOWN_TIMEOUT: %s is outside (0, 5m]", timeout))
 	}
 	cfg.ShutdownTimeout = timeout
+
+	duration := func(key, def string, lo, hi time.Duration) time.Duration {
+		raw := get(key, def)
+		d, err := time.ParseDuration(raw)
+		switch {
+		case err != nil:
+			errs = append(errs, fmt.Errorf("%s: %q is not a duration", key, raw))
+		case d < lo || d > hi:
+			errs = append(errs, fmt.Errorf("%s: %s is outside [%s, %s]", key, d, lo, hi))
+		}
+		return d
+	}
+	cfg.WatchInterval = duration("OCG_WATCH_INTERVAL", "6h", 15*time.Minute, 7*24*time.Hour)
+	cfg.ObservationRetention = duration("OCG_OBSERVATION_RETENTION", "4320h", 24*time.Hour, 10*365*24*time.Hour)
+	rawMax := get("OCG_MAX_WATCHES", "100")
+	if n, err := strconv.Atoi(rawMax); err != nil || n < 1 || n > 10000 {
+		errs = append(errs, fmt.Errorf("OCG_MAX_WATCHES: %q is not 1 to 10000", rawMax))
+	} else {
+		cfg.MaxWatches = n
+	}
 
 	errs = append(errs, cfg.validate(needDB)...)
 	if len(errs) > 0 {
