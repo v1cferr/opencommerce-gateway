@@ -57,6 +57,9 @@ nix develop -c go run ./cmd/gateway
 | `OCG_MELHORENVIO_USER_AGENT` | unset            | Required with the token: application name and contact e-mail                             |
 | `OCG_MELHORENVIO_SANDBOX`    | `true`           | Use the sandbox API; set `false` for production                                          |
 | `OCG_API_TOKEN_FILE`         | unset            | Bearer token (32+ characters) required on `/v1` and `/mcp`                               |
+| `OCG_WATCH_INTERVAL`         | `6h`             | Base interval between checks of a watch (15m to 7 days); it adapts between this and 8x   |
+| `OCG_MAX_WATCHES`            | `100`            | Cap on active watches                                                                    |
+| `OCG_OBSERVATION_RETENTION`  | `4320h`          | Offer observations older than this are purged daily, except each offer's latest          |
 | `OCG_COUNTRY`                | `BR`             | Market for searches; only `BR` for now                                                   |
 | `OCG_LOCALE`                 | `pt-BR`          | `pt-BR` or `en-US`                                                                       |
 | `OCG_LOG_LEVEL`              | `info`           | `debug`, `info`, `warn`, `error`                                                         |
