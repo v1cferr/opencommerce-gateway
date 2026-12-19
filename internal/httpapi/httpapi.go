@@ -85,7 +85,47 @@ func NewRouter(logger *slog.Logger, db Pinger, svc *service.Service, opts ...Opt
 			out, err := svc.GetOffer(req.Context(), service.GetOfferInput{ID: req.URL.Query().Get("id")})
 			respond(w, req, logger, out, err)
 		})
+		r.Get("/v1/offers/history", func(w http.ResponseWriter, req *http.Request) {
+			v := req.URL.Query()
+			in := service.PriceHistoryInput{ID: v.Get("id")}
+			if !intParam(w, v.Get("limit"), &in.Limit) {
+				return
+			}
+			out, err := svc.PriceHistory(req.Context(), in)
+			respond(w, req, logger, out, err)
+		})
 		r.Post("/v1/offers/verify", jsonHandler(logger, svc.VerifyOffer))
+		r.Post("/v1/watches", jsonHandler(logger, svc.WatchProduct))
+		r.Get("/v1/watches", func(w http.ResponseWriter, req *http.Request) {
+			out, err := svc.ListWatches(req.Context(), service.ListWatchesInput{})
+			respond(w, req, logger, out, err)
+		})
+		r.Delete("/v1/watches/{id}", func(w http.ResponseWriter, req *http.Request) {
+			id, err := strconv.ParseInt(chi.URLParam(req, "id"), 10, 64)
+			if err != nil || id <= 0 {
+				writeJSON(w, http.StatusBadRequest, apiError{"id must be a positive watch id"})
+				return
+			}
+			out, err := svc.Unwatch(req.Context(), service.UnwatchInput{ID: id})
+			respond(w, req, logger, out, err)
+		})
+		r.Get("/v1/alerts", func(w http.ResponseWriter, req *http.Request) {
+			v := req.URL.Query()
+			var in service.ListAlertsInput
+			if raw := v.Get("after"); raw != "" {
+				n, err := strconv.ParseInt(raw, 10, 64)
+				if err != nil || n < 0 {
+					writeJSON(w, http.StatusBadRequest, apiError{"after must be a non-negative alert id"})
+					return
+				}
+				in.After = n
+			}
+			if !intParam(w, v.Get("limit"), &in.Limit) {
+				return
+			}
+			out, err := svc.ListAlerts(req.Context(), in)
+			respond(w, req, logger, out, err)
+		})
 		r.Post("/v1/shipping/quote", jsonHandler(logger, svc.QuoteShipping))
 		if o.mcp != nil {
 			r.Handle("/mcp", o.mcp)
@@ -257,4 +297,19 @@ func requireBearer(token string) func(http.Handler) http.Handler {
 			next.ServeHTTP(w, req)
 		})
 	}
+}
+
+// intParam parses an optional positive integer query parameter. It writes
+// a 400 and returns false when the value is not a positive integer.
+func intParam(w http.ResponseWriter, raw string, dst *int) bool {
+	if raw == "" {
+		return true
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 {
+		writeJSON(w, http.StatusBadRequest, apiError{"limit must be a positive integer"})
+		return false
+	}
+	*dst = n
+	return true
 }

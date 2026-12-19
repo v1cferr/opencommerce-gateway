@@ -64,6 +64,38 @@ func New(svc *service.Service, version string) *mcp.Server {
 			Annotations: ro("Get offer"),
 		}, adapt(svc.GetOffer))
 	}
+	if _, ok := svc.Store.(service.HistoryStore); ok {
+		mcp.AddTool(s, &mcp.Tool{
+			Name:        "price_history",
+			Description: "How an offer's price and stock changed over time, newest first. A point is stored only when something changed; old points come back stale.",
+			Annotations: ro("Price history"),
+		}, adapt(svc.PriceHistory))
+	}
+	if svc.Monitor != nil {
+		// These change the gateway's own state only: nothing is bought,
+		// reserved or sent to a third party.
+		no, yes := false, true
+		mcp.AddTool(s, &mcp.Tool{
+			Name:        "watch_product",
+			Description: "Start monitoring a product page (url) or a product query (query) and raise alerts when the confirmed price drops, reaches target_price, or stock comes back. Watching the same target again returns the existing watch. Only do this when the user asks to be alerted.",
+			Annotations: &mcp.ToolAnnotations{Title: "Watch product", ReadOnlyHint: false, IdempotentHint: true, DestructiveHint: &no, OpenWorldHint: &yes},
+		}, adapt(svc.WatchProduct))
+		mcp.AddTool(s, &mcp.Tool{
+			Name:        "list_watches",
+			Description: "List active watches with their last confirmed price, schedule, failures and whether they are stale.",
+			Annotations: ro("List watches"),
+		}, adapt(svc.ListWatches))
+		mcp.AddTool(s, &mcp.Tool{
+			Name:        "unwatch",
+			Description: "Stop a watch by id. Its past alerts are kept. Only do this when the user asks.",
+			Annotations: &mcp.ToolAnnotations{Title: "Stop watch", ReadOnlyHint: false, IdempotentHint: true, DestructiveHint: &yes, OpenWorldHint: &no},
+		}, adapt(svc.Unwatch))
+		mcp.AddTool(s, &mcp.Tool{
+			Name:        "list_alerts",
+			Description: "List alerts raised by watches (price_drop, below_target, back_in_stock), oldest first. Pass the returned next as after to get only new ones.",
+			Annotations: ro("List alerts"),
+		}, adapt(svc.ListAlerts))
+	}
 	if svc.Quoter != nil {
 		mcp.AddTool(s, &mcp.Tool{
 			Name:        "quote_shipping",

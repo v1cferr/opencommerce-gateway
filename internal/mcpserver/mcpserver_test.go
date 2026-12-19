@@ -14,6 +14,7 @@ import (
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
 	"github.com/v1cferr/opencommerce-gateway/internal/federation"
+	"github.com/v1cferr/opencommerce-gateway/internal/monitor"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider"
 	"github.com/v1cferr/opencommerce-gateway/internal/service"
 )
@@ -206,5 +207,45 @@ func TestGetOfferAfterSearch(t *testing.T) {
 	res, _ = cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "get_offer", Arguments: map[string]any{"id": "lomadee:nope"}})
 	if !res.IsError || !strings.Contains(res.Content[0].(*mcp.TextContent).Text, "404") {
 		t.Errorf("unknown id: %+v", res.Content)
+	}
+}
+
+// Monitoring tools exist only with the database, and the ones that change
+// state say so in their annotations.
+func TestMonitoringTools(t *testing.T) {
+	svc := newService()
+	svc.Monitor = monitor.NewMemoryStore()
+	cs := connect(t, New(svc, "test"))
+	res, err := cs.ListTools(context.Background(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ann := map[string]*mcp.ToolAnnotations{}
+	for _, tool := range res.Tools {
+		ann[tool.Name] = tool.Annotations
+		for _, w := range forbidden {
+			if strings.Contains(tool.Name, w) {
+				t.Errorf("tool %s looks financial", tool.Name)
+			}
+		}
+	}
+	for _, name := range []string{"list_watches", "list_alerts"} {
+		if a := ann[name]; a == nil || !a.ReadOnlyHint {
+			t.Errorf("%s must be read-only: %+v", name, a)
+		}
+	}
+	if a := ann["watch_product"]; a == nil || a.ReadOnlyHint || *a.DestructiveHint || !a.IdempotentHint {
+		t.Errorf("watch_product annotations: %+v", a)
+	}
+	if a := ann["unwatch"]; a == nil || a.ReadOnlyHint || !*a.DestructiveHint {
+		t.Errorf("unwatch annotations: %+v", a)
+	}
+	call, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "watch_product", Arguments: map[string]any{"query": "thinkpad t480", "target_price": "1800.00"}})
+	if err != nil || call.IsError {
+		t.Fatalf("watch_product: %v %+v", err, call)
+	}
+	call, _ = cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "list_watches", Arguments: map[string]any{}})
+	if raw, _ := json.Marshal(call.StructuredContent); !strings.Contains(string(raw), "thinkpad t480") {
+		t.Errorf("list_watches = %s", raw)
 	}
 }
