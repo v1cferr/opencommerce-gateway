@@ -1,0 +1,245 @@
+package postgres
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
+	"github.com/v1cferr/opencommerce-gateway/internal/monitor"
+)
+
+// MonitorStore keeps watches and alerts in commerce.watches and
+// commerce.alerts.
+type MonitorStore struct{ pool *pgxpool.Pool }
+
+// NewMonitorStore returns a store over pool.
+func NewMonitorStore(pool *pgxpool.Pool) *MonitorStore { return &MonitorStore{pool: pool} }
+
+var _ monitor.Store = (*MonitorStore)(nil)
+
+const watchColumns = `id, kind, target, target_price_minor, active, created_at,
+	base_interval, current_interval, next_run_at, last_run_at, last_success_at,
+	failures, coalesce(last_error, ''), last_offer_id, last_price_minor, last_available`
+
+func scanWatch(row pgx.Row) (monitor.Watch, error) {
+	var (
+		w                    monitor.Watch
+		kind                 string
+		target, last         *int64
+		offerID              *string
+		base, current        time.Duration
+		lastRun, lastSuccess *time.Time
+	)
+	err := row.Scan(&w.ID, &kind, &w.Target, &target, &w.Active, &w.CreatedAt,
+		&base, &current, &w.NextRunAt, &lastRun, &lastSuccess,
+		&w.Failures, &w.LastError, &offerID, &last, &w.Last.Available)
+	if err != nil {
+		return w, err
+	}
+	w.Kind, w.BaseInterval, w.CurrentInterval = monitor.Kind(kind), base, current
+	w.TargetPrice, w.Last.Price = brlPtr(target), brlPtr(last)
+	if offerID != nil {
+		w.Last.OfferID = *offerID
+	}
+	w.LastRunAt, w.LastSuccessAt = utc(lastRun), utc(lastSuccess)
+	w.CreatedAt, w.NextRunAt = w.CreatedAt.UTC(), w.NextRunAt.UTC()
+	return w, nil
+}
+
+func utc(t *time.Time) *time.Time {
+	if t == nil {
+		return nil
+	}
+	u := t.UTC()
+	return &u
+}
+
+func brlPtr(minor *int64) *commerce.Money {
+	if minor == nil {
+		return nil
+	}
+	m, err := commerce.New(*minor, commerce.BRL)
+	if err != nil {
+		return nil
+	}
+	return &m
+}
+
+func minorPtr(m *commerce.Money) *int64 {
+	if m == nil {
+		return nil
+	}
+	v := m.AmountMinor
+	return &v
+}
+
+// CreateWatch inserts a watch, or returns the active one with the same
+// kind and target (watching twice is the same watch).
+func (s *MonitorStore) CreateWatch(ctx context.Context, w monitor.Watch) (monitor.Watch, error) {
+	row := s.pool.QueryRow(ctx, `
+INSERT INTO commerce.watches (kind, target, target_price_minor, base_interval, current_interval, next_run_at)
+VALUES ($1, $2, $3, $4, $4, $5)
+ON CONFLICT (kind, target) WHERE active DO NOTHING
+RETURNING `+watchColumns, string(w.Kind), w.Target, minorPtr(w.TargetPrice), w.BaseInterval, w.NextRunAt)
+	got, err := scanWatch(row)
+	if errors.Is(err, pgx.ErrNoRows) {
+		got, err = scanWatch(s.pool.QueryRow(ctx, `SELECT `+watchColumns+` FROM commerce.watches WHERE kind = $1 AND target = $2 AND active`, string(w.Kind), w.Target))
+	}
+	if err != nil {
+		return monitor.Watch{}, fmt.Errorf("postgres: create watch: %w", err)
+	}
+	return got, nil
+}
+
+// ListWatches returns active watches, oldest first.
+func (s *MonitorStore) ListWatches(ctx context.Context) ([]monitor.Watch, error) {
+	rows, err := s.pool.Query(ctx, `SELECT `+watchColumns+` FROM commerce.watches WHERE active ORDER BY id`)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list watches: %w", err)
+	}
+	defer rows.Close()
+	var out []monitor.Watch
+	for rows.Next() {
+		w, err := scanWatch(rows)
+		if err != nil {
+			return nil, fmt.Errorf("postgres: list watches: %w", err)
+		}
+		out = append(out, w)
+	}
+	return out, rows.Err()
+}
+
+// CountActiveWatches counts active watches.
+func (s *MonitorStore) CountActiveWatches(ctx context.Context) (int, error) {
+	var n int
+	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM commerce.watches WHERE active`).Scan(&n)
+	return n, err
+}
+
+// DeactivateWatch stops a watch; its alerts stay.
+func (s *MonitorStore) DeactivateWatch(ctx context.Context, id int64) error {
+	tag, err := s.pool.Exec(ctx, `UPDATE commerce.watches SET active = false, lease_until = NULL WHERE id = $1 AND active`, id)
+	if err != nil {
+		return fmt.Errorf("postgres: deactivate watch: %w", err)
+	}
+	if tag.RowsAffected() == 0 {
+		return monitor.ErrNotFound
+	}
+	return nil
+}
+
+// Claim leases due watches. SKIP LOCKED lets several workers claim
+// concurrently without taking the same watch; an expired lease (a worker
+// that died) makes the watch claimable again.
+func (s *MonitorStore) Claim(ctx context.Context, now time.Time, lease time.Duration, n int) ([]monitor.Watch, error) {
+	rows, err := s.pool.Query(ctx, `
+UPDATE commerce.watches SET lease_until = $1::timestamptz + $2::interval
+WHERE id IN (
+    SELECT id FROM commerce.watches
+    WHERE active AND next_run_at <= $1 AND (lease_until IS NULL OR lease_until < $1)
+    ORDER BY next_run_at, id
+    LIMIT $3
+    FOR UPDATE SKIP LOCKED
+)
+RETURNING `+watchColumns, now, lease, n)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: claim watches: %w", err)
+	}
+	defer rows.Close()
+	var out []monitor.Watch
+	for rows.Next() {
+		w, err := scanWatch(rows)
+		if err != nil {
+			return nil, fmt.Errorf("postgres: claim watches: %w", err)
+		}
+		out = append(out, w)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("postgres: claim watches: %w", err)
+	}
+	// RETURNING does not follow ORDER BY; due order matters for fairness.
+	sortWatches(out)
+	return out, nil
+}
+
+func sortWatches(ws []monitor.Watch) {
+	for i := 1; i < len(ws); i++ {
+		for j := i; j > 0 && (ws[j].NextRunAt.Before(ws[j-1].NextRunAt) || ws[j].NextRunAt.Equal(ws[j-1].NextRunAt) && ws[j].ID < ws[j-1].ID); j-- {
+			ws[j], ws[j-1] = ws[j-1], ws[j]
+		}
+	}
+}
+
+// Complete stores a check's outcome and alerts in one transaction and
+// releases the lease.
+func (s *MonitorStore) Complete(ctx context.Context, w monitor.Watch, alerts []monitor.Alert) error {
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("postgres: complete watch: %w", err)
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	var offerID *string
+	if w.Last.OfferID != "" {
+		offerID = &w.Last.OfferID
+	}
+	var lastErr *string
+	if w.LastError != "" {
+		e := w.LastError
+		if len(e) > 500 {
+			e = e[:500]
+		}
+		lastErr = &e
+	}
+	if _, err := tx.Exec(ctx, `
+UPDATE commerce.watches SET
+    current_interval = $2, next_run_at = $3, lease_until = NULL,
+    last_run_at = $4, last_success_at = $5, failures = $6, last_error = $7,
+    last_offer_id = $8, last_price_minor = $9, last_available = $10
+WHERE id = $1`, w.ID, w.CurrentInterval, w.NextRunAt, w.LastRunAt, w.LastSuccessAt, w.Failures, lastErr,
+		offerID, minorPtr(w.Last.Price), w.Last.Available); err != nil {
+		return fmt.Errorf("postgres: complete watch: %w", err)
+	}
+	for _, a := range alerts {
+		if _, err := tx.Exec(ctx, `
+INSERT INTO commerce.alerts (watch_id, kind, offer_id, price_minor, previous_price_minor, observed_at, dedup_key)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+ON CONFLICT (dedup_key) DO NOTHING`, a.WatchID, string(a.Kind), a.OfferID, minorPtr(a.Price), minorPtr(a.PreviousPrice), a.ObservedAt, a.DedupKey); err != nil {
+			return fmt.Errorf("postgres: record alert: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return fmt.Errorf("postgres: complete watch: %w", err)
+	}
+	return nil
+}
+
+// ListAlerts returns alerts after afterID, oldest first.
+func (s *MonitorStore) ListAlerts(ctx context.Context, afterID int64, limit int) ([]monitor.Alert, error) {
+	rows, err := s.pool.Query(ctx, `
+SELECT id, watch_id, kind, offer_id, price_minor, previous_price_minor, observed_at, created_at
+FROM commerce.alerts WHERE id > $1 ORDER BY id LIMIT $2`, afterID, limit)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: list alerts: %w", err)
+	}
+	defer rows.Close()
+	var out []monitor.Alert
+	for rows.Next() {
+		var (
+			a           monitor.Alert
+			kind        string
+			price, prev *int64
+		)
+		if err := rows.Scan(&a.ID, &a.WatchID, &kind, &a.OfferID, &price, &prev, &a.ObservedAt, &a.CreatedAt); err != nil {
+			return nil, fmt.Errorf("postgres: list alerts: %w", err)
+		}
+		a.Kind, a.Price, a.PreviousPrice = monitor.AlertKind(kind), brlPtr(price), brlPtr(prev)
+		a.ObservedAt, a.CreatedAt = a.ObservedAt.UTC(), a.CreatedAt.UTC()
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
