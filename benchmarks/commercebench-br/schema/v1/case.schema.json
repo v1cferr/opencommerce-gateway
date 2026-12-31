@@ -166,6 +166,12 @@
         "down": { "type": "array", "items": { "$ref": "#/$defs/text" }, "description": "Stores that do not answer on this day." },
         "terms": { "type": "object", "additionalProperties": { "$ref": "#/$defs/terms" }, "description": "By host of the market." },
         "plan": { "$ref": "#/$defs/plan" },
+        "no_plan": {
+          "type": "object",
+          "minProperties": 1,
+          "description": "Why there is no plan, by host of each market that is compared.",
+          "additionalProperties": { "type": "array", "minItems": 1, "items": { "enum": ["the delivery fee is not known", "the service fee is not known", "the items cost less than the minimum order"] } }
+        },
         "pick": { "$ref": "#/$defs/page" },
         "alerts": { "type": "array", "items": { "$ref": "#/$defs/text" } }
       }

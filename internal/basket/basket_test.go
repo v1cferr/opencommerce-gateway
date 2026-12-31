@@ -1,6 +1,8 @@
 package basket
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"slices"
@@ -26,7 +28,7 @@ var now = time.Date(2027, 1, 4, 12, 0, 0, 0, time.UTC)
 func free(markets ...string) map[string]Terms {
 	m := map[string]Terms{}
 	for _, x := range markets {
-		m[x] = Terms{DeliveryFee: ref(0)}
+		m[x] = Terms{DeliveryFee: ref(0), ServiceFee: ref(0)}
 	}
 	return m
 }
@@ -63,7 +65,7 @@ func best(t *testing.T, r Request) string {
 		r.Needs = 1
 	}
 	r.Now = now
-	res, err := Optimize(r)
+	res, err := Optimize(t.Context(), r)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,20 +97,21 @@ func TestTermsOfMarkets(t *testing.T) {
 		a    Terms
 		want string
 	}{
-		{"delivery makes the cheaper item dearer", Terms{DeliveryFee: ref(600)}, "b 1xy = BRL 15.00"},
+		{"delivery makes the cheaper item dearer", Terms{DeliveryFee: ref(600), ServiceFee: ref(0)}, "b 1xy = BRL 15.00"},
 		{"so does a service fee", Terms{DeliveryFee: ref(0), ServiceFee: ref(501)}, "b 1xy = BRL 15.00"},
-		{"free delivery from an amount", Terms{DeliveryFee: ref(900), FreeDeliveryFrom: ref(1000)}, "a 1xx = BRL 10.00"},
-		{"free delivery not reached", Terms{DeliveryFee: ref(900), FreeDeliveryFrom: ref(1001)}, "b 1xy = BRL 15.00"},
-		{"below the minimum order", Terms{DeliveryFee: ref(0), MinimumOrder: ref(1001)}, "b 1xy = BRL 15.00"},
-		{"at the minimum order", Terms{DeliveryFee: ref(0), MinimumOrder: ref(1000)}, "a 1xx = BRL 10.00"},
+		{"a service fee that is not known", Terms{DeliveryFee: ref(0)}, "b 1xy = BRL 15.00"},
+		{"free delivery from an amount", Terms{DeliveryFee: ref(900), ServiceFee: ref(0), FreeDeliveryFrom: ref(1000)}, "a 1xx = BRL 10.00"},
+		{"free delivery not reached", Terms{DeliveryFee: ref(900), ServiceFee: ref(0), FreeDeliveryFrom: ref(1001)}, "b 1xy = BRL 15.00"},
+		{"below the minimum order", Terms{DeliveryFee: ref(0), ServiceFee: ref(0), MinimumOrder: ref(1001)}, "b 1xy = BRL 15.00"},
+		{"at the minimum order", Terms{DeliveryFee: ref(0), ServiceFee: ref(0), MinimumOrder: ref(1000)}, "a 1xx = BRL 10.00"},
 		{"delivery not known is not free", Terms{}, "b 1xy = BRL 15.00"},
-		{"coupon", Terms{DeliveryFee: ref(600), Coupons: []Coupon{{Code: "C", Off: ref(200)}}}, "a 1xx = BRL 14.00"},
-		{"coupon that needs a larger order", Terms{DeliveryFee: ref(600), Coupons: []Coupon{{Code: "C", Off: ref(200), MinimumOrder: ref(1001)}}}, "b 1xy = BRL 15.00"},
-		{"expired coupon", Terms{DeliveryFee: ref(600), Coupons: []Coupon{{Code: "C", Off: ref(200), ValidUntil: now.Add(-time.Second)}}}, "b 1xy = BRL 15.00"},
-		{"percentage, and only the better coupon", Terms{DeliveryFee: ref(600), Coupons: []Coupon{{Code: "C", Percent: 15}, {Code: "D", Off: ref(110)}}}, "a 1xx = BRL 14.50"},
-		{"a coupon is not worth more than the items", Terms{DeliveryFee: ref(600), Coupons: []Coupon{{Code: "C", Off: ref(5000)}}}, "a 1xx = BRL 6.00"},
+		{"coupon", Terms{DeliveryFee: ref(600), ServiceFee: ref(0), Coupons: []Coupon{{Code: "C", Off: ref(200)}}}, "a 1xx = BRL 14.00"},
+		{"coupon that needs a larger order", Terms{DeliveryFee: ref(600), ServiceFee: ref(0), Coupons: []Coupon{{Code: "C", Off: ref(200), MinimumOrder: ref(1001)}}}, "b 1xy = BRL 15.00"},
+		{"expired coupon", Terms{DeliveryFee: ref(600), ServiceFee: ref(0), Coupons: []Coupon{{Code: "C", Off: ref(200), ValidUntil: now.Add(-time.Second)}}}, "b 1xy = BRL 15.00"},
+		{"percentage, and only the better coupon", Terms{DeliveryFee: ref(600), ServiceFee: ref(0), Coupons: []Coupon{{Code: "C", Percent: 15}, {Code: "D", Off: ref(110)}}}, "a 1xx = BRL 14.50"},
+		{"a coupon is not worth more than the items", Terms{DeliveryFee: ref(600), ServiceFee: ref(0), Coupons: []Coupon{{Code: "C", Off: ref(5000)}}}, "a 1xx = BRL 6.00"},
 	} {
-		if got := best(t, Request{Options: opts, Terms: map[string]Terms{"a": tc.a, "b": {DeliveryFee: ref(0)}}}); got != tc.want {
+		if got := best(t, Request{Options: opts, Terms: map[string]Terms{"a": tc.a, "b": {DeliveryFee: ref(0), ServiceFee: ref(0)}}}); got != tc.want {
 			t.Errorf("%s: %s, want %s", tc.name, got, tc.want)
 		}
 	}
@@ -117,7 +120,7 @@ func TestTermsOfMarkets(t *testing.T) {
 func TestSeveralMarkets(t *testing.T) {
 	opts := []Option{opt(0, "a", "a0", 1000, 1000), opt(1, "a", "a1", 1000, 1000), opt(0, "b", "b0", 1000, 1400), opt(1, "b", "b1", 1000, 300)}
 	fees := func(a, b int64) map[string]Terms {
-		return map[string]Terms{"a": {DeliveryFee: ref(a)}, "b": {DeliveryFee: ref(b)}}
+		return map[string]Terms{"a": {DeliveryFee: ref(a), ServiceFee: ref(0)}, "b": {DeliveryFee: ref(b), ServiceFee: ref(0)}}
 	}
 	r := Request{Needs: 2, Options: opts, Terms: fees(0, 0)}
 	if got := best(t, r); got != "b 1xb0 1xb1 = BRL 17.00" {
@@ -148,11 +151,11 @@ func TestSubstitutesAreTheLastResort(t *testing.T) {
 	if got := best(t, Request{Options: []Option{sub, opt(0, "a", "x", 1000, 900), opt(0, "b", "y", 1000, 800)}, Terms: free("a", "b")}); got != "b 1xy = BRL 8.00" {
 		t.Error(got)
 	}
-	res, err := Optimize(Request{Needs: 1, Options: []Option{sub, opt(0, "b", "y", 1000, 800)}, Terms: free("a", "b"), Now: now})
+	res, err := Optimize(t.Context(), Request{Needs: 1, Options: []Option{sub, opt(0, "b", "y", 1000, 800)}, Terms: free("a", "b"), Now: now})
 	if err != nil || text(res.Best) != "b 1xy = BRL 8.00" {
 		t.Error("a substitute was preferred for its price:", text(res.Best), err)
 	}
-	res, err = Optimize(Request{Needs: 1, Options: []Option{sub}, Terms: free("a"), Now: now})
+	res, err = Optimize(t.Context(), Request{Needs: 1, Options: []Option{sub}, Terms: free("a"), Now: now})
 	if err != nil || res.Best == nil || !res.Best.Substitutes || res.Best.Orders[0].Lines[0].Substitute != "another kind" {
 		t.Errorf("%+v, %v", res.Best, err)
 	}
@@ -160,9 +163,9 @@ func TestSubstitutesAreTheLastResort(t *testing.T) {
 
 // Every market is compared, with what is not known about it.
 func TestComparison(t *testing.T) {
-	res, err := Optimize(Request{Needs: 2, Now: now,
+	res, err := Optimize(t.Context(), Request{Needs: 2, Now: now,
 		Options: []Option{opt(0, "a", "a0", 1000, 1000), opt(1, "a", "a1", 1000, 1000), opt(0, "b", "b0", 1000, 900), opt(1, "b", "b1", 1000, 900), opt(0, "c", "c0", 1000, 100), opt(0, "d", "d0", 1000, 5), opt(1, "d", "d1", 1000, 5)},
-		Terms:   map[string]Terms{"a": {DeliveryFee: ref(500)}, "c": {DeliveryFee: ref(0)}, "d": {DeliveryFee: ref(0), MinimumOrder: ref(2000)}}})
+		Terms:   map[string]Terms{"a": {DeliveryFee: ref(500), ServiceFee: ref(0)}, "c": {DeliveryFee: ref(0), ServiceFee: ref(0)}, "d": {DeliveryFee: ref(0), ServiceFee: ref(0), MinimumOrder: ref(2000)}}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,7 +176,7 @@ func TestComparison(t *testing.T) {
 	want := []string{
 		"a 1xa0 1xa1 = BRL 25.00 ",
 		"c 1xc0 = BRL 1.00 without [1] ",
-		"b 1xb0 1xb1 " + ProblemDelivery,
+		"b 1xb0 1xb1 " + ProblemDelivery + "; " + ProblemService,
 		"d 1xd0 1xd1 " + ProblemMinimum,
 	}
 	if !slices.Equal(got, want) {
@@ -193,10 +196,94 @@ func TestLimits(t *testing.T) {
 		"nothing in it": {Needs: 1, Options: []Option{opt(0, "a", "x", 0, 1)}},
 		"free item":     {Needs: 1, Options: []Option{opt(0, "a", "x", 1, 0)}},
 		"other unit":    {Needs: 1, Options: []Option{{Market: "a", ID: "x", Want: Amount{1, Piece}, Size: Amount{1, Gram}, Price: brl(1)}}},
-		"huge":          {Needs: 1, Options: []Option{{Market: "a", ID: "x", Want: Amount{maxWant + 1, Gram}, Size: Amount{1, Gram}, Price: brl(1)}}},
+		"dear":          {Needs: 1, Options: []Option{opt(0, "a", "x", 1, maxPrice+1)}},
+		"other money":   {Needs: 1, Options: []Option{{Market: "a", ID: "x", Want: Amount{1, Gram}, Size: Amount{1, Gram}, Price: commerce.Money{AmountMinor: 1, Currency: "USD"}}}},
+		"negative fee":  {Needs: 1, Terms: map[string]Terms{"a": {DeliveryFee: ref(-1)}}},
+		"over 100%":     {Needs: 1, Terms: map[string]Terms{"a": {Coupons: []Coupon{{Percent: 101}}}}},
+		"huge":          {Needs: 1, Options: []Option{{Market: "a", ID: "x", Want: Amount{MaxWant + 1, Gram}, Size: Amount{1, Gram}, Price: brl(1)}}},
 	} {
-		if _, err := Optimize(r); err == nil {
+		if _, err := Optimize(t.Context(), r); err == nil {
 			t.Errorf("%s was accepted", name)
+		}
+	}
+}
+
+// The cheapest packs are not always in the cheapest order.
+func TestPacksThatReachWhatAMarketAsksFor(t *testing.T) {
+	opts := []Option{opt(0, "a", "less", 1000, 999), opt(0, "a", "more", 1000, 1000)}
+	for _, tc := range []struct {
+		name string
+		a    Terms
+		want string
+	}{
+		{"free delivery", Terms{DeliveryFee: ref(900), FreeDeliveryFrom: ref(1000)}, "a 1xmore = BRL 10.00"},
+		{"free delivery is not worth it", Terms{DeliveryFee: ref(1), FreeDeliveryFrom: ref(1000)}, "a 1xless = BRL 10.00"},
+		{"a minimum order", Terms{DeliveryFee: ref(0), MinimumOrder: ref(1000)}, "a 1xmore = BRL 10.00"},
+		{"a coupon", Terms{DeliveryFee: ref(0), Coupons: []Coupon{{Code: "C", Off: ref(500), MinimumOrder: ref(1000)}}}, "a 1xmore = BRL 5.00"},
+		{"an expired coupon", Terms{DeliveryFee: ref(0), Coupons: []Coupon{{Code: "C", Off: ref(500), MinimumOrder: ref(1000), ValidUntil: now.Add(-time.Second)}}}, "a 1xless = BRL 9.99"},
+		// Nothing is bought only to spend more.
+		{"a minimum order that the list does not reach", Terms{DeliveryFee: ref(0), MinimumOrder: ref(1001)}, "none"},
+	} {
+		tc.a.ServiceFee = ref(0)
+		if got := best(t, Request{Options: opts, Terms: map[string]Terms{"a": tc.a}}); got != tc.want {
+			t.Errorf("%s: %s, want %s", tc.name, got, tc.want)
+		}
+	}
+}
+
+// Two substitutes can have the same words and need other amounts.
+func TestSubstitutesAreNotMixed(t *testing.T) {
+	a, b := opt(0, "a", "half", 500, 100), opt(0, "a", "little", 100, 150)
+	a.Substitute, b.Substitute, b.Want = "other", "other", Amount{100, Millilitre}
+	b.Size.Unit = Millilitre
+	if got := best(t, Request{Options: []Option{a, b}, Terms: free("a")}); got != "a 1xlittle = BRL 1.50" {
+		t.Error(got)
+	}
+	a.Price = brl(70)
+	if got := best(t, Request{Options: []Option{b, a}, Terms: free("a")}); got != "a 2xhalf = BRL 1.40" {
+		t.Error(got)
+	}
+}
+
+// The largest list is planned in a second or two, and stops when nobody waits.
+func TestLargeLists(t *testing.T) {
+	r := Request{Needs: MaxNeeds, MaxMarkets: MaxMarkets, Terms: map[string]Terms{}, Now: now}
+	for m := range 4 {
+		name := string(rune('a' + m))
+		r.Terms[name] = Terms{DeliveryFee: ref(900), ServiceFee: ref(0), FreeDeliveryFrom: ref(9000), MinimumOrder: ref(3000)}
+		for n := range MaxNeeds {
+			for k := range 4 {
+				r.Options = append(r.Options, opt(n, name, fmt.Sprint(name, n, k), 1000, int64(400+(m*7+n*13+k*31)%97)))
+			}
+		}
+	}
+	res, err := Optimize(t.Context(), r)
+	if err != nil || res.Best == nil || len(res.Best.Missing) > 0 || res.Limited {
+		t.Fatalf("%s, %v, %v", text(res.Best), res.Limited, err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := Optimize(ctx, r); !errors.Is(err, context.Canceled) {
+		t.Error(err)
+	}
+}
+
+// When there are too many ways to try, the market is still compared, and it is
+// said that there may be a better plan.
+func TestTooManyWays(t *testing.T) {
+	for name, tc := range map[string]struct {
+		packs, step int
+		size        int64
+	}{"of one need": {60, 1, 20}, "of all needs": {60, 7, 1000}} {
+		r := Request{Needs: MaxNeeds, Terms: map[string]Terms{"a": {DeliveryFee: ref(50000), ServiceFee: ref(0), MinimumOrder: ref(5000), FreeDeliveryFrom: ref(60000)}}, Now: now}
+		for n := range MaxNeeds {
+			for k := range tc.packs {
+				r.Options = append(r.Options, opt(n, "a", fmt.Sprint(n, "-", k), tc.size+int64(k), int64(100+(k*k*tc.step+n*n*13)%5000)))
+			}
+		}
+		res, err := Optimize(t.Context(), r)
+		if err != nil || len(res.Markets) != 1 || !res.Limited {
+			t.Errorf("%s: %s, %v, %v", name, text(res.Best), res.Limited, err)
 		}
 	}
 }
@@ -204,100 +291,154 @@ func TestLimits(t *testing.T) {
 // The answer is as cheap as the cheapest of all ways to buy.
 func TestAgainstBruteForce(t *testing.T) {
 	rng := rand.New(rand.NewPCG(1, 2))
-	for round := range 300 {
+	for round := range 1500 {
 		markets := []string{"a", "b", "c"}
-		r := Request{Needs: 3, MaxMarkets: 2, Terms: map[string]Terms{}, Now: now}
+		r := Request{Needs: 3, MaxMarkets: 1 + rng.IntN(3), Terms: map[string]Terms{}, Now: now}
 		for _, m := range markets {
-			x := Terms{DeliveryFee: ref(rng.Int64N(500))}
+			x := Terms{DeliveryFee: ref(rng.Int64N(900)), ServiceFee: ref(rng.Int64N(50))}
 			if rng.IntN(2) == 0 {
-				x.FreeDeliveryFrom = ref(rng.Int64N(2000))
+				x.FreeDeliveryFrom = ref(rng.Int64N(3000))
 			}
 			if rng.IntN(2) == 0 {
-				x.MinimumOrder = ref(rng.Int64N(1500))
+				x.MinimumOrder = ref(rng.Int64N(2500))
 			}
-			if rng.IntN(2) == 0 {
-				x.Coupons = []Coupon{{Code: "C", Percent: 1 + rng.IntN(30), MinimumOrder: ref(rng.Int64N(2000))}}
+			for range rng.IntN(3) {
+				c := Coupon{Code: "C", MinimumOrder: ref(rng.Int64N(3000))}
+				if rng.IntN(2) == 0 {
+					c.Percent = 1 + rng.IntN(30)
+				} else {
+					c.Off = ref(rng.Int64N(800))
+				}
+				x.Coupons = append(x.Coupons, c)
 			}
 			r.Terms[m] = x
 			for n := range 3 {
-				for k := range rng.IntN(3) {
-					r.Options = append(r.Options, opt(n, m, fmt.Sprint(m, n, k), 250*(1+rng.Int64N(5)), 1+rng.Int64N(900)))
+				for k := range rng.IntN(4) {
+					o := opt(n, m, fmt.Sprint(m, n, k), 250*(1+rng.Int64N(5)), 1+rng.Int64N(900))
+					if rng.IntN(4) == 0 {
+						o.Substitute = "other"
+					}
+					r.Options = append(r.Options, o)
 				}
 			}
 		}
-		res, err := Optimize(r)
+		res, err := Optimize(t.Context(), r)
 		if err != nil {
 			t.Fatal(err)
 		}
-		missing, cost, ok := brute(r, markets)
-		if ok != (res.Best != nil) || ok && (len(res.Best.Missing) != missing || res.Best.Total.AmountMinor != cost) {
-			t.Fatalf("round %d: %s; brute force: %v, %d missing, %d\n%+v", round, text(res.Best), ok, missing, cost, r)
+		want := brute(r, markets)
+		got := []int64{int64(r.Needs), 0, 0}
+		if p := res.Best; p != nil {
+			got = []int64{int64(len(p.Missing)), 0, p.Total.AmountMinor}
+			for _, o := range p.Orders {
+				for _, l := range o.Lines {
+					if l.Substitute != "" {
+						got[1]++
+					}
+					var size int64
+					for _, x := range l.Picks {
+						size += x.Count * x.Size.N
+					}
+					if size != 1000+l.LeftOver.N || size < 1000 {
+						t.Fatalf("round %d: %+v", round, l)
+					}
+				}
+			}
+		}
+		if res.Limited || !slices.Equal(got, want) {
+			t.Fatalf("round %d: %s %v; brute force %v\n%+v", round, text(res.Best), got, want, r)
 		}
 	}
 }
 
-// brute tries each way to give every need one market, or none.
-func brute(r Request, markets []string) (missing int, cost int64, ok bool) {
-	missing = r.Needs + 1
-	pack := func(n int, m string) int64 { // at most 4 packs of each of 2 kinds
-		var os []Option
-		for _, o := range r.Options {
-			if o.Need == n && o.Market == m {
-				os = append(os, o)
-			}
-		}
-		least := int64(-1)
-		for i := range int64(5) {
-			for j := range int64(5) {
-				size, price := int64(0), int64(0)
-				for k, c := range []int64{i, j} {
-					if k < len(os) {
-						size, price = size+c*os[k].Size.N, price+c*os[k].Price.AmountMinor
+// brute tries each way to give every need one market, or none, and in that
+// market each number of packs of which none can be left out. It returns how
+// many needs are missing, how many have a substitute, and the cost.
+func brute(r Request, markets []string) []int64 {
+	type way struct{ substitute, cost int64 }
+	ways := map[string][][]way{}
+	for _, m := range markets {
+		ways[m] = make([][]way, r.Needs)
+		for n := range r.Needs {
+			for _, substitute := range []string{"", "other"} {
+				var os []Option
+				for _, o := range r.Options {
+					if o.Need == n && o.Market == m && o.Substitute == substitute {
+						os = append(os, o)
 					}
 				}
-				if size >= 1000 && (least < 0 || price < least) {
-					least = price
+				if len(os) == 0 || substitute != "" && len(ways[m][n]) > 0 {
+					continue
 				}
+				var count func(i int, size, cost, smallest int64)
+				count = func(i int, size, cost, smallest int64) {
+					if i == len(os) {
+						if size >= 1000 && size-smallest < 1000 {
+							ways[m][n] = append(ways[m][n], way{int64(min(len(substitute), 1)), cost})
+						}
+						return
+					}
+					for c := range int64(5) {
+						least := smallest
+						if c > 0 {
+							least = min(least, os[i].Size.N)
+						}
+						count(i+1, size+c*os[i].Size.N, cost+c*os[i].Price.AmountMinor, least)
+					}
+				}
+				count(0, 0, 0, 1<<40)
 			}
 		}
-		return least
 	}
-	var try func(n int, items map[string]int64, none int)
-	try = func(n int, items map[string]int64, none int) {
-		if n == r.Needs {
-			if len(items) == 0 || len(items) > r.MaxMarkets {
-				return
-			}
-			var sum int64
-			for m, s := range items {
-				x := r.Terms[m]
-				if x.MinimumOrder != nil && s < x.MinimumOrder.AmountMinor {
-					return
+	best := []int64{int64(r.Needs), 0, 0}
+	items := map[string]int64{}
+	used := map[string]int{}
+	var try func(n int, none, substitutes int64)
+	try = func(n int, none, substitutes int64) {
+		if n < r.Needs {
+			try(n+1, none+1, substitutes)
+			for _, m := range markets {
+				for _, w := range ways[m][n] {
+					items[m] += w.cost
+					used[m]++
+					try(n+1, none, substitutes+w.substitute)
+					items[m] -= w.cost
+					used[m]--
 				}
-				sum += s
-				if x.FreeDeliveryFrom == nil || s < x.FreeDeliveryFrom.AmountMinor {
-					sum += x.DeliveryFee.AmountMinor
-				}
-				if len(x.Coupons) > 0 && s >= x.Coupons[0].MinimumOrder.AmountMinor {
-					sum -= s * int64(x.Coupons[0].Percent) / 100
-				}
-			}
-			if none < missing || none == missing && sum < cost {
-				missing, cost, ok = none, sum, true
 			}
 			return
 		}
-		try(n+1, items, none+1)
+		var sum int64
+		count := 0
 		for _, m := range markets {
-			if c := pack(n, m); c >= 0 {
-				next := map[string]int64{m: c}
-				for k, v := range items {
-					next[k] += v
-				}
-				try(n+1, next, none)
+			if used[m] == 0 {
+				continue
 			}
+			count++
+			s, x := items[m], r.Terms[m]
+			if x.MinimumOrder != nil && s < x.MinimumOrder.AmountMinor {
+				return
+			}
+			sum += s + x.ServiceFee.AmountMinor
+			if x.FreeDeliveryFrom == nil || s < x.FreeDeliveryFrom.AmountMinor {
+				sum += x.DeliveryFee.AmountMinor
+			}
+			off := int64(0)
+			for _, c := range x.Coupons {
+				if s < c.MinimumOrder.AmountMinor {
+					continue
+				}
+				if c.Off != nil {
+					off = max(off, min(s, c.Off.AmountMinor))
+				}
+				off = max(off, s*int64(c.Percent)/100)
+			}
+			sum -= off
+		}
+		if got := []int64{none, substitutes, sum}; count > 0 && count <= max(r.MaxMarkets, 1) && slices.Compare(got, best) < 0 {
+			best = got
 		}
 	}
-	try(0, map[string]int64{}, 0)
-	return missing, cost, ok
+	try(0, 0, 0)
+	return best
 }

@@ -144,9 +144,11 @@ type Step struct {
 	Pick string `json:"pick,omitempty"`
 	// Alerts are the ones to raise on this day.
 	Alerts []monitor.AlertKind `json:"alerts,omitempty"`
-	// Terms and Plan are of a basket. Without Plan there should be none.
-	Terms map[string]Terms `json:"terms,omitempty"`
-	Plan  *Plan            `json:"plan,omitempty"`
+	// Terms and Plan are of a basket. NoPlan says instead why there should be
+	// none, for each market that is compared.
+	Terms  map[string]Terms    `json:"terms,omitempty"`
+	Plan   *Plan               `json:"plan,omitempty"`
+	NoPlan map[string][]string `json:"no_plan,omitempty"`
 }
 
 // format is the schema of the cases, ready to validate with.

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 )
 
 // Replay keeps answers and gives them again to the same question. Without
@@ -41,7 +42,9 @@ func (c *Replay) Complete(ctx context.Context, r Request) (Response, error) {
 	if c.Next == nil {
 		return Response{}, ErrNotRecorded
 	}
+	start := time.Now()
 	res, err := c.Next.Complete(ctx, r)
+	res.Millis = float64(time.Since(start).Microseconds()) / 1000
 	if err == nil && r.Check != nil {
 		err = r.Check(res.Output)
 	}
