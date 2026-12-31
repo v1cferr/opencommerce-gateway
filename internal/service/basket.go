@@ -128,43 +128,54 @@ func (w BasketWant) text() string {
 	return s
 }
 
-// fit says whether a title is what is wanted, how much is in it, and what is
+// named says whether the words of a title are what is wanted, and what is
 // unclear. In Brazilian titles the name of the product comes first, before
-// its brand: what only mentions the product starts with another word. An
-// opinion of a model replaces the words, but not the amount.
-func (w BasketWant) fit(title string, opinion resolve.Sameness) (resolve.Sameness, basket.Amount, string) {
-	size, sized := basket.SizeOf(title)
-	switch in := words(title); {
-	case opinion == resolve.Different:
-		return resolve.Different, size, ""
-	case opinion == resolve.Unclear:
-		return resolve.Unclear, size, "a model says that the title leaves out something that was asked for"
-	case opinion == resolve.Same:
-	case titleRelevance(w.Query, &commerce.Field[string]{Status: commerce.StatusVerified, Value: &title}) != relevanceMatch,
+// its brand: what only mentions the product starts with another word.
+func (w BasketWant) named(title string) (resolve.Sameness, string) {
+	in := words(title)
+	if titleRelevance(w.Query, &commerce.Field[string]{Status: commerce.StatusVerified, Value: &title}) != relevanceMatch ||
 		slices.ContainsFunc(w.Not, func(n string) bool {
 			return slices.ContainsFunc(words(n), func(x string) bool { return slices.Contains(in, x) })
-		}):
-		return resolve.Different, size, ""
-	case w.Packaging != "":
-		want, found := packaging(w.Packaging), false
-		other := ""
+		}) {
+		return resolve.Different, ""
+	}
+	if w.Packaging != "" {
+		want, found, other := packaging(w.Packaging), false, false
 		for _, x := range in {
-			found = found || packagings[x] == want
-			if packagings[x] != "" && packagings[x] != want {
-				other = x
-			}
+			p := packagings[x]
+			found, other = found || p == want, other || p != "" && p != want
 		}
-		if !found && other != "" {
-			return resolve.Different, size, ""
+		switch {
+		case !found && other:
+			return resolve.Different, ""
+		case !found:
+			return resolve.Unclear, "the title does not say whether it comes in: " + w.Packaging
 		}
-		if !found {
-			return resolve.Unclear, size, "the title does not say whether it comes in: " + w.Packaging
+	}
+	if ts, _, _ := terms(w.Query); !slices.Contains(ts, in[0]) {
+		return resolve.Unclear, "the title starts with something else, so it may only contain the product"
+	}
+	return resolve.Same, ""
+}
+
+// fit says whether a title is what is wanted, how much is in it, and what is
+// unclear. The opinion of a model, if there is one, goes before the words, but
+// it never says how much there is, and alone it does not hide an offer.
+func (w BasketWant) fit(title string, opinion resolve.Sameness) (resolve.Sameness, basket.Amount, string) {
+	size, sized := basket.SizeOf(title)
+	fit, reason := w.named(title)
+	switch opinion {
+	case resolve.Same:
+		fit = resolve.Same
+	case resolve.Unclear:
+		fit, reason = resolve.Unclear, "a model says that the title leaves out something that was asked for"
+	case resolve.Different:
+		if fit != resolve.Different {
+			fit, reason = resolve.Unclear, "a model says that the title is of another product, but its words are not"
 		}
-		fallthrough
-	default:
-		if ts, _, _ := terms(w.Query); !slices.Contains(ts, in[0]) {
-			return resolve.Unclear, size, "the title starts with something else, so it may only contain the product"
-		}
+	}
+	if fit != resolve.Same {
+		return fit, size, reason
 	}
 	want, err := basket.ParseAmount(w.Amount)
 	switch {

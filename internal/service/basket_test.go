@@ -175,7 +175,8 @@ func TestBasketWithMeaning(t *testing.T) {
 	if err != nil || out.Best == nil || out.Best.Orders[0].Market != "a.example" || !slices.Contains(out.Caveats, CaveatMeaning) {
 		t.Errorf("%+v, %v", out.Best, err)
 	}
-	if len(out.ToCheck) != 1 || out.ToCheck[0].Offer.Merchant.Domain != "b.example" {
+	// Alone it does not hide what the words accept.
+	if len(out.ToCheck) != 2 || out.ToCheck[0].Offer.Merchant.Domain != "b.example" || out.ToCheck[1].Offer.Merchant.Domain != "c.example" {
 		t.Errorf("%+v", out.ToCheck)
 	}
 }
