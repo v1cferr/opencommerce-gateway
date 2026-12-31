@@ -177,14 +177,16 @@ func (s *Scheduler) step(ctx context.Context, w Watch, now time.Time, st *Stats)
 		s.logger().WarnContext(ctx, "watch check failed", "watch", w.ID, "failures", w.Failures, "next_run_at", w.NextRunAt, "error", err)
 		return s.Store.Complete(ctx, w, nil)
 	}
+	price, lead := kept(w, r)
+	confirmed := r.confirmed() && !price && !lead
 	alerts, next := Evaluate(w, r)
 	changed := changedState(w.Last, next)
 	w.Last = next
-	if r.confirmed() {
+	if confirmed {
 		w.LastConfirmedAt = &now
 	}
 	// Confirming nothing is no reason to look less often.
-	w = Reschedule(w, now, changed || !r.confirmed(), nil)
+	w = Reschedule(w, now, changed || !confirmed, nil)
 	if err := s.Store.Complete(ctx, w, alerts); err != nil {
 		return err
 	}

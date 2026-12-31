@@ -176,6 +176,29 @@ type Store interface {
 	ListAlerts(ctx context.Context, afterID int64, limit int) ([]Alert, error)
 }
 
+// maxUnseen is how long a watch waits for the shop of its last price.
+const maxUnseen = 48 * time.Hour
+
+// kept reports whether a check says less than what is known: the shop of the
+// last price, or of the last item within the target, could not be read, and
+// what was found is dearer. After a while that shop no longer counts.
+func kept(w Watch, r Result) (price, lead bool) {
+	if w.LastConfirmedAt == nil || r.ObservedAt.Sub(*w.LastConfirmedAt) >= max(maxUnseen, 2*w.CurrentInterval) {
+		return false, false
+	}
+	over := func(p, than *commerce.Money) bool {
+		if p == nil || than == nil {
+			return false
+		}
+		c, err := p.Cmp(*than)
+		return err == nil && c > 0
+	}
+	if l := r.Undelivered; l != nil {
+		lead = r.LeadUnseen && w.Last.ItemTargetMet && over(&l.Price, w.TargetPrice)
+	}
+	return r.Unseen && over(r.Price, w.Last.Price), lead
+}
+
 // Evaluate compares a check with the last confirmed state. It returns the
 // alerts to raise and the new state. Unconfirmed values never raise an
 // alert and never erase what was confirmed before. A price is no news while
@@ -197,14 +220,8 @@ func Evaluate(w Watch, r Result) ([]Alert, State) {
 	if r.Item != "" {
 		next.Item = r.Item
 	}
-	dearer := func(p commerce.Money, than *commerce.Money) bool {
-		if than == nil {
-			return false
-		}
-		c, err := p.Cmp(*than)
-		return err == nil && c > 0
-	}
-	if r.Price != nil && (!r.Unseen || !dearer(*r.Price, prev.Price)) {
+	priceKept, leadKept := kept(w, r)
+	if r.Price != nil {
 		if prev.Price != nil && buyable {
 			if c, err := r.Price.Cmp(*prev.Price); err == nil && c < 0 {
 				add(AlertPriceDrop)
@@ -214,13 +231,13 @@ func Evaluate(w Watch, r Result) ([]Alert, State) {
 			switch c, err := r.Price.Cmp(*w.TargetPrice); {
 			case err != nil:
 			case c > 0:
-				next.TargetMet = false
+				next.TargetMet = next.TargetMet && priceKept
 			case buyable && !prev.TargetMet:
 				add(AlertBelowTarget)
 				next.TargetMet = true
 			}
 		}
-		if buyable {
+		if buyable && !priceKept {
 			p := *r.Price
 			next.Price, next.OfferID = &p, r.OfferID
 		}
@@ -228,9 +245,8 @@ func Evaluate(w Watch, r Result) ([]Alert, State) {
 	if l := r.Undelivered; l != nil && w.TargetPrice != nil {
 		switch c, err := l.Price.Cmp(*w.TargetPrice); {
 		case err != nil:
-		case c > 0 && r.LeadUnseen && prev.ItemTargetMet:
 		case c > 0:
-			next.ItemTargetMet = false
+			next.ItemTargetMet = prev.ItemTargetMet && leadKept
 		case !prev.ItemTargetMet:
 			lead := Result{OfferID: l.OfferID, Price: &l.Price, ObservedAt: l.ObservedAt}
 			alerts = append(alerts, Alert{
@@ -238,6 +254,8 @@ func Evaluate(w Watch, r Result) ([]Alert, State) {
 				DedupKey: dedupKey(w, AlertItemBelowTarget, lead),
 			})
 			next.ItemTargetMet, next.ItemOffer = true, l.OfferID
+		default:
+			next.ItemOffer = l.OfferID
 		}
 	}
 	if r.Available != nil {

@@ -19,8 +19,8 @@ the page: it appears after the CEP is typed in a form.
   `OfferShippingDetails` when it is valid in all of Brazil. A cost for a state
   or for postal codes is left out, because it may not be for this person. Text
   such as "frete grátis acima de R$ 199" is not a cost. Collecting the item in
-  the shop is not a delivery, and a cost with any condition that the gateway
-  does not know is left out.
+  the shop is not a delivery. A cost whose name or fields have anything that
+  the gateway does not know is left out: it may be a condition or a region.
 - **An estimate is shown and never added up as a fact.** Offers with an
   estimated or a missing cost are listed under `to_check` with the code
   `delivery`.
@@ -32,7 +32,8 @@ the page: it appears after the CEP is typed in a form.
   condition.** The same product for two addresses is two watches.
 - **A source that fails is not a price that rose.** While the shop of the
   last price cannot be read, a dearer offer elsewhere changes nothing in the
-  watch, so the same price does not alert again when the shop is back.
+  watch, so the same price does not alert again when the shop is back. After
+  48 hours without that shop the watch goes on with the others.
 - **A budget is compared with the lower of the list and the Pix price.** ADR
   0012 used the list price. In Brazil the advertised price is mostly the Pix
   one, and `price_kind` says which it is.

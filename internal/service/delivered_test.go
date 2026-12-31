@@ -363,3 +363,88 @@ func TestSearchTermsLeaveThePriceOut(t *testing.T) {
 		}
 	}
 }
+
+// stores drives a watch over two shops, day by day. A price of 0 is a shop
+// that does not answer.
+type stores struct {
+	t     *testing.T
+	s     *Service
+	f     *fakeSearch
+	st    *monitor.MemoryStore
+	sched *monitor.Scheduler
+	clock time.Time
+}
+
+func watchStores(t *testing.T, in WatchInput) *stores {
+	s, f := svc()
+	w := &stores{t: t, s: s, f: f, st: monitor.NewMemoryStore(), clock: now}
+	s.Monitor, s.Now, s.WatchInterval = w.st, func() time.Time { return w.clock }, time.Hour
+	if _, err := s.WatchProduct(context.Background(), in); err != nil {
+		t.Fatal(err)
+	}
+	w.sched = &monitor.Scheduler{Store: w.st, Check: s.CheckWatch, Now: s.Now}
+	return w
+}
+
+func (w *stores) day(i int, a, b int64) (alerts int) {
+	w.t.Helper()
+	w.clock = now.Add(time.Duration(i*24) * time.Hour)
+	w.f.res = federation.Result{Partial: a == 0 || b == 0, Sources: []federation.SourceReport{{ProviderID: "p", Outcome: federation.OutcomeOK}}}
+	for d, price := range map[string]int64{"a.example": a, "b.example": b} {
+		if price > 0 {
+			o := mouse(d, "Mouse Exemplo Viper M3", price)
+			o.ObservedAt, o.Evidence[0].RetrievedAt = w.clock, w.clock
+			w.f.res.Offers = append(w.f.res.Offers, o)
+		}
+	}
+	if _, err := w.sched.Tick(context.Background()); err != nil {
+		w.t.Fatal(err)
+	}
+	return len(w.st.Alerts())
+}
+
+// A shop that never comes back does not hold the watch for ever.
+func TestAStoreThatIsGoneLetsTheWatchGoOn(t *testing.T) {
+	for _, in := range []WatchInput{
+		{Query: "exemplo viper m3", TargetPrice: "299.99"},
+		{Query: "exemplo viper m3", TargetPrice: "299.99", PriceBasis: BasisDelivered, CEP: testCEP},
+	} {
+		w := watchStores(t, in)
+		if n := w.day(0, 25000, 40000); n != 1 {
+			t.Fatalf("day 0: %d alerts", n)
+		}
+		w.day(1, 0, 40000)
+		if l, err := w.s.ListWatches(context.Background(), ListWatchesInput{}); err != nil || !l.Watches[0].LastConfirmedAt.Equal(now) {
+			t.Errorf("a price that was put aside counts as confirmed: %+v, %v", l.Watches, err)
+		}
+		for i := 2; i < 5; i++ {
+			w.day(i, 0, 40000)
+		}
+		if n := w.day(5, 0, 26000); n < 2 {
+			t.Errorf("%q: no alert for the shop that is left", in.PriceBasis)
+		}
+	}
+}
+
+func TestANewTargetIsMetWhileAStoreIsDown(t *testing.T) {
+	in := WatchInput{Query: "exemplo viper m3", TargetPrice: "200.00"}
+	w := watchStores(t, in)
+	w.day(0, 25000, 31000)
+	in.TargetPrice = "320.00"
+	if _, err := w.s.WatchProduct(context.Background(), in); err != nil {
+		t.Fatal(err)
+	}
+	if n := w.day(1, 0, 31000); n != 1 {
+		t.Errorf("%d alerts", n)
+	}
+}
+
+// The offer behind the last alert may move from one shop to another.
+func TestTheLeadMovesToAnotherShop(t *testing.T) {
+	w := watchStores(t, WatchInput{Query: "exemplo viper m3", TargetPrice: "299.99", PriceBasis: BasisDelivered, CEP: testCEP})
+	for i, p := range [][2]int64{{25000, 40000}, {35000, 26000}, {35000, 0}, {35000, 26000}} {
+		if n := w.day(i, p[0], p[1]); n != 1 {
+			t.Errorf("day %d: %d alerts", i, n)
+		}
+	}
+}
