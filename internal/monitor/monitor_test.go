@@ -568,3 +568,22 @@ func TestLagCountsFromTheFirstDueTime(t *testing.T) {
 		t.Errorf("worst lag %s, want 4m30s", worst)
 	}
 }
+
+// The alert about an item without its delivery comes again only after a check
+// that says the last one is over.
+func TestWhenTheItemAlertIsOver(t *testing.T) {
+	at := time.Date(2026, 12, 31, 12, 0, 0, 0, time.UTC)
+	w := Watch{ID: 1, TargetPrice: brl(30000), Last: State{ItemTargetMet: true, ItemOffer: "a"}}
+	for name, c := range map[string]struct {
+		r    Result
+		over bool
+	}{
+		"another offer has a total": {Result{OfferID: "b", Price: brl(35000), Available: yes(), ObservedAt: at}, true},
+		"its shop did not answer":   {Result{OfferID: "b", Price: brl(35000), Available: yes(), ObservedAt: at, LeadUnseen: true}, false},
+		"nothing was confirmed":     {Result{ObservedAt: at}, false},
+	} {
+		if _, next := Evaluate(w, c.r); next.ItemTargetMet == c.over || (next.ItemOffer == "") != c.over {
+			t.Errorf("%s: %+v", name, next)
+		}
+	}
+}

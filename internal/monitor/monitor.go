@@ -257,6 +257,10 @@ func Evaluate(w Watch, r Result) ([]Alert, State) {
 		default:
 			next.ItemOffer = l.OfferID
 		}
+	} else if r.Price != nil && !r.LeadUnseen {
+		// A price was confirmed, and no item within the target lacks its
+		// delivery any more. The next one that does is news again.
+		next.ItemTargetMet, next.ItemOffer = false, ""
 	}
 	if r.Available != nil {
 		if *r.Available && prev.Available != nil && !*prev.Available {

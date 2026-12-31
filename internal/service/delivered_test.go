@@ -173,6 +173,9 @@ func TestDeliveredAlertsOncePerFall(t *testing.T) {
 		{28000, -1, 2, 1},
 		{35000, -1, 2, 1},
 		{27000, -1, 2, 2},
+		{27000, 1000, 2, 2}, // it states the delivery again
+		{27000, -1, 2, 3},   // and stops: that is news
+		{27000, -1, 2, 3},
 	} {
 		clock = now.Add(time.Duration(i*24) * time.Hour)
 		o := mouse("a.example", "Mouse Exemplo Viper M3", step.price)
