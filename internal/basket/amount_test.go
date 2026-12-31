@@ -27,6 +27,7 @@ func TestSizeOfATitle(t *testing.T) {
 		"Ovos Brancos 1 dúzia 12 unidades":           "12 un",
 		"Leite Condensado Aurora 395g 1 unidade":     "395 g",
 		"Leite Integral Vale 1L garrafa":             "1000 ml",
+		"Leite Integral Vale 1L 1 caixa":             "1000 ml",
 		"Leite Integral Vale Caixa 1L":               "1000 ml",
 		"Achocolatado Lume 2 em 1 370g":              "370 g",
 		"Leite Integral 3% Vale 1L":                  "1000 ml",
