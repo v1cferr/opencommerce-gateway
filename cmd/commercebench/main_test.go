@@ -225,3 +225,18 @@ func TestCompareFailsWhenSomethingWasLost(t *testing.T) {
 		t.Errorf("%v\n%s", err, out)
 	}
 }
+
+func TestRunFailsOnANewFailure(t *testing.T) {
+	cases := filepath.Join(t.TempDir(), "cases")
+	b, err := os.ReadFile(referenceCase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b = bytes.Replace(b, []byte("alerts: [below_target]"), []byte("alerts: [price_drop]"), 1)
+	if err := errors.Join(os.Mkdir(cases, 0o700), os.WriteFile(filepath.Join(cases, "OCB-BR-HW-001.yaml"), b, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := command(t, "run", "-cases", cases); err == nil || !strings.Contains(out, "not met") {
+		t.Errorf("%v\n%s", err, out)
+	}
+}

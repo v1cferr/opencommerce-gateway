@@ -96,3 +96,14 @@ func TestNothingJudgedIsNotPerfect(t *testing.T) {
 		}
 	}
 }
+
+// The right item with a wrong price is not a task done.
+func TestATaskNeedsTheRightPrice(t *testing.T) {
+	for price, want := range map[int64]int{100: 1, 101: 0} {
+		r := Result{Answers: []Answer{{Query: "q", Output: pick("https://a/1", 100, 0), Truth: []Truth{{URL: "https://a/1", Match: true, Price: &price}}}}}
+		r.finish()
+		if r.Metrics.Success != (Share{want, 1}) || r.Metrics.ExactMatch != (Share{1, 1}) {
+			t.Errorf("%d: %+v", price, r.Metrics)
+		}
+	}
+}
