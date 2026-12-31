@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode"
 )
 
 // Unit is what an amount is counted in.
@@ -35,7 +36,7 @@ const maxAmount = 1_000_000
 
 const (
 	number     = `(\d+(?:[.,]\d+)?)`
-	containers = `(?:latas?|lts|caixas?|caixinhas?|cxs?|garrafas?|pacotes?|pcts?|potes?|sach[eê]s?|frascos?|bandejas?)`
+	containers = `(?:latas?|lts|caixas?|caixinhas?|cxs?|garrafas?|pacotes?|pcts?|potes?|sach[eê]s?|envelopes?|frascos?|vidros?|sacos?|bandejas?|barras?|embalage(?:m|ns)|engradados?|fds?|refis|refil)`
 	measures   = `(kg|quilos?|kilos?|gramas?|grs?|g|ml|litros?|lts?|l)`
 )
 
@@ -48,8 +49,10 @@ var (
 	bundles = regexp.MustCompile(`\b(?:kit|combo|pack|fardo|leve ?(?:mais|\d+)|pague|gr[aá]tis|b[oô]nus|display)\b`)
 	// packed is a number of packs next to a measure, but not in a form that
 	// says what the measure is of: one pack or all of them.
-	packed = regexp.MustCompile(`\b(?:(\d+) ?(?:x|` + containers + `)|(?:x|com|c/|cxs?|` + containers + `)(?: ?(?:com|c/|de|x))? ?(\d+))\b`)
-	whole  = regexp.MustCompile(`^(?:` + number + ` ?` + measures + `|(\d+) ?un|(?:(?:\d+|uma|meia) )?d[uú]zias?)$`)
+	packed = regexp.MustCompile(`(?:^|[^\d.,])(?:(\d+) ?(?:x|` + containers + `)\b|\b(?:x|c/|cxs?|` + containers + `)(?: ?(?:com|c/|de|x))? ?(\d+)\b|\bcom (\d+) ?\W*(?:#|$))`)
+	// loose is a number after the measure, unless it is a percentage.
+	loose = regexp.MustCompile(`^\pL?(\d+)\pL*$`)
+	whole = regexp.MustCompile(`^(?:` + number + ` ?` + measures + `|(\d+) ?un|(?:(?:\d+|uma|meia) )?d[uú]zias?)$`)
 )
 
 // SizeOf reads how much is in a pack from its title. Titles that state more
@@ -79,7 +82,7 @@ func SizeOf(title string) (Amount, bool) {
 		a, ok := measure(m[1], m[2])
 		add(&measured, a, ok)
 	}
-	rest := single.ReplaceAllString(s, " ")
+	rest := single.ReplaceAllString(s, " # ")
 	for _, m := range pieces.FindAllStringSubmatch(s, -1) {
 		n, err := strconv.ParseInt(m[1], 10, 32)
 		add(&counted, Amount{n, Piece}, err == nil && n > 0 && n <= maxAmount)
@@ -109,14 +112,31 @@ func SizeOf(title string) (Amount, bool) {
 	case len(measured) == 0:
 		return one(counted)
 	case len(counted) == 0 || len(counted) == 1 && counted[0].N == 1:
-		for _, m := range packed.FindAllStringSubmatch(rest, -1) {
-			if m[1]+m[2] != "1" {
-				return Amount{}, false
-			}
+		if severalPacks(rest) {
+			return Amount{}, false
 		}
 		return one(measured)
 	}
 	return Amount{}, false
+}
+
+// severalPacks says whether a title, with "#" for its measure, may be of more
+// than one pack. After the measure any whole number may be how many there are.
+func severalPacks(title string) bool {
+	for _, m := range packed.FindAllStringSubmatch(title, -1) {
+		if m[1]+m[2]+m[3] != "1" {
+			return true
+		}
+	}
+	_, after, _ := strings.Cut(title, "#")
+	for _, w := range strings.FieldsFunc(after, func(r rune) bool {
+		return !unicode.IsLetter(r) && !unicode.IsDigit(r) && !strings.ContainsRune(".,%", r)
+	}) {
+		if m := loose.FindStringSubmatch(strings.Trim(w, ".,")); m != nil && m[1] != "1" {
+			return true
+		}
+	}
+	return false
 }
 
 // ParseAmount reads what somebody needs, such as "395 g", "1,5 kg" or "3 un".

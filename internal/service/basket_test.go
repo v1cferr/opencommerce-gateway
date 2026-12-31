@@ -154,6 +154,30 @@ func TestBasketInputIsChecked(t *testing.T) {
 	}
 }
 
+// What only a model rejects is always shown, however much is to check.
+func TestDisputedOffersOfAListAreAlwaysShown(t *testing.T) {
+	var jars []commerce.Offer
+	for i := range maxBasketChecks + 1 {
+		jars = append(jars, jar(string(rune('a'+i))+".example", "Leite Integral Vale", int64(100+i), commerce.StatusVerified))
+	}
+	s, _ := svc(append(jars, jar("real.example", "Leite Integral Vale 1L", 500, commerce.StatusVerified))...)
+	s.Meaning = meaning(func(_ string, titles []string) ([]resolve.Sameness, error) {
+		out := make([]resolve.Sameness, len(titles))
+		for i, title := range titles {
+			if out[i] = resolve.Same; strings.HasSuffix(title, "1L") {
+				out[i] = resolve.Different
+			}
+		}
+		return out, nil
+	})
+	in := list()
+	in.Needs = in.Needs[1:]
+	out, err := s.PlanBasket(context.Background(), in)
+	if err != nil || len(out.ToCheck) != maxBasketChecks+1 || out.ToCheck[maxBasketChecks].Offer.Merchant.Domain != "real.example" {
+		t.Errorf("%d to check, %v", len(out.ToCheck), err)
+	}
+}
+
 // One odd offer does not spoil the list, and is not hidden.
 func TestOddOffersAreToCheck(t *testing.T) {
 	dollars := jar("c.example", "Leite Integral Serra 1L", 500, commerce.StatusVerified)

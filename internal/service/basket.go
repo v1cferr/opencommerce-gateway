@@ -23,6 +23,7 @@ const (
 	CaveatLimited    = "There were too many packs to try every combination. Others may cost less, or reach a minimum order."
 	CaveatQuantity   = "Shops say that an item is available, not how many of it there are."
 	maxBasketChecks  = 5 // for each need
+	reasonDisputed   = "a model says that the title is of another product, but its words are not"
 )
 
 // MarketTerms says what a market adds to the price of the items: delivery,
@@ -189,7 +190,7 @@ func (w BasketWant) fit(title string, opinion resolve.Sameness) (resolve.Samenes
 		fit, reason = resolve.Unclear, "a model says that the title leaves out something that was asked for"
 	case resolve.Different:
 		if fit != resolve.Different {
-			fit, reason = resolve.Unclear, "a model says that the title is of another product, but its words are not"
+			fit, reason = resolve.Unclear, reasonDisputed
 		}
 	}
 	if fit != resolve.Same {
@@ -287,7 +288,15 @@ func (s *Service) PlanBasket(ctx context.Context, in BasketInput) (BasketOutput,
 			}
 			return 0
 		})
-		out.ToCheck = append(out.ToCheck, checks[:min(len(checks), maxBasketChecks)]...)
+		others := 0
+		for _, c := range checks {
+			if c.Reason != reasonDisputed {
+				others++
+			}
+			if c.Reason == reasonDisputed || others <= maxBasketChecks {
+				out.ToCheck = append(out.ToCheck, c)
+			}
+		}
 	}
 	cep, _ := commerce.ParseCEP(in.CEP) // the searches checked it
 	fees := map[string]basket.Terms{}

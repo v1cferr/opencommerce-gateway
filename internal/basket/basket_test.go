@@ -266,24 +266,93 @@ func TestLargeLists(t *testing.T) {
 	if _, err := Optimize(ctx, r); !errors.Is(err, context.Canceled) {
 		t.Error(err)
 	}
+	// Also when it happens in the middle.
+	ctx, cancel = context.WithTimeout(t.Context(), 5*time.Millisecond)
+	defer cancel()
+	if _, err := Optimize(ctx, r); !errors.Is(err, context.DeadlineExceeded) {
+		t.Error(err)
+	}
 }
 
-// When there are too many ways to try, the market is still compared, and it is
-// said that there may be a better plan.
+// A market with many packs for each need is planned exactly, and reaches its
+// minimum order.
+func TestManyPacksOfEachNeed(t *testing.T) {
+	rng := rand.New(rand.NewPCG(3, 4))
+	for _, size := range [][2]int{{6, 20}, {10, 6}, {10, 20}, {14, 6}, {14, 20}} {
+		r := Request{Needs: size[0], Now: now}
+		var least int64
+		for n := range size[0] {
+			cheapest := int64(1 << 40)
+			for k := range size[1] {
+				p := 300 + rng.Int64N(1200)
+				cheapest = min(cheapest, p)
+				r.Options = append(r.Options, opt(n, "a", fmt.Sprint(n, "-", k), 1000, p))
+			}
+			least += cheapest
+		}
+		r.Terms = map[string]Terms{"a": {DeliveryFee: ref(900), ServiceFee: ref(0), MinimumOrder: ref(least + 500), FreeDeliveryFrom: ref(least + 5000)}}
+		res, err := Optimize(t.Context(), r)
+		// With this many prices some of them add up to the minimum order.
+		if err != nil || res.Limited || res.Best == nil || res.Best.Total == nil || len(res.Best.Missing) > 0 || res.Best.Total.AmountMinor > least+500+900+5 {
+			t.Errorf("%v: %s, limited %v, %v", size, text(res.Best), res.Limited, err)
+		}
+	}
+}
+
+// What cannot be reached does not change what a market costs.
+func TestAMarkOutOfReach(t *testing.T) {
+	r := Request{Options: []Option{opt(0, "a", "x", 1000, 1000), opt(0, "a", "y", 1000, 1010), opt(0, "b", "z", 1000, 1099)}, Terms: free("a", "b")}
+	r.Terms["a"] = Terms{DeliveryFee: ref(100), ServiceFee: ref(0), FreeDeliveryFrom: ref(1050)}
+	if got := best(t, r); got != "b 1xz = BRL 10.99" {
+		t.Error(got)
+	}
+}
+
+// Without the time to find the least, there is still enough.
+func TestAboutReachesTheMark(t *testing.T) {
+	r := Request{Needs: 3, Now: now, Terms: map[string]Terms{"a": {MinimumOrder: ref(9000)}}}
+	for n := range 3 {
+		for _, p := range []int64{1000, 1300, 2000} {
+			r.Options = append(r.Options, opt(n, "a", fmt.Sprint(n, p), 1000, p))
+		}
+	}
+	m := newMarket(t.Context(), "a", r.Terms["a"], r.Options, r)
+	for x, want := range map[int64]int64{1: 300, 300: 300, 301: 1000, 1001: 1300, 1301: 2000, 3000: 3000} {
+		sum, picked := m.about([]int{0, 1, 2}, x)
+		var got int64
+		for n, i := range picked {
+			got += m.more(n, i)
+		}
+		if sum != want || got != sum {
+			t.Errorf("%d: %d with %v, want %d", x, sum, picked, want)
+		}
+	}
+}
+
+// When there are too many ways to try, it is said, and there is still a plan
+// that the markets would accept.
 func TestTooManyWays(t *testing.T) {
 	for name, tc := range map[string]struct {
 		packs, step int
 		size        int64
 	}{"of one need": {60, 1, 20}, "of all needs": {60, 7, 1000}} {
-		r := Request{Needs: MaxNeeds, Terms: map[string]Terms{"a": {DeliveryFee: ref(50000), ServiceFee: ref(0), MinimumOrder: ref(5000), FreeDeliveryFrom: ref(60000)}}, Now: now}
-		for n := range MaxNeeds {
-			for k := range tc.packs {
-				r.Options = append(r.Options, opt(n, "a", fmt.Sprint(n, "-", k), tc.size+int64(k), int64(100+(k*k*tc.step+n*n*13)%5000)))
+		r := Request{Needs: MaxNeeds, MaxMarkets: 2, Terms: map[string]Terms{}, Now: now}
+		for _, m := range []string{"a", "b"} {
+			r.Terms[m] = Terms{DeliveryFee: ref(5000), ServiceFee: ref(0), MinimumOrder: ref(30000), FreeDeliveryFrom: ref(60000)}
+			for n := range MaxNeeds {
+				for k := range tc.packs {
+					r.Options = append(r.Options, opt(n, m, fmt.Sprint(m, n, "-", k), tc.size+int64(k), int64(100+(k*k*tc.step+n*n*13)%5000)))
+				}
 			}
 		}
 		res, err := Optimize(t.Context(), r)
-		if err != nil || len(res.Markets) != 1 || !res.Limited {
-			t.Errorf("%s: %s, %v, %v", name, text(res.Best), res.Limited, err)
+		if err != nil || !res.Limited || res.Best == nil || res.Best.Total == nil || len(res.Best.Missing) > 0 || len(res.Best.Problems) > 0 {
+			t.Fatalf("%s: %s, limited %v, %v", name, text(res.Best), res.Limited, err)
+		}
+		for _, p := range res.Markets {
+			if p.Total != nil && p.Total.AmountMinor < res.Best.Total.AmountMinor {
+				t.Errorf("%s: %s is better than %s", name, text(&p), text(res.Best))
+			}
 		}
 	}
 }

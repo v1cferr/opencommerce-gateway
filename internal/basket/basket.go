@@ -18,7 +18,8 @@ const (
 	MaxMarkets = 3
 	MaxWant    = 100_000       // of one need, such as 100 kg
 	maxPrice   = 1_000_000_000 // in cents
-	maxWays    = 10_000_000    // of packs that are tried for one market
+	maxCovers  = 250_000       // ways to fill one need
+	maxWork    = 1 << 30       // for one market, in words of 64 prices
 )
 
 // Option is a pack that a market sells and that fills a need.
@@ -146,27 +147,43 @@ func Optimize(ctx context.Context, r Request) (Result, error) {
 	for _, o := range r.Options {
 		offered[o.Market] = append(offered[o.Market], o)
 	}
-	var alone []ranked
-	var known []*market
+	var all, known []*market
 	for _, name := range slices.Sorted(maps.Keys(offered)) {
-		if err := ctx.Err(); err != nil {
-			return Result{}, err
-		}
-		m := newMarket(name, r.Terms[name], offered[name], r)
-		alone = append(alone, r.plan([]part{{m, m.has}}))
-		if t := m.terms; t.DeliveryFee != nil && t.ServiceFee != nil {
-			m.price()
+		m := newMarket(ctx, name, r.Terms[name], offered[name], r)
+		all = append(all, m)
+		if m.terms.DeliveryFee != nil && m.terms.ServiceFee != nil {
 			known = append(known, m)
 		}
+	}
+	var alone []ranked
+	for _, m := range all {
+		// The whole list is priced in every market, and parts of it only when
+		// it can be split.
+		m.price(m.has, maxWork/4)
+		alone = append(alone, r.plan([]part{{m, m.has}}))
+	}
+	if r.MaxMarkets > 1 && len(known) > 1 {
+		for _, m := range known {
+			for set := needs(1); int(set) < len(m.values); set++ {
+				if set&^m.has == 0 && set != m.has {
+					m.price(set, maxWork/len(m.values))
+				}
+			}
+		}
+	}
+	for _, m := range all {
 		res.Limited = res.Limited || m.limited
 	}
 	slices.SortStableFunc(alone, ranked.compare)
 	for _, p := range alone {
 		res.Markets = append(res.Markets, p.Plan)
 	}
-	if parts := divide(known, r); parts != nil {
+	if parts := divide(ctx, known, r); parts != nil {
 		p := r.plan(parts)
 		res.Best = &p.Plan
+	}
+	if err := ctx.Err(); err != nil { // the work was left unfinished
+		return Result{}, err
 	}
 	return res, nil
 }
@@ -217,7 +234,7 @@ type part struct {
 // divide finds the best way to divide the needs over the markets: the best for
 // each set of needs in the markets so far is the best of each part of the set
 // in the last one, with the rest in those before it.
-func divide(ms []*market, r Request) []part {
+func divide(ctx context.Context, ms []*market, r Request) []part {
 	type split struct {
 		part
 		rest *split
@@ -232,7 +249,7 @@ func divide(ms []*market, r Request) []part {
 		best[k] = make([]cell, all+1)
 	}
 	for _, m := range ms {
-		for k := len(best) - 1; k > 0; k-- {
+		for k := len(best) - 1; k > 0 && ctx.Err() == nil; k-- {
 			for set := needs(1); set <= all; set++ {
 				old, of := best[k][set].value, needs(0)
 				if k == 1 {
@@ -279,13 +296,14 @@ func divide(ms []*market, r Request) []part {
 
 // market is what one market sells for the list.
 type market struct {
+	ctx     context.Context //nolint:containedctx // lives as long as one call
 	name    string
 	terms   Terms
 	now     time.Time
 	has     needs
-	choices [][]choice // for each need, cheapest first
-	values  []value    // for each set of needs
-	ways    int
+	choices [][]choice      // for each need, cheapest first
+	values  []value         // for each set of needs
+	picked  map[needs][]int // choices of the sets where they are not the cheapest
 	limited bool
 }
 
@@ -295,8 +313,8 @@ type choice struct {
 	line       Line
 }
 
-func newMarket(name string, t Terms, os []Option, r Request) *market {
-	m := &market{name: name, terms: t, now: r.Now, choices: make([][]choice, r.Needs)}
+func newMarket(ctx context.Context, name string, t Terms, os []Option, r Request) *market {
+	m := &market{ctx: ctx, name: name, terms: t, now: r.Now, choices: make([][]choice, r.Needs), values: make([]value, 1<<r.Needs), picked: map[needs][]int{}}
 	var limit int64
 	for _, x := range m.marks() {
 		limit = max(limit, x)
@@ -317,10 +335,13 @@ func newMarket(name string, t Terms, os []Option, r Request) *market {
 		if asked[k.need] && k.substitute != "" {
 			continue // what was asked for comes before any substitute
 		}
-		cs, ok := covers(g, limit)
-		if !ok {
-			m.limited = true
-			cs, _ = covers(g, 0)
+		cs := []choice{cheapest(g)}
+		if limit > 0 {
+			if all, ok := covers(ctx, g, limit); ok {
+				cs = all
+			} else {
+				m.limited = true
+			}
 		}
 		m.choices[k.need] = append(m.choices[k.need], cs...)
 		m.has |= 1 << k.need
@@ -363,100 +384,210 @@ func (m *market) paid(items int64) (int64, bool) {
 	return items - o.Discount.AmountMinor + o.Delivery.AmountMinor + o.Service.AmountMinor, true
 }
 
-// price finds the value of each set of needs.
-func (m *market) price() {
-	m.values = make([]value, 1<<len(m.choices))
-	for i := range m.values {
-		if s := needs(i); s != 0 && s&^m.has == 0 { //nolint:gosec // at most MaxNeeds bits
-			m.values[i], _ = m.best(s)
-		}
+// price finds the cheapest order for some needs. What is paid grows with the
+// price of the items, but for the marks, so only the cheapest items, and the
+// cheapest that reach each mark, can win. When finding those would take more
+// than the work that is allowed, it takes some that reach the mark.
+func (m *market) price(set needs, work int) {
+	if m.ctx.Err() != nil {
+		return
 	}
-}
-
-// best is the cheapest order for some needs, and which choice it takes for
-// each. What is paid grows with the price of the items, but for the marks, so
-// only the cheapest items, and the cheapest that reach each mark, can win.
-func (m *market) best(set needs) (value, []int) {
 	var v value
-	var items int64
-	picked := make([]int, len(m.choices))
+	var items, room int64
+	var open []int // needs with more than one choice
+	size := 0
 	for n, cs := range m.choices {
-		if set&(1<<n) != 0 {
-			items += cs[0].cost
-			v.left += cs[0].left
-			v.substitutes += min(len(cs[0].line.Substitute), 1)
+		if set&(1<<n) == 0 {
+			continue
+		}
+		items += cs[0].cost
+		v.left += cs[0].left
+		v.substitutes += min(len(cs[0].line.Substitute), 1)
+		if more := cs[len(cs)-1].cost - cs[0].cost; more > 0 {
+			room += more
+			size += len(cs)
+			open = append(open, n)
 		}
 	}
 	v.paid, v.ok = m.paid(items)
 	var marks []int64
 	for _, x := range m.marks() {
 		// Items that reach x cost x or more.
-		if p, ok := m.paid(x); x > items && ok && (!v.ok || p < v.paid) {
+		if p, ok := m.paid(x); x > items && x <= items+room && ok && (!v.ok || p < v.paid) {
 			marks = append(marks, x-items)
 		}
 	}
-	if len(marks) == 0 {
-		return v, picked
-	}
-	// more is each amount that other choices add to the cheapest.
-	type more struct {
-		cost, left     int64
-		choice, before int
-	}
-	limit := slices.Max(marks)
-	layers := [][]more{{{}}}
-	var of []int
-	for n, cs := range m.choices {
-		if set&(1<<n) == 0 || len(cs) == 1 {
-			continue
+	base := v.left
+	try := func(more int64, picked []int) {
+		w := value{substitutes: v.substitutes, left: base}
+		if w.paid, w.ok = m.paid(items + more); !w.ok {
+			return
 		}
-		last := layers[len(layers)-1]
-		if m.ways += len(last) * len(cs); m.ways > maxWays {
-			m.limited = true
-			return v, picked
-		}
-		var next []more
-		over := more{cost: -1} // the cheapest from the limit on
-		for i, c := range cs {
-			for j, b := range last {
-				x := more{b.cost + c.cost - cs[0].cost, b.left + c.left - cs[0].left, i, j}
-				switch {
-				case x.cost < limit:
-					next = append(next, x)
-				case over.cost < 0 || x.cost < over.cost || x.cost == over.cost && x.left < over.left:
-					over = x
-				}
+		for n, i := range picked {
+			if i > 0 {
+				w.left += m.choices[n][i].left - m.choices[n][0].left
 			}
 		}
-		if over.cost >= 0 {
-			next = append(next, over)
+		if !v.ok || w.compare(v) < 0 {
+			v, m.picked[set] = w, picked
 		}
-		slices.SortStableFunc(next, func(a, b more) int { return cmp.Or(cmp.Compare(a.cost, b.cost), cmp.Compare(a.left, b.left)) })
-		layers = append(layers, slices.CompactFunc(next, func(a, b more) bool { return a.cost == b.cost }))
-		of = append(of, n)
 	}
-	last, at, base := layers[len(layers)-1], -1, v.left
-	for _, x := range marks {
-		i, _ := slices.BinarySearchFunc(last, x, func(a more, x int64) int { return cmp.Compare(a.cost, x) })
-		if i == len(last) {
+	if len(marks) > 0 {
+		limit := slices.Max(marks)
+		if int(limit/64+1)*size <= work {
+			sums := m.sums(open, limit)
+			for _, x := range marks {
+				try(m.exactly(open, sums, x))
+			}
+		} else {
+			m.limited = true
+			for _, x := range marks {
+				try(m.about(open, x))
+			}
+		}
+	}
+	m.values[set] = v
+}
+
+// sums are the amounts below a limit that the choices for some needs can add
+// to the cheapest ones, one bit each, and the least from the limit on.
+type sums struct {
+	bits  []uint64
+	limit int64
+	over  int64 // -1 is none
+	// The choice that leads to over, and the sum before it.
+	choice int
+	before int64
+}
+
+func (s sums) has(x int64) bool { return x >= 0 && s.bits[x/64]&(1<<(x%64)) != 0 }
+
+// from is the least sum of x or more, or -1. x is at most the limit.
+func (s sums) from(x int64) int64 {
+	for i := x / 64; i < int64(len(s.bits)); i++ {
+		w := s.bits[i]
+		if i == x/64 {
+			w &= ^uint64(0) << (x % 64)
+		}
+		if w != 0 {
+			return i*64 + int64(bits.TrailingZeros64(w))
+		}
+	}
+	return s.over
+}
+
+// more is what choice i adds to the cheapest one of need n.
+func (m *market) more(n, i int) int64 { return m.choices[n][i].cost - m.choices[n][0].cost }
+
+// sums finds them for the first need, the first two, and so on.
+func (m *market) sums(open []int, limit int64) []sums {
+	first := sums{bits: make([]uint64, limit/64+1), limit: limit, over: -1}
+	first.bits[0] = 1
+	all := []sums{first}
+	for _, n := range open {
+		last := all[len(all)-1]
+		next := sums{bits: slices.Clone(last.bits), limit: limit, over: last.over, before: last.over}
+		for i := 1; i < len(m.choices[n]); i++ {
+			more := m.more(n, i)
+			if more < limit {
+				skip, by := int(more/64), more%64
+				for w := len(next.bits) - 1; w >= skip; w-- {
+					x := last.bits[w-skip] << by
+					if by > 0 && w > skip {
+						x |= last.bits[w-skip-1] >> (64 - by)
+					}
+					next.bits[w] |= x
+				}
+				next.bits[len(next.bits)-1] &= 1<<(limit%64) - 1
+			}
+			before := last.from(max(limit-more, 0))
+			if x := before + more; before >= 0 && (next.over < 0 || x < next.over) {
+				next.over, next.choice, next.before = x, i, before
+			}
+		}
+		all = append(all, next)
+	}
+	return all
+}
+
+// exactly picks the choices with the least sum of x or more.
+func (m *market) exactly(open []int, all []sums, x int64) (int64, []int) {
+	sum := all[len(open)].from(x)
+	picked, at := make([]int, len(m.choices)), sum
+	for k := len(open) - 1; k >= 0; k-- {
+		n := open[k]
+		if at >= all[k].limit {
+			picked[n], at = all[k+1].choice, all[k+1].before
 			continue
 		}
-		p, ok := m.paid(items + last[i].cost)
-		if w := (value{ok, v.substitutes, p, base + last[i].left}); ok && (!v.ok || w.compare(v) < 0) {
-			v, at = w, i
+		for i := range m.choices[n] {
+			if more := m.more(n, i); all[k].has(at - more) {
+				picked[n], at = i, at-more
+				break
+			}
 		}
 	}
-	for k := len(of) - 1; k >= 0 && at >= 0; k-- {
-		x := layers[k+1][at]
-		picked[of[k]], at = x.choice, x.before
+	return sum, picked
+}
+
+// about picks choices with a sum of x or more, not always the least.
+func (m *market) about(open []int, x int64) (sum int64, picked []int) {
+	picked = make([]int, len(m.choices))
+	for _, n := range open {
+		cs := m.choices[n]
+		i, _ := slices.BinarySearchFunc(cs, x-sum+cs[0].cost, func(c choice, cost int64) int { return cmp.Compare(c.cost, cost) })
+		picked[n] = min(i, len(cs)-1)
+		if sum += m.more(n, picked[n]); sum >= x {
+			break
+		}
 	}
-	return v, picked
+	return sum, picked
+}
+
+// cheapest is the cheapest way to have at least what is needed, and among
+// those the one with the least left over.
+func cheapest(os []Option) choice {
+	os = slices.SortedFunc(slices.Values(os), func(a, b Option) int { return cmp.Compare(a.ID, b.ID) })
+	want := os[0].Want.N
+	type state struct {
+		cost, size int64
+		option     int
+	}
+	best := make([]state, want+1) // for each amount still needed
+	for n := int64(1); n <= want; n++ {
+		best[n].option = -1
+		for i, o := range os {
+			rest := best[max(n-o.Size.N, 0)]
+			s := state{rest.cost + o.Price.AmountMinor, rest.size + o.Size.N, i}
+			if b := best[n]; b.option < 0 || s.cost < b.cost || s.cost == b.cost && s.size < b.size {
+				best[n] = s
+			}
+		}
+	}
+	counts := make([]int64, len(os))
+	for n := want; n > 0; n = max(n-os[best[n].option].Size.N, 0) {
+		counts[best[n].option]++
+	}
+	return newChoice(os, counts)
+}
+
+func newChoice(os []Option, counts []int64) choice {
+	need := os[0].Want
+	l := Line{Need: os[0].Need, Cost: commerce.Money{Currency: commerce.BRL}, LeftOver: Amount{-need.N, need.Unit}, Substitute: os[0].Substitute}
+	for i, c := range counts {
+		if c > 0 {
+			l.Picks = append(l.Picks, Pick{os[i], c})
+			l.Cost.AmountMinor += c * os[i].Price.AmountMinor
+			l.LeftOver.N += c * os[i].Size.N
+		}
+	}
+	return choice{l.Cost.AmountMinor, l.LeftOver.N * 1_000_000 / (l.LeftOver.N + need.N), l}
 }
 
 // covers are the ways to have at least what is needed, with packs of which
 // none can be left out: the cheapest for each cost below the limit, and the
 // cheapest of all others. It is false when there are too many.
-func covers(os []Option, limit int64) ([]choice, bool) {
+func covers(ctx context.Context, os []Option, limit int64) ([]choice, bool) {
 	// Larger packs come first, so a way is complete with its smallest pack.
 	os = slices.SortedFunc(slices.Values(os), func(a, b Option) int {
 		return cmp.Or(cmp.Compare(b.Size.N, a.Size.N), cmp.Compare(a.Price.AmountMinor, b.Price.AmountMinor), cmp.Compare(a.ID, b.ID))
@@ -488,6 +619,9 @@ func covers(os []Option, limit int64) ([]choice, bool) {
 	partial[0] = []*packs{{option: -1}}
 	var done []*packs
 	for i, o := range os {
+		if ctx.Err() != nil {
+			return nil, false
+		}
 		for size := range want {
 			for _, b := range partial[size] {
 				p := packs{b.cost + o.Price.AmountMinor, size + o.Size.N/unit, i, b}
@@ -497,7 +631,7 @@ func covers(os []Option, limit int64) ([]choice, bool) {
 					done = add(done, p)
 				}
 			}
-			if limit > 0 && tried > maxWays/40 {
+			if tried > maxCovers {
 				return nil, false
 			}
 		}
@@ -508,14 +642,7 @@ func covers(os []Option, limit int64) ([]choice, bool) {
 		for x := p; x.before != nil; x = x.before {
 			counts[x.option]++
 		}
-		need := os[0].Want
-		l := Line{Need: os[0].Need, Cost: commerce.Money{AmountMinor: p.cost, Currency: commerce.BRL}, LeftOver: Amount{p.size*unit - need.N, need.Unit}, Substitute: os[0].Substitute}
-		for i, c := range counts {
-			if c > 0 {
-				l.Picks = append(l.Picks, Pick{os[i], c})
-			}
-		}
-		out = append(out, choice{p.cost, l.LeftOver.N * 1_000_000 / (l.LeftOver.N + need.N), l})
+		out = append(out, newChoice(os, counts))
 	}
 	return out, true
 }
@@ -542,7 +669,10 @@ func (r Request) plan(parts []part) ranked {
 	var filled needs
 	for _, x := range parts {
 		o := Order{Market: x.name, Items: commerce.Money{Currency: commerce.BRL}, Discount: commerce.Money{Currency: commerce.BRL}}
-		v, picked := x.best(x.needs)
+		v, picked := x.values[x.needs], x.picked[x.needs]
+		if picked == nil {
+			picked = make([]int, r.Needs)
+		}
 		p.left += v.left
 		p.substitutes += v.substitutes
 		filled |= x.needs
