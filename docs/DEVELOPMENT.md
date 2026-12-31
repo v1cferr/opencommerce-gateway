@@ -29,7 +29,7 @@ Both passwords reach the containers as files under `/run/secrets`, never as
 environment variables, so `docker inspect` does not show them. The folder is
 `0700`; the files are world-readable inside it because the PostgreSQL and
 gateway containers run as different non-root users. `cp .env.example .env`
-is optional and only changes ports and log level. The init script that
+is optional: it changes ports and log level, and enables optional providers. The init script that
 creates the `ocg_app` role runs only on an empty volume: after changing
 `secrets/ocg_db_password`, run `docker compose down -v`.
 
@@ -51,6 +51,9 @@ nix develop -c go run ./cmd/gateway
 | `OCG_HTTP_ADDR`              | `127.0.0.1:8080` | Must be loopback unless `OCG_ALLOW_NON_LOOPBACK=true`                       |
 | `OCG_ALLOW_NON_LOOPBACK`     | `false`          | Deliberate exposure; there is no authentication yet                         |
 | `OCG_MIGRATE_ON_START`       | `true`           | Applies embedded migrations at startup                                      |
+| `OCG_LOMADEE_API_KEY_FILE`   | unset            | File with a Lomadee affiliate API key; enables the Lomadee provider         |
+| `OCG_COUNTRY`                | `BR`             | Market for searches; only `BR` for now                                      |
+| `OCG_LOCALE`                 | `pt-BR`          | `pt-BR` or `en-US`                                                          |
 | `OCG_LOG_LEVEL`              | `info`           | `debug`, `info`, `warn`, `error`                                            |
 | `OCG_SHUTDOWN_TIMEOUT`       | `15s`            | Drain time on SIGTERM, at most `5m`                                         |
 | `OCG_INFERENCE_MODE`         | `mock`           | Only `mock` is accepted (V1C-141)                                           |

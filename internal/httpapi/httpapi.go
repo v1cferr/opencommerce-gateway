@@ -5,12 +5,20 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+
+	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
+	"github.com/v1cferr/opencommerce-gateway/internal/federation"
+	"github.com/v1cferr/opencommerce-gateway/internal/provider"
 )
 
 // Pinger reports whether a dependency the gateway needs to serve traffic is
@@ -23,10 +31,16 @@ const (
 	readinessTimeout = 2 * time.Second
 	requestTimeout   = 30 * time.Second
 	maxBodyBytes     = 1 << 20 // 1 MiB; no endpoint accepts large uploads.
+	maxQueryRunes    = 200
 )
 
+// Searcher answers federated product searches.
+type Searcher interface {
+	Search(ctx context.Context, q provider.SearchQuery) (federation.Result, error)
+}
+
 // NewRouter builds the HTTP handler. db is checked by the readiness probe.
-func NewRouter(logger *slog.Logger, db Pinger) http.Handler {
+func NewRouter(logger *slog.Logger, db Pinger, search Searcher) http.Handler {
 	r := chi.NewRouter()
 	// RealIP is deliberately absent: X-Forwarded-For is client-controlled
 	// until a trusted proxy is configured.
@@ -50,7 +64,53 @@ func NewRouter(logger *slog.Logger, db Pinger) http.Handler {
 		}
 		writeJSON(w, http.StatusOK, status{Status: "ok", Checks: map[string]string{"database": "up"}})
 	})
+	r.Get("/v1/search", searchHandler(search))
 	return r
+}
+
+type apiError struct {
+	Error string `json:"error"`
+}
+
+// searchHandler serves GET /v1/search?q=&cep=&limit=. The query string is
+// never logged: the CEP is personal data.
+func searchHandler(search Searcher) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		v := req.URL.Query()
+		q := provider.SearchQuery{Text: strings.TrimSpace(v.Get("q"))}
+		if n := utf8.RuneCountInString(q.Text); n == 0 || n > maxQueryRunes {
+			writeJSON(w, http.StatusBadRequest, apiError{fmt.Sprintf("q must have 1 to %d characters", maxQueryRunes)})
+			return
+		}
+		if raw := v.Get("cep"); raw != "" {
+			cep, err := commerce.ParseCEP(raw)
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, apiError{"cep must have 8 digits"})
+				return
+			}
+			q.CEP = cep
+		}
+		if raw := v.Get("limit"); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil || n < 1 || n > 100 {
+				writeJSON(w, http.StatusBadRequest, apiError{"limit must be 1 to 100"})
+				return
+			}
+			q.Limit = n
+		}
+		res, err := search.Search(req.Context(), q)
+		if err != nil {
+			writeJSON(w, http.StatusBadRequest, apiError{"invalid search"})
+			return
+		}
+		if res.Offers == nil {
+			res.Offers = []commerce.Offer{}
+		}
+		if res.Sources == nil {
+			res.Sources = []federation.SourceReport{}
+		}
+		writeJSON(w, http.StatusOK, res)
+	}
 }
 
 // NewServer wraps the handler with timeouts that bound slow clients.

@@ -32,6 +32,11 @@ cannot. Python workers and MCP clients will use the same contract.
 - **Provider ports by capability:** `Searcher`, `OfferLookup` and
   `ShippingQuoter`. A provider implements only what it supports, and the
   registry discovers capabilities by type assertion.
+- **Shipping needs an explicit parcel** (amended in V1C-139): a carrier
+  prices origin CEP, destination CEP, dimensions, weight and declared
+  value. Merchants rarely publish the origin or the parcel, so
+  `ShippingQuoter` takes a `ShippingRequest` that the caller fills in. No
+  quoter assumes a default parcel, because that would fabricate freight.
 - **Services** (installation, repair, subscriptions) are a future domain
   with their own schema. They are not products, and v1 has no
   definition for them.
