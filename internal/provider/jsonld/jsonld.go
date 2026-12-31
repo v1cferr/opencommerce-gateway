@@ -28,7 +28,7 @@ import (
 
 // Version names how pages are read. Raise it when the same page may give
 // another offer, so that recorded results can be told apart.
-const Version = "jsonld/4"
+const Version = "jsonld/5"
 
 // ID is the provider ID.
 const ID = "jsonld-verifier"

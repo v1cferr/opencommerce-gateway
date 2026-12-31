@@ -51,6 +51,11 @@ func TestPriceIsLabelledAsThePageLabelsIt(t *testing.T) {
 		"label of the last": {"433.30", `R$ 389,99 no Pix R$ 433,30 em até 10x de R$ 43,33 sem juros`, 43330, 0},
 		"a review":          {"389.99", `<b>R$ 389,99</b> Comprar <p>Ótimo, paguei R$ 389,99 no pix</p>`, 38999, 0},
 		"another card":      {"389.99", `<b>R$ 389,99</b> Comprar` + strings.Repeat(" descrição do produto", 40) + ` Veja também: Teclado R$ 389,99 no Pix`, 38999, 0},
+		"badge first":       {"200.00", `10% OFF no Pix R$ 200,00 Comprar`, 20000, 0},
+		"advice first":      {"200.00", `Pague com Pix R$ 200,00`, 20000, 0},
+		"Pix is another":    {"100.00", `R$ 90,00 com 10% de desconto no Pix R$ 100,00 em até 10x de R$ 10,00`, 10000, 0},
+		"explicit label":    {"389.99", `R$ 433,30 em 10x ou no Pix por R$ 389,99`, 0, 38999},
+		"free above it":     {"199.00", `Frete grátis acima de R$ 199,00` + strings.Repeat(" item do menu", 50) + ` R$ 199,00 no Pix ou R$ 219,00 em 10x de R$ 21,90`, 0, 19900},
 		"page says nothing": {"100.00", ``, 10000, 0},
 	} {
 		o := read(t, shopPage(c.price, "", c.body))
@@ -125,5 +130,17 @@ func TestInstalmentsOfSomethingElse(t *testing.T) {
 	o = read(t, shopPage("389.99", "", `R$ 389,99 em 3x de R$ 129,99 sem juros`)) // rounded down
 	if o.Installments.Value == nil {
 		t.Error("a plan that is rounded down was lost")
+	}
+}
+
+func TestDearPlansOfSomethingElse(t *testing.T) {
+	for price, body := range map[string]string{
+		"100.00": `R$ 100,00 Comprar Garantia estendida de 12 meses por 12x de R$ 9,90 sem juros`,
+		"350.00": `R$ 350,00 Comprar Proteção total 12x de R$ 49,90 sem juros`,
+		"300.00": `R$ 300,00 Leve também 12x de R$ 99,90 sem juros`,
+	} {
+		if o := read(t, shopPage(price, "", body)); o.Installments.Value != nil {
+			t.Errorf("%s: installments = %+v", price, o.Installments.Value)
+		}
 	}
 }

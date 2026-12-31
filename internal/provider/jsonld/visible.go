@@ -21,9 +21,13 @@ const textEvidenceID = "ev-text"
 // The patterns are narrow on purpose: "R$ 100,00 5% de desconto no Pix" says
 // that Pix is still to be discounted.
 var (
-	pixLabel  = regexp.MustCompile(`(?i)^\s*\(?\s*(?:[-–]\s*\d+\s*%\s*)?(?:à vista\s+)?(?:no|via|com|pelo)\s+pix\b`)
-	pixBefore = regexp.MustCompile(`(?i)\b(?:no|via|com|pelo)\s+pix\s*(:|por|de)?\s*$`)
-	anyPrice  = regexp.MustCompile(`R\$\s*\d[\d.]*(?:\s*,\s*\d{2})?`)
+	pixLabel = regexp.MustCompile(`(?i)^\s*\(?\s*(?:[-–]\s*\d+\s*%\s*)?(?:à vista\s+)?(?:no|via|com|pelo)\s+pix\b`)
+	// Without ":" or "por" it may be a badge or belong to the price before.
+	pixBefore = regexp.MustCompile(`(?i)\b(?:no|via|com|pelo)\s+pix\s*(?::|\bpor)\s*$`)
+	// limit is an amount to spend, as in "frete grátis acima de R$ 199,00".
+	limit = regexp.MustCompile(`(?i)(?:\bacima de|\bcompras? (?:de|a partir de)|\bm[ií]nim[oa](?: de)?|\bfrete[^$]{0,20} a partir de)\s*:?\s*$`)
+	// other is what shops sell next to the product.
+	other = regexp.MustCompile(`(?i)garantia|seguro|prote[cç][aã]o`)
 	// told is somebody who writes about a price they paid.
 	told      = regexp.MustCompile(`(?i)\b(?:paguei|pagou|pagamos|comprei|comprou|custou|consegui)\b[^$]{0,30}$`)
 	cardLabel = regexp.MustCompile(`(?i)^\s*(?:ou\s+)?(?:em\s+(?:até\s+)?\d+\s*x|\d+\s*x|no\s+cart[aã]o)`)
@@ -47,11 +51,13 @@ func addVisible(o *commerce.Offer, page []byte, sellerKnown bool) {
 		price := *o.ListPrice.Value
 		pix, card := false, false
 		for _, m := range mentions(all, price) {
-			pix = pix || pixLabel.MatchString(m.after) || labelledBefore(m.before)
+			pix = pix || pixLabel.MatchString(m.after) || pixBefore.MatchString(m.before)
 			card = card || cardLabel.MatchString(m.after)
-			// A plan that adds up to less than the price is for something
-			// else, such as an extended warranty. Each part may be rounded.
-			if p, ok := interestFree(m.after); ok && o.Installments.Value == nil && p.Total.AmountMinor+int64(p.Count) >= price.AmountMinor {
+			// A plan that adds up to less than the price, or to much more, is
+			// for something else. Each part may be rounded, and the price may
+			// be the one with the Pix discount.
+			if p, ok := interestFree(m.after); ok && o.Installments.Value == nil &&
+				p.Total.AmountMinor+int64(p.Count) >= price.AmountMinor && p.Total.AmountMinor/3 <= price.AmountMinor/2 {
 				o.Installments = commerce.Known(commerce.StatusVerified, p, textEvidenceID)
 				used = true
 			}
@@ -132,7 +138,7 @@ func mentions(text string, price commerce.Money) []mention {
 	first := -1
 	for _, at := range re.FindAllStringIndex(text, maxMentions) {
 		before, after := text[:at[0]], text[at[1]:]
-		if after != "" && isDigit(after[0]) || told.MatchString(before) {
+		if after != "" && isDigit(after[0]) || told.MatchString(before) || limit.MatchString(before) {
 			continue
 		}
 		if first < 0 {
@@ -146,24 +152,9 @@ func mentions(text string, price commerce.Money) []mention {
 	return out
 }
 
-// labelledBefore reports whether the text that ends in before calls the next
-// price the Pix one, as in "no Pix: R$ 90,00". In "R$ 90,00 no Pix R$ 100,00"
-// the label belongs to the price before it.
-func labelledBefore(before string) bool {
-	before = before[max(0, len(before)-120):]
-	m := pixBefore.FindStringSubmatch(before)
-	if m == nil {
-		return false
-	}
-	if at := anyPrice.FindAllStringIndex(before, -1); m[1] == "" && len(at) > 0 {
-		return !pixLabel.MatchString(before[at[len(at)-1][1]:])
-	}
-	return true
-}
-
 func interestFree(after string) (commerce.InstallmentPlan, bool) {
 	m := plan.FindStringSubmatch(after)
-	if m == nil {
+	if m == nil || other.MatchString(m[0]) {
 		return commerce.InstallmentPlan{}, false
 	}
 	n, _ := strconv.Atoi(m[1])

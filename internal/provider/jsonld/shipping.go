@@ -28,13 +28,13 @@ func shippingDetails(v any) []ldShipping {
 	var out []ldShipping
 	for _, x := range list(v) {
 		m, ok := x.(map[string]any)
-		if !ok || !allOfBrazil(m["shippingDestination"]) || m["doesNotShip"] == true || str(m["doesNotShip"]) == "true" ||
+		if !ok || !allOfBrazil(m["shippingDestination"]) || !ships(m["doesNotShip"]) ||
 			!onlyKeys(m, "shippingDestination", "shippingRate", "deliveryTime", "shippingLabel", "name", "shippingOrigin", "doesNotShip") ||
-			pickup.MatchString(str(m["shippingLabel"])+" "+str(m["name"])) {
+			!plain(m["shippingLabel"]) || !plain(m["name"]) {
 			continue
 		}
 		rate, ok := m["shippingRate"].(map[string]any)
-		if !ok || !onlyKeys(rate, "value", "currency", "name") {
+		if !ok || !onlyKeys(rate, "value", "currency", "name") || !plain(rate["name"]) {
 			continue
 		}
 		out = append(out, ldShipping{label: str(m["shippingLabel"]), rate: m2num(rate["value"]), currency: str(rate["currency"]), days: deliveryDays(m["deliveryTime"])})
@@ -42,8 +42,25 @@ func shippingDetails(v any) []ldShipping {
 	return out
 }
 
-// pickup is how shops name collecting the item there.
-var pickup = regexp.MustCompile(`(?i)\b(?:retir|pick-?\s?up|colet[ae]\b|balc[aã]o)`)
+// plainWords are those that say how something is delivered, and to all of
+// Brazil. Any other may be a condition, a region or a shop to collect it in.
+var plainWords = regexp.MustCompile(`(?i)^(?:(?:frete|entrega|envio|gr[aá]tis|gratuit[oa]|padr[aã]o|normal|express[oa]|econ[oô]mic[oa]|r[aá]pid[oa]|sedex|pac|correios|jadlog|loggi|total|azul|transportadora|via|por|para|em|a|o|todo|domic[ií]lio|brasil|brazil|nacional|free|shipping|delivery|standard|express|economy)(?:[\s,.:()/-]+|$))*$`)
+
+// plain reports whether a name, if there is one, has only plainWords.
+func plain(name any) bool {
+	return name == nil || plainWords.MatchString(strings.TrimSpace(str(name))) && !isObject(name)
+}
+
+func isObject(v any) bool {
+	_, ok := v.(string)
+	return !ok
+}
+
+// ships reads doesNotShip. What is not clearly "false" is taken for true.
+func ships(doesNot any) bool {
+	v := strings.ToLower(str(doesNot))
+	return doesNot == nil || doesNot == false || v == "false" || strings.HasSuffix(v, "schema.org/false")
+}
 
 // onlyKeys reports whether m has nothing but these keys: another one may say
 // for whom, or from what amount, the rest holds.
@@ -72,7 +89,7 @@ func allOfBrazil(v any) bool {
 		if !ok {
 			continue
 		}
-		if c := str(m["addressCountry"]); onlyKeys(m, "addressCountry", "name") && (strings.EqualFold(c, "BR") || strings.EqualFold(c, "BRA")) {
+		if c := str(m["addressCountry"]); onlyKeys(m, "addressCountry", "name") && plain(m["name"]) && (strings.EqualFold(c, "BR") || strings.EqualFold(c, "BRA")) {
 			return true
 		}
 	}
