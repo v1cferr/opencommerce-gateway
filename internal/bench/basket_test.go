@@ -30,7 +30,7 @@ func TestLoadRefusesBasketsThatCannotFail(t *testing.T) {
 		"a plan with a page that fills nothing":   {"            mercado-sul.example/p/ovos-brancos-12-unidades: 1\n", "            mercado-sul.example/p/ovos: 1\n"},
 		"a missing item that is not on the list":  {"missing: [ovos]", "missing: [pão]"},
 		"terms of a market that sells nothing":    {"mercado-leste.example: {delivery_fee", "mercado-oeste.example: {delivery_fee"},
-		"a missing item twice":                    {"missing: [ovos]", "missing: [ovos, ovos]"},
+		"a missing item twice":                    {"missing: [ovos]\n          buy: &noeggs\n            mercado-sul.example/p/leite-condensado-moca-lata-395g: 1\n", "missing: [ovos, ovos]\n          buy: &noeggs\n"},
 		"a plan with a sold out page":             {"title: Leite Condensado Moça Lata 395g,", "sold_out: true, title: Leite Condensado Moça Lata 395g,"},
 		"a plan in a store that is down":          {"        terms: &terms\n", "        down: [mercado-sul.example]\n        terms: &terms\n"},
 		"neither a plan nor why there is none":    {noPlanStep, ""},
