@@ -44,30 +44,30 @@ nix develop -c go run ./cmd/gateway
 
 ## Configuration
 
-| Variable                     | Default          | Notes                                                                                    |
-| ---------------------------- | ---------------- | ---------------------------------------------------------------------------------------- |
-| `OCG_DATABASE_URL`           | (required)       | `postgres://` URL; never logged                                                          |
-| `OCG_DATABASE_PASSWORD_FILE` | (unset)          | File holding the DB password; overrides the URL's password. Compose uses it              |
-| `OCG_HTTP_ADDR`              | `127.0.0.1:8080` | Must be loopback unless `OCG_ALLOW_NON_LOOPBACK=true`                                    |
-| `OCG_ALLOW_NON_LOOPBACK`     | `false`          | Deliberate exposure; there is no authentication yet                                      |
-| `OCG_MIGRATE_ON_START`       | `true`           | Applies embedded migrations at startup                                                   |
-| `OCG_LOMADEE_API_KEY_FILE`   | unset            | File with a Lomadee affiliate API key; enables the Lomadee provider                      |
-| `OCG_EGRESS_ALLOWED_DOMAINS` | unset            | Comma-separated domains `verify_offer` may read (subdomains included); unset disables it |
-| `OCG_DISCOVERY_STORES`       | unset            | Hosts whose sitemap is read to find products; each must be in the allowed domains        |
-| `OCG_DISCOVERY_DIR`          | unset            | Folder for the lists of pages; required with the stores                                  |
-| `OCG_MELHORENVIO_TOKEN_FILE` | unset            | File with a Melhor Envio token; enables `quote_shipping`                                 |
-| `OCG_MELHORENVIO_USER_AGENT` | unset            | Required with the token: application name and contact e-mail                             |
-| `OCG_MELHORENVIO_SANDBOX`    | `true`           | Use the sandbox API; set `false` for production                                          |
-| `OCG_API_TOKEN_FILE`         | unset            | Bearer token (32+ characters) required on `/v1` and `/mcp`                               |
-| `OCG_WATCH_INTERVAL`         | `6h`             | Base interval between checks of a watch (15m to 7 days); it adapts between this and 8x   |
-| `OCG_MAX_WATCHES`            | `100`            | Cap on active watches                                                                    |
-| `OCG_OBSERVATION_RETENTION`  | `4320h`          | Offer observations older than this are purged daily, except each offer's latest          |
-| `OCG_COUNTRY`                | `BR`             | Market for searches; only `BR` for now                                                   |
-| `OCG_LOCALE`                 | `pt-BR`          | `pt-BR` or `en-US`                                                                       |
-| `OCG_LOG_LEVEL`              | `info`           | `debug`, `info`, `warn`, `error`                                                         |
-| `OCG_SHUTDOWN_TIMEOUT`       | `15s`            | Drain time on SIGTERM, at most `5m`                                                      |
-| `OCG_INFERENCE_MODE`         | `mock`           | Only `mock` is accepted (V1C-141)                                                        |
-| `OCG_PAYMENTS_ENABLED`       | `false`          | `true` is refused                                                                        |
+| Variable                     | Default          | Notes                                                                                                  |
+| ---------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------ |
+| `OCG_DATABASE_URL`           | (required)       | `postgres://` URL; never logged                                                                        |
+| `OCG_DATABASE_PASSWORD_FILE` | (unset)          | File holding the DB password; overrides the URL's password. Compose uses it                            |
+| `OCG_HTTP_ADDR`              | `127.0.0.1:8080` | Must be loopback unless `OCG_ALLOW_NON_LOOPBACK=true`                                                  |
+| `OCG_ALLOW_NON_LOOPBACK`     | `false`          | Deliberate exposure; there is no authentication yet                                                    |
+| `OCG_MIGRATE_ON_START`       | `true`           | Applies embedded migrations at startup                                                                 |
+| `OCG_LOMADEE_API_KEY_FILE`   | unset            | File with a Lomadee affiliate API key; enables the Lomadee provider                                    |
+| `OCG_EGRESS_ALLOWED_DOMAINS` | unset            | Comma-separated domains `verify_offer` may read (subdomains included); unset disables it               |
+| `OCG_DISCOVERY_STORES`       | unset            | Hosts whose sitemap is read to find products; each must be in the allowed domains                      |
+| `OCG_DISCOVERY_DIR`          | unset            | Folder for the lists of pages; required with the stores                                                |
+| `OCG_MELHORENVIO_TOKEN_FILE` | unset            | File with a Melhor Envio token; enables `quote_shipping`                                               |
+| `OCG_MELHORENVIO_USER_AGENT` | unset            | Required with the token: application name and contact e-mail                                           |
+| `OCG_MELHORENVIO_SANDBOX`    | `true`           | Use the sandbox API; set `false` for production                                                        |
+| `OCG_API_TOKEN_FILE`         | unset            | Bearer token (32+ characters) required on `/v1` and `/mcp`                                             |
+| `OCG_WATCH_INTERVAL`         | `6h`             | Base interval between checks of a watch (15m to 7 days); it adapts between this and 8x                 |
+| `OCG_MAX_WATCHES`            | `100`            | Cap on active watches                                                                                  |
+| `OCG_OBSERVATION_RETENTION`  | `4320h`          | Offer observations older than this are purged daily, except each offer's latest                        |
+| `OCG_COUNTRY`                | `BR`             | Market for searches; only `BR` for now                                                                 |
+| `OCG_LOCALE`                 | `pt-BR`          | `pt-BR` or `en-US`                                                                                     |
+| `OCG_LOG_LEVEL`              | `info`           | `debug`, `info`, `warn`, `error`                                                                       |
+| `OCG_SHUTDOWN_TIMEOUT`       | `15s`            | Drain time on SIGTERM, at most `5m`                                                                    |
+| `OCG_INFERENCE_MODE`         | `mock`           | Only `mock` is accepted; `commercebench` has its own switch ([ADR 0020](adr/0020-inference-budget.md)) |
+| `OCG_PAYMENTS_ENABLED`       | `false`          | `true` is refused                                                                                      |
 
 Compose keeps the lists in its `discovery` volume. Anywhere else,
 `OCG_DISCOVERY_DIR` is required with `OCG_DISCOVERY_STORES`. The first list of a large store takes
@@ -101,6 +101,14 @@ go run ./cmd/commercebench run      # every ready case in invented stores, offli
 
 Runs with real stores are described in
 [CommerceBench-BR](research/COMMERCEBENCH-BR.md). They are never part of CI.
+
+One test calls the Anthropic API for real, for at most US$ 0.01. It is skipped
+unless all of this is set:
+
+```sh
+OCG_ANTHROPIC_API_KEY_FILE="$PWD/secrets/anthropic_api_key" OCG_INFERENCE_LEDGER=/full/path/to/ledger.jsonl \
+OCG_INFERENCE_LIVE_TEST="yes, spend up to 0.01 dollars" go test -run TestLive -v ./internal/inference/anthropic
+```
 
 ## Migrations
 

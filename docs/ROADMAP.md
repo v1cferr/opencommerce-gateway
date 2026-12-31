@@ -3,7 +3,8 @@
 "Built" means implemented on `main` and covered by automated tests with
 synthetic fixtures. "Live check pending" means that a part of it has
 not been tried against the real service: the Lomadee search and Melhor Envio
-shipping APIs need credentials from the maintainer.
+shipping APIs need credentials from the maintainer, and paid inference needs
+the maintainer to allow it.
 
 | Phase  | Deliverable                                                          | State                     |
 | ------ | -------------------------------------------------------------------- | ------------------------- |
@@ -13,7 +14,7 @@ shipping APIs need credentials from the maintainer.
 | P0     | Evidence-first extraction, matching and CEP verification             | Built, live check pending |
 | P0     | Read-only REST and MCP tools                                         | Built                     |
 | P0     | CommerceBench-BR pilot and reproducible evaluation                   | First case built          |
-| P0     | Optional Anthropic runtime, mocks/replay, budget safeguards          | Planned                   |
+| P0     | Optional Anthropic runtime, mocks/replay, budget safeguards          | Built, live check pending |
 | P1     | Durable monitoring, price history and alerts                         | Built                     |
 | P1     | BYOK/BYOA and authorized subscription integrations                   | Planned                   |
 | P1     | Self-hosted release, documentation and security hardening            | Planned                   |
