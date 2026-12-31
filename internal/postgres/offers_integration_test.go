@@ -1,0 +1,199 @@
+//go:build integration
+
+package postgres
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"reflect"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
+	"github.com/v1cferr/opencommerce-gateway/internal/provider"
+)
+
+func testStore(t *testing.T) *OfferStore {
+	t.Helper()
+	dsn := os.Getenv("OCG_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Fatal("OCG_TEST_DATABASE_URL is required for integration tests (see docs/DEVELOPMENT.md)")
+	}
+	ctx := context.Background()
+	pool, err := Open(ctx, dsn, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	if _, err := Migrate(ctx, pool, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	return NewOfferStore(pool)
+}
+
+func observed(id string, at time.Time, priceMinor int64, stock commerce.StockState) commerce.Offer {
+	m, _ := commerce.New(priceMinor, commerce.BRL)
+	alt, _ := commerce.New(priceMinor+100, commerce.BRL)
+	return commerce.Offer{
+		SchemaVersion: commerce.SchemaVersion, ID: id, VariantID: "gtin:7891234567895",
+		Merchant: commerce.Merchant{ID: "loja.example", Name: "Loja", Domain: "loja.example"},
+		URL:      "https://loja.example/p/1", ObservedAt: at,
+		ListPrice: commerce.Field[commerce.Money]{Status: commerce.StatusConflicting, Candidates: []commerce.Candidate[commerce.Money]{
+			{Value: m, Evidence: []string{"e1"}}, {Value: alt, Evidence: []string{"e2"}},
+		}},
+		PixPrice:     commerce.Known(commerce.StatusVerified, m, "e1"),
+		Installments: commerce.Unknown[commerce.InstallmentPlan](),
+		Stock:        commerce.Known(commerce.StatusVerified, stock, "e1"),
+		Evidence: []commerce.Evidence{
+			{ID: "e1", ProviderID: "lomadee", SourceURL: "https://loja.example/p/1", RetrievedAt: at, Method: commerce.MethodOfficialAPI},
+			{ID: "e2", ProviderID: "jsonld-verifier", SourceURL: "https://loja.example/p/1", RetrievedAt: at, Method: commerce.MethodJSONLD},
+		},
+	}
+}
+
+func TestOfferStore(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	id := fmt.Sprintf("test:%d", time.Now().UnixNano())
+	t0 := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Hour)
+
+	if _, err := s.LatestOffer(ctx, id); !errors.Is(err, provider.ErrNotFound) {
+		t.Fatalf("unknown offer: %v", err)
+	}
+	first := observed(id, t0, 34990, commerce.StockInStock)
+	if err := s.RecordOffers(ctx, []commerce.Offer{first}); err != nil {
+		t.Fatal(err)
+	}
+	if first.ListPrice.Candidates[0].Evidence == nil {
+		t.Fatal("recording mutated the caller's offer")
+	}
+	got, err := s.LatestOffer(ctx, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, first) {
+		t.Fatalf("round trip differs:\n got  %+v\n want %+v", got, first)
+	}
+
+	// Same substance, later: not a new row.
+	again := observed(id, t0.Add(10*time.Minute), 34990, commerce.StockInStock)
+	// Changed price: a new row, and the latest.
+	cheaper := observed(id, t0.Add(20*time.Minute), 32990, commerce.StockInStock)
+	if err := s.RecordOffers(ctx, []commerce.Offer{again}); err != nil {
+		t.Fatal(err)
+	}
+	// The unchanged offer was confirmed again, so it is that recent...
+	got, err = s.LatestOffer(ctx, id)
+	if err != nil || !reflect.DeepEqual(got, again) {
+		t.Fatalf("latest = %+v, %v; want the second observation", got, err)
+	}
+	// ...and an older observation arriving late does not undo that.
+	if err := s.RecordOffers(ctx, []commerce.Offer{first}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = s.LatestOffer(ctx, id); err != nil || !got.ObservedAt.Equal(again.ObservedAt) {
+		t.Fatalf("observed_at went back to %s, %v", got.ObservedAt, err)
+	}
+	if err := s.RecordOffers(ctx, []commerce.Offer{cheaper}); err != nil {
+		t.Fatal(err)
+	}
+	var rows int
+	if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM commerce.offer_observations WHERE offer_id = $1`, id).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 2 {
+		t.Errorf("rows = %d, want 2 (one per distinct price)", rows)
+	}
+	got, err = s.LatestOffer(ctx, id)
+	if err != nil || got.PixPrice.Value.AmountMinor != 32990 {
+		t.Errorf("latest = %+v, %v", got.PixPrice, err)
+	}
+	if _, err := s.pool.Exec(ctx, `DELETE FROM commerce.offer_observations WHERE offer_id = $1`, id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestOverlappingRecordings(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	prefix := fmt.Sprintf("overlap:%d:", time.Now().UnixNano())
+	t0 := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Hour)
+	t.Cleanup(func() {
+		_, _ = s.pool.Exec(ctx, `DELETE FROM commerce.offer_observations WHERE offer_id LIKE $1`, prefix+"%")
+	})
+	rows := func(id string) (n int) {
+		t.Helper()
+		if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM commerce.offer_observations WHERE offer_id = $1`, id).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	// Searches that overlap record the same offers, in any order.
+	const rounds, size = 10, 20
+	for round := range rounds {
+		at := t0.Add(time.Duration(round) * time.Minute)
+		var batch []commerce.Offer
+		for i := range size {
+			batch = append(batch, observed(fmt.Sprintf("%s%02d", prefix, i), at, 34990, commerce.StockInStock))
+		}
+		reversed := slices.Clone(batch)
+		slices.Reverse(reversed)
+		errs := make(chan error, 2)
+		for _, b := range [][]commerce.Offer{batch, reversed} {
+			go func() { errs <- s.RecordOffers(ctx, b) }()
+		}
+		if err := errors.Join(<-errs, <-errs); err != nil {
+			t.Fatalf("round %d: %v", round, err)
+		}
+	}
+	for i := range size {
+		if n := rows(fmt.Sprintf("%s%02d", prefix, i)); n != 1 {
+			t.Errorf("offer %d has %d rows, want 1", i, n)
+		}
+	}
+
+	// A late, different observation is history, once.
+	id := prefix + "00"
+	late := observed(id, t0.Add(-time.Hour), 39990, commerce.StockInStock)
+	for range 3 {
+		if err := s.RecordOffers(ctx, []commerce.Offer{late}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// One offer twice in a batch: the newest counts.
+	newer := observed(id, t0.Add(2*time.Hour), 34990, commerce.StockInStock)
+	older := observed(id, t0.Add(time.Hour), 31990, commerce.StockInStock)
+	if err := s.RecordOffers(ctx, []commerce.Offer{older, newer}); err != nil {
+		t.Fatal(err)
+	}
+	if n := rows(id); n != 2 {
+		t.Errorf("%d rows, want the current price and the late one", n)
+	}
+	if got, err := s.LatestOffer(ctx, id); err != nil || !got.ObservedAt.Equal(newer.ObservedAt) {
+		t.Errorf("latest = %s %v", got.ObservedAt, err)
+	}
+}
+
+// A provider may state a new value without a new time. The last one said wins.
+func TestChangeWithTheSameObservationTime(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	id := fmt.Sprintf("sametime:%d", time.Now().UnixNano())
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	t.Cleanup(func() {
+		_, _ = s.pool.Exec(ctx, `DELETE FROM commerce.offer_observations WHERE offer_id = $1`, id)
+	})
+	for _, minor := range []int64{10000, 20000, 10000} {
+		if err := s.RecordOffers(ctx, []commerce.Offer{observed(id, at, minor, commerce.StockInStock)}); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.LatestOffer(ctx, id); err != nil || got.PixPrice.Value.AmountMinor != minor {
+			t.Fatalf("latest = %+v %v, want %d", got.PixPrice.Value, err, minor)
+		}
+	}
+}

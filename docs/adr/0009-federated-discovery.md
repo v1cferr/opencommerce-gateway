@@ -41,6 +41,16 @@ affiliate sales, and large retailers refuse automated clients outright.
   error or a 429 on robots.txt also blocks the page, but only for five
   minutes, because it is a failure and not a rule. Redirect targets are checked
   against robots.txt before they are followed.
+- **AI-agent opt-outs apply to us.** The gateway fetches pages on a
+  person's behalf for an AI assistant, like `ChatGPT-User`, `Claude-User`
+  and `Perplexity-User`. When robots.txt names any of them in a group
+  that disallows the path, the gateway does not read the page, whatever
+  the rules for its own token. Opt-outs aimed only at training crawlers
+  (`GPTBot`, `ClaudeBot`) do not apply. Added after a live test: a large
+  Brazilian marketplace opts out exactly those agents.
+- **A redirect away from the page is final.** When the response comes
+  from another path and holds no product data (a bot check or login
+  wall), the lookup fails with a distinct error and is not retried.
 - **No automatic fallback.** Providers run only when their credentials
   are configured. With none, searches succeed with zero sources rather
   than reaching for an unconfigured, scraped or paid source.

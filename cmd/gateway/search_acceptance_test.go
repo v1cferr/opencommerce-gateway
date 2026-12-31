@@ -15,6 +15,7 @@ import (
 	"github.com/v1cferr/opencommerce-gateway/internal/httpapi"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider/lomadee"
+	"github.com/v1cferr/opencommerce-gateway/internal/service"
 )
 
 // TestBrazilianSearchCarriesProvenance is the V1C-139 acceptance check,
@@ -45,10 +46,10 @@ func TestBrazilianSearchCarriesProvenance(t *testing.T) {
 	}
 	logger := slog.New(slog.DiscardHandler)
 	router := federation.NewRouter(reg, provider.Region{Country: "BR", Locale: "pt-BR"}, logger)
-	h := httpapi.NewRouter(logger, pingOK{}, router)
+	h := httpapi.NewRouter(logger, pingOK{}, &service.Service{Searcher: router})
 
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/search?q=fone+de+ouvido+bluetooth", nil))
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://localhost/v1/search?q=fone+de+ouvido+bluetooth", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}

@@ -24,3 +24,21 @@ domains that allow automated access.
 
 Not planned without a demonstrated requirement: Kubernetes, NATS,
 OpenSearch, Redis-compatible caches and vector databases.
+
+## Amendment (2026-12-17): pages with several products
+
+A live test on real marketplace pages showed product pages that carry
+several products. The main product sits inside a `BuyAction`, the model
+is a `ProductGroup` with its variants, and the two can disagree on price
+and stock. The verifier now:
+
+- reads products inside `BuyAction`, `mainEntity` and `@graph`, and the
+  variants of a `ProductGroup`;
+- does not descend into related products or item lists;
+- picks the product the URL refers to, in order of strength:
+  1. the only product on the page;
+  2. a product or offer whose `url` is the page itself;
+  3. a SKU found in the path.
+- answers "ambiguous" instead of guessing when the deciding signal
+  matches several products;
+- treats a price of 0 as a placeholder, never as free.

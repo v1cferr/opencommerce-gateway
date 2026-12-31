@@ -1,0 +1,147 @@
+package postgres
+
+import (
+	"cmp"
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
+	"github.com/v1cferr/opencommerce-gateway/internal/provider"
+)
+
+// OfferStore keeps offer observations in commerce.offer_observations.
+type OfferStore struct{ pool *pgxpool.Pool }
+
+// NewOfferStore returns a store over pool.
+func NewOfferStore(pool *pgxpool.Pool) *OfferStore { return &OfferStore{pool: pool} }
+
+// A row is added only when the offer's substance changed; otherwise every
+// search would add one per offer. An unchanged offer refreshes its latest
+// row instead, so observed_at says when the values were last confirmed, and
+// recorded_at when they were first seen.
+const insertObservation = `
+WITH latest AS (
+    SELECT id, observed_at, substance FROM commerce.offer_observations
+    WHERE offer_id = $1 ORDER BY observed_at DESC, id DESC LIMIT 1
+), confirmed AS (
+    UPDATE commerce.offer_observations o SET observed_at = $2, document = $10
+    FROM latest
+    WHERE o.id = latest.id AND latest.substance = $9 AND o.observed_at < $2
+)
+INSERT INTO commerce.offer_observations
+    (offer_id, observed_at, merchant_domain, url, list_price_minor, pix_price_minor, currency, stock, substance, document)
+SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
+WHERE NOT EXISTS (SELECT 1 FROM latest WHERE latest.substance = $9)
+  AND NOT EXISTS ( -- an outdated observation, delivered again
+    SELECT 1 FROM commerce.offer_observations o, latest
+    WHERE o.offer_id = $1 AND o.observed_at = $2 AND o.substance = $9
+      AND latest.observed_at > $2)`
+
+// lockOffer makes concurrent recordings of one offer take turns, so each
+// sees the row the other wrote. The batch is one transaction: the lock is
+// held until it ends.
+const lockOffer = `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`
+
+// distinct returns the newest observation of each offer, sorted by ID.
+// Recordings that overlap then lock their offers in the same order and
+// cannot deadlock.
+func distinct(offers []commerce.Offer) []commerce.Offer {
+	out := slices.Clone(offers)
+	slices.SortStableFunc(out, func(a, b commerce.Offer) int {
+		return cmp.Or(strings.Compare(a.ID, b.ID), b.ObservedAt.Compare(a.ObservedAt))
+	})
+	return slices.CompactFunc(out, func(a, b commerce.Offer) bool { return a.ID == b.ID })
+}
+
+// RecordOffers appends one observation per changed offer and refreshes the
+// unchanged ones, in one batch.
+func (s *OfferStore) RecordOffers(ctx context.Context, offers []commerce.Offer) error {
+	b := &pgx.Batch{}
+	for _, o := range distinct(offers) {
+		doc, err := json.Marshal(o)
+		if err != nil {
+			return fmt.Errorf("postgres: encode offer: %w", err)
+		}
+		sub, err := substance(o)
+		if err != nil {
+			return err
+		}
+		list, listCur := money(o.ListPrice)
+		pix, pixCur := money(o.PixPrice)
+		cur := listCur
+		if cur == nil {
+			cur = pixCur
+		}
+		var stock *string
+		if o.Stock.Value != nil {
+			v := string(*o.Stock.Value)
+			stock = &v
+		}
+		b.Queue(lockOffer, o.ID)
+		b.Queue(insertObservation, o.ID, o.ObservedAt, o.Merchant.Domain, o.URL, list, pix, cur, stock, sub[:], doc)
+	}
+	if err := s.pool.SendBatch(ctx, b).Close(); err != nil {
+		return fmt.Errorf("postgres: record offers: %w", err)
+	}
+	return nil
+}
+
+// LatestOffer returns the newest observation of id.
+func (s *OfferStore) LatestOffer(ctx context.Context, id string) (commerce.Offer, error) {
+	var doc []byte
+	err := s.pool.QueryRow(ctx, `
+SELECT document FROM commerce.offer_observations
+WHERE offer_id = $1 ORDER BY observed_at DESC, id DESC LIMIT 1`, id).Scan(&doc)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return commerce.Offer{}, fmt.Errorf("%w: offer has not been observed", provider.ErrNotFound)
+	}
+	if err != nil {
+		return commerce.Offer{}, fmt.Errorf("postgres: latest offer: %w", err)
+	}
+	var o commerce.Offer
+	if err := json.Unmarshal(doc, &o); err != nil {
+		return commerce.Offer{}, fmt.Errorf("postgres: decode offer: %w", err)
+	}
+	return o, nil
+}
+
+// substance hashes what a buyer would notice changing. Evidence times and
+// the observation time are left out on purpose.
+func substance(o commerce.Offer) ([32]byte, error) {
+	b, err := json.Marshal(struct {
+		URL       string
+		List, Pix commerce.Field[commerce.Money]
+		Stock     commerce.Field[commerce.StockState]
+	}{o.URL, stripEvidence(o.ListPrice), stripEvidence(o.PixPrice), stripEvidence(o.Stock)})
+	if err != nil {
+		return [32]byte{}, fmt.Errorf("postgres: offer substance: %w", err)
+	}
+	return sha256.Sum256(b), nil
+}
+
+func stripEvidence[T any](f commerce.Field[T]) commerce.Field[T] {
+	f.Evidence = nil
+	// A copy: the candidates slice is shared with the caller's offer.
+	cs := make([]commerce.Candidate[T], len(f.Candidates))
+	for i, c := range f.Candidates {
+		cs[i] = commerce.Candidate[T]{Value: c.Value}
+	}
+	f.Candidates = cs
+	return f
+}
+
+func money(f commerce.Field[commerce.Money]) (*int64, *string) {
+	if f.Value == nil {
+		return nil, nil
+	}
+	c := string(f.Value.Currency)
+	return &f.Value.AmountMinor, &c
+}

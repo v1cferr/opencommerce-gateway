@@ -9,6 +9,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Settings exported in the caller's shell must not reach the test: it would
+# call live providers with real keys.
+for v in ${!OCG_@}; do unset "$v"; done
+
 project="ocg-smoke-$$"
 OCG_SECRETS_DIR="$(mktemp -d)" # mktemp makes it 0700
 export OCG_SECRETS_DIR
@@ -49,6 +53,21 @@ expect() {
   echo "ok: GET $1"
 }
 
+# mcp JSON: send one MCP request; the answer is printed.
+mcp() {
+  curl -fsS --max-time 10 "$base/mcp" -H 'Content-Type: application/json' \
+    -H 'Accept: application/json, text/event-stream' -d "$1" || fail "POST /mcp"
+}
+
+# refused WHAT CURL_ARGS...: the request must be answered with 403.
+refused() {
+  local what="$1" code
+  shift
+  code="$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "$@")"
+  [ "$code" = 403 ] || fail "$what was answered with $code, not 403"
+  echo "ok: $what refused"
+}
+
 find_base() { base="http://$(compose port gateway 8080)"; }
 
 if [ -n "${SMOKE_IMAGE_VERSION:-}" ]; then
@@ -59,6 +78,21 @@ fi
 find_base
 expect /healthz '"status":"ok"'
 expect /readyz '"database":"up"'
+
+# No provider is configured, so a search is valid and empty.
+expect '/v1/search?q=fone' '"offers":[]'
+answer="$(mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}')"
+[[ "$answer" == *'"opencommerce-gateway"'* ]] || fail "MCP initialize answered: $answer"
+answer="$(mcp '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search_products","arguments":{"query":"fone"}}}')"
+[[ "$answer" == *'"structuredContent"'* && "$answer" != *'"isError":true'* ]] || fail "MCP search answered: $answer"
+echo "ok: MCP initialize and search_products"
+
+# Web pages must not reach the API. Only the real container shows this:
+# there, every connection comes from the bridge network.
+for path in '/v1/search?q=fone' /mcp; do
+  refused "a rebound name on $path" -H 'Host: evil.example' "$base$path"
+  refused "another site on $path" -H 'Sec-Fetch-Site: cross-site' "$base$path"
+done
 
 # A second start must cope with a database that is already migrated.
 compose restart gateway >/dev/null 2>&1
