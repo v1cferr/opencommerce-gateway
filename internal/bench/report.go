@@ -68,7 +68,9 @@ func Report(w io.Writer, c Case, r Result) error {
 			continue
 		}
 		p("  %s", q.Name)
-		p("    P@1 %.2f  P@5 %.2f  R@5 %.2f  nDCG@5 %.2f over %d answers; entity F1 %.2f", m.PrecisionAt1.Value, m.PrecisionAt5.Value, m.RecallAt5.Value, m.NDCGAt5.Value, m.PrecisionAt1.N, m.EntityF1)
+		if m.PrecisionAt1.N > 0 {
+			p("    P@1 %.2f  P@5 %.2f  R@5 %.2f  nDCG@5 %.2f over %d answers; entity F1 %.2f", m.PrecisionAt1.Value, m.PrecisionAt5.Value, m.RecallAt5.Value, m.NDCGAt5.Value, m.PrecisionAt1.N, m.EntityF1)
+		}
 		p("    right: price %d/%d, stock %d/%d, shipping %d/%d, total %d/%d, instalments %d/%d, said nothing when it should %d/%d",
 			m.Price.Right, m.Price.Of, m.Stock.Right, m.Stock.Of, m.Shipping.Right, m.Shipping.Of, m.Total.Right, m.Total.Of,
 			m.Instalments.Right, m.Instalments.Of, m.Abstained.Right, m.Abstained.Of)

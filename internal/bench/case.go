@@ -11,6 +11,7 @@ import (
 	"os"
 	"regexp"
 	"slices"
+	"strings"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
 	"github.com/v1cferr/opencommerce-gateway/internal/config"
@@ -123,6 +124,11 @@ func (s Scenario) Hosts() []string {
 }
 
 // Config is a gateway that discovers products in hosts and has no credentials.
+// Stores redirect between their address with and without "www.".
 func Config(hosts []string, dir string) config.Config {
-	return config.Config{EgressAllowedDomains: hosts, DiscoveryStores: hosts, DiscoveryDir: dir, Country: "BR", Locale: "pt-BR"}
+	domains := make([]string, len(hosts))
+	for i, h := range hosts {
+		domains[i] = strings.TrimPrefix(h, "www.")
+	}
+	return config.Config{EgressAllowedDomains: domains, DiscoveryStores: hosts, DiscoveryDir: dir, Country: "BR", Locale: "pt-BR"}
 }
