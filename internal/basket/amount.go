@@ -34,8 +34,9 @@ func (a Amount) String() string { return strconv.FormatInt(a.N, 10) + " " + stri
 const maxAmount = 1_000_000
 
 const (
-	number   = `(\d+(?:[.,]\d+)?)`
-	measures = `(kg|quilos?|kilos?|gramas?|grs?|g|ml|litros?|lts?|l)`
+	number     = `(\d+(?:[.,]\d+)?)`
+	containers = `(?:latas?|lts|caixas?|caixinhas?|cxs?|garrafas?|pacotes?|pcts?|potes?|sach[eê]s?|frascos?|bandejas?)`
+	measures   = `(kg|quilos?|kilos?|gramas?|grs?|g|ml|litros?|lts?|l)`
 )
 
 var (
@@ -45,7 +46,10 @@ var (
 	dozens  = regexp.MustCompile(`(?:\b(\d+|uma|meia) ?)?d[uú]zias?`)
 	// bundles hold a number of packs that the title may state in any way.
 	bundles = regexp.MustCompile(`\b(?:kit|combo|pack|fardo|leve ?(?:mais|\d+)|pague|gr[aá]tis|b[oô]nus|display)\b`)
-	whole   = regexp.MustCompile(`^(?:` + number + ` ?` + measures + `|(\d+) ?un|(?:(?:\d+|uma|meia) )?d[uú]zias?)$`)
+	// packed is a number of packs next to a measure, but not in a form that
+	// says what the measure is of: one pack or all of them.
+	packed = regexp.MustCompile(`\b(?:(\d+) ?(?:x|` + containers + `)|(?:x|com|c/|cxs?|` + containers + `)(?: ?(?:com|c/|de|x))? ?(\d+))\b`)
+	whole  = regexp.MustCompile(`^(?:` + number + ` ?` + measures + `|(\d+) ?un|(?:(?:\d+|uma|meia) )?d[uú]zias?)$`)
 )
 
 // SizeOf reads how much is in a pack from its title. Titles that state more
@@ -75,6 +79,7 @@ func SizeOf(title string) (Amount, bool) {
 		a, ok := measure(m[1], m[2])
 		add(&measured, a, ok)
 	}
+	rest := single.ReplaceAllString(s, " ")
 	for _, m := range pieces.FindAllStringSubmatch(s, -1) {
 		n, err := strconv.ParseInt(m[1], 10, 32)
 		add(&counted, Amount{n, Piece}, err == nil && n > 0 && n <= maxAmount)
@@ -104,6 +109,11 @@ func SizeOf(title string) (Amount, bool) {
 	case len(measured) == 0:
 		return one(counted)
 	case len(counted) == 0 || len(counted) == 1 && counted[0].N == 1:
+		for _, m := range packed.FindAllStringSubmatch(rest, -1) {
+			if m[1]+m[2] != "1" {
+				return Amount{}, false
+			}
+		}
 		return one(measured)
 	}
 	return Amount{}, false

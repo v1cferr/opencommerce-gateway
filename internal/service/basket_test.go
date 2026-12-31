@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -25,7 +26,7 @@ func (t marketTerms) Terms(_ context.Context, market string, _ commerce.CEP) (ba
 func deliveredFree(markets ...string) marketTerms {
 	zero, t := brl(0), marketTerms{}
 	for _, m := range markets {
-		t[m] = basket.Terms{DeliveryFee: &zero}
+		t[m] = basket.Terms{DeliveryFee: &zero, ServiceFee: &zero}
 	}
 	return t
 }
@@ -33,6 +34,7 @@ func deliveredFree(markets ...string) marketTerms {
 func TestWhatFillsANeed(t *testing.T) {
 	cream := BasketWant{Query: "creme de leite", Packaging: "lata", Amount: "300 g"}
 	sugar := BasketWant{Query: "açúcar", Not: []string{"mascavo", "confeiteiro"}, Amount: "100 g"}
+	fresh := BasketWant{Query: "creme de leite", Not: []string{"leite condensado", "soro"}, Amount: "300 g"}
 	eggs := BasketWant{Query: "ovos", Amount: "3 un"}
 	for _, tc := range []struct {
 		want  BasketWant
@@ -47,6 +49,10 @@ func TestWhatFillsANeed(t *testing.T) {
 		{cream, "Leite Condensado Aurora Lata 395g", resolve.Different},
 		{cream, "Creme de Leite Aurora Lata", resolve.Unclear}, // how much?
 		{cream, "Molho Branco com Creme de Leite Lata 300g", resolve.Unclear},
+		{cream, "Creme de Leite Aurora Lata 300g Caixinha", resolve.Unclear}, // it states two
+		{fresh, "Creme de Leite Aurora 300g", resolve.Same},                  // "leite" alone is not what was excluded
+		{fresh, "Creme de Leite com Leite Condensado 300g", resolve.Different},
+		{fresh, "Creme de Leite com Soro 300g", resolve.Different},
 		{sugar, "Açúcar Refinado Serra 1kg", resolve.Same},
 		{sugar, "Açúcar Mascavo Serra 1kg", resolve.Different},
 		{sugar, "Biscoito Zero Açúcar 100g", resolve.Unclear},
@@ -133,6 +139,7 @@ func TestBasketInputIsChecked(t *testing.T) {
 		"no name":    func(in *BasketInput) { in.Needs[0].Name = "" },
 		"twice":      func(in *BasketInput) { in.Needs[1].Name = in.Needs[0].Name },
 		"amount":     func(in *BasketInput) { in.Needs[0].Amount = "some" },
+		"too much":   func(in *BasketInput) { in.Needs[0].Amount = "200 kg" },
 		"packaging":  func(in *BasketInput) { in.Needs[0].Packaging = "nice" },
 		"substitute": func(in *BasketInput) { in.Needs[0].Substitutes[0].Why = "" },
 		"markets":    func(in *BasketInput) { in.MaxMarkets = basket.MaxMarkets + 1 },
@@ -144,6 +151,81 @@ func TestBasketInputIsChecked(t *testing.T) {
 		if _, err := s.PlanBasket(context.Background(), in); !errors.Is(err, ErrInvalidInput) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// One odd offer does not spoil the list, and is not hidden.
+func TestOddOffersAreToCheck(t *testing.T) {
+	dollars := jar("c.example", "Leite Integral Serra 1L", 500, commerce.StatusVerified)
+	dollars.ListPrice.Value.Currency = "USD"
+	s, _ := svc(
+		jar("a.example", "Leite Integral Vale 1L", 500, commerce.StatusVerified),
+		jar("b.example", "Leite Integral Lume 1L", 0, commerce.StatusVerified),
+		dollars,
+	)
+	s.Terms = deliveredFree("a.example", "b.example", "c.example")
+	in := list()
+	in.Needs = in.Needs[1:]
+	out, err := s.PlanBasket(context.Background(), in)
+	if err != nil || out.Best == nil || *out.Best.Total != brl(1000) {
+		t.Fatalf("%+v, %v", out.Best, err)
+	}
+	if len(out.ToCheck) != 2 {
+		t.Errorf("%+v", out.ToCheck)
+	}
+}
+
+func TestAPixPriceInAPlanIsSaid(t *testing.T) {
+	o := jar("a.example", "Leite Integral Vale 1L", 1000, commerce.StatusVerified)
+	in := list()
+	in.Needs = in.Needs[1:]
+	plan := func() BasketOutput {
+		s, _ := svc(o)
+		s.Terms = deliveredFree("a.example")
+		out, err := s.PlanBasket(context.Background(), in)
+		if err != nil || out.Best == nil {
+			t.Fatalf("%+v, %v", out.Best, err)
+		}
+		return out
+	}
+	if out := plan(); slices.Contains(out.Caveats, CaveatPix) || out.Best.Orders[0].Lines[0].Picks[0].PriceKind != "list" {
+		t.Errorf("%q, %+v", out.Caveats, out.Best)
+	}
+	pix := brl(700)
+	o.PixPrice = commerce.Field[commerce.Money]{Status: commerce.StatusVerified, Value: &pix}
+	if out := plan(); !slices.Contains(out.Caveats, CaveatPix) || out.Best.Orders[0].Lines[0].Picks[0].PriceKind != "pix" || *out.Best.Total != brl(1400) {
+		t.Errorf("%q, %+v", out.Caveats, out.Best)
+	}
+}
+
+func TestAPlanThatIsNotTheBestIsSaid(t *testing.T) {
+	var jars []commerce.Offer
+	for k := range 40 {
+		o := jar("a.example", fmt.Sprintf("Leite Integral Vale %dml", 31+k), int64(100+k*k*7), commerce.StatusVerified)
+		o.ID = fmt.Sprint("milk", k)
+		o.VariantID, o.URL = "lomadee:"+o.ID, "https://a.example/p/"+o.ID
+		jars = append(jars, o)
+	}
+	s, _ := svc(jars...)
+	zero, fee, from := brl(0), brl(90000), brl(90000)
+	s.Terms = marketTerms{"a.example": {DeliveryFee: &fee, ServiceFee: &zero, FreeDeliveryFrom: &from}}
+	in := list()
+	in.Needs = in.Needs[1:]
+	out, err := s.PlanBasket(context.Background(), in)
+	if err != nil || out.Best == nil || !slices.Contains(out.Caveats, CaveatLimited) {
+		t.Errorf("%+v, %q, %v", out.Best, out.Caveats, err)
+	}
+}
+
+func TestAServiceFeeThatIsNotKnown(t *testing.T) {
+	s, _ := svc(jar("a.example", "Leite Integral Vale 1L", 500, commerce.StatusVerified))
+	zero := brl(0)
+	s.Terms = marketTerms{"a.example": {DeliveryFee: &zero}}
+	in := list()
+	in.Needs = in.Needs[1:]
+	out, err := s.PlanBasket(context.Background(), in)
+	if err != nil || out.Best != nil || !slices.Contains(out.Caveats, CaveatTerms) {
+		t.Errorf("%+v, %v", out, err)
 	}
 }
 

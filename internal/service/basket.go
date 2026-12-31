@@ -17,8 +17,10 @@ const Approval = "This is a plan. Nothing was bought, reserved or put in a cart.
 
 // Caveats of a plan.
 const (
-	CaveatTerms      = "The delivery fee of some markets is not known, so they have no total and are not compared by price."
+	CaveatTerms      = "The delivery or service fee of some markets is not known, so they have no total and are not compared by price."
 	CaveatSubstitute = "Some plans have something that was not asked for: see substitute in the lines. Use them only if the person agrees."
+	CaveatPix        = "Some prices are only for who pays with Pix: see price_kind."
+	CaveatLimited    = "There were too many packs to try every combination. Others may cost less, or reach a minimum order."
 	CaveatQuantity   = "Shops say that an item is available, not how many of it there are."
 	maxBasketChecks  = 5 // for each need
 )
@@ -50,7 +52,8 @@ type BasketWant struct {
 	Query string `json:"query"`
 	// Packaging is the one that is wanted, when it matters, such as "lata".
 	Packaging string `json:"packaging,omitempty"`
-	// Not are words of other products that the query would also find.
+	// Not are words of other products that the query would also find. Several
+	// words in one entry have to follow each other in the title.
 	Not    []string `json:"not,omitempty"`
 	Amount string   `json:"amount"` // such as "395 g", "1.5 l" or "3 un"
 }
@@ -110,6 +113,9 @@ func (w BasketWant) check() (basket.Amount, error) {
 	if err != nil {
 		return a, invalid("%v", err)
 	}
+	if a.N > basket.MaxWant {
+		return a, invalid("%s is more than a list can have of one thing", w.Amount)
+	}
 	if w.Packaging != "" && packaging(w.Packaging) == "" {
 		return a, invalid("packaging %q is not known", w.Packaging)
 	}
@@ -135,7 +141,7 @@ func (w BasketWant) named(title string) (resolve.Sameness, string) {
 	in := words(title)
 	if titleRelevance(w.Query, &commerce.Field[string]{Status: commerce.StatusVerified, Value: &title}) != relevanceMatch ||
 		slices.ContainsFunc(w.Not, func(n string) bool {
-			return slices.ContainsFunc(words(n), func(x string) bool { return slices.Contains(in, x) })
+			return follows(in, words(n))
 		}) {
 		return resolve.Different, ""
 	}
@@ -146,7 +152,9 @@ func (w BasketWant) named(title string) (resolve.Sameness, string) {
 			found, other = found || p == want, other || p != "" && p != want
 		}
 		switch {
-		case !found && other:
+		case found && other:
+			return resolve.Unclear, "the title states more than one packaging"
+		case other:
 			return resolve.Different, ""
 		case !found:
 			return resolve.Unclear, "the title does not say whether it comes in: " + w.Packaging
@@ -156,6 +164,16 @@ func (w BasketWant) named(title string) (resolve.Sameness, string) {
 		return resolve.Unclear, "the title starts with something else, so it may only contain the product"
 	}
 	return resolve.Same, ""
+}
+
+// follows says whether part is somewhere in all, in the same order.
+func follows(all, part []string) bool {
+	for i := range len(all) - len(part) + 1 {
+		if len(part) > 0 && slices.Equal(all[i:i+len(part)], part) {
+			return true
+		}
+	}
+	return false
 }
 
 // fit says whether a title is what is wanted, how much is in it, and what is
@@ -238,7 +256,8 @@ func (s *Service) PlanBasket(ctx context.Context, in BasketInput) (BasketOutput,
 					continue
 				}
 				fit, size, reason := w.fit(*o.Title.Value, said[*o.Title.Value])
-				price, _, priced := bestConfirmedPrice(o)
+				price, kind, priced := bestConfirmedPrice(o)
+				x := basket.Option{Need: i, Market: o.Merchant.Domain, ID: o.ID, Want: want, Size: size, Price: price, PriceKind: kind, Substitute: w.Why}
 				switch {
 				case fit == resolve.Different:
 					continue
@@ -247,9 +266,11 @@ func (s *Service) PlanBasket(ctx context.Context, in BasketInput) (BasketOutput,
 					reason = "the price is not confirmed"
 				case !inStock(o):
 					reason = "the stock is not confirmed"
+				case !x.Valid():
+					reason = "its price or its market cannot be right"
 				default:
 					found[o.ID] = o
-					options = append(options, basket.Option{Need: i, Market: o.Merchant.Domain, ID: o.ID, Want: want, Size: size, Price: price, Substitute: w.Why})
+					options = append(options, x)
 					continue
 				}
 				if j == 0 {
@@ -281,16 +302,19 @@ func (s *Service) PlanBasket(ctx context.Context, in BasketInput) (BasketOutput,
 		if err != nil {
 			t = basket.Terms{}
 		}
-		if t.DeliveryFee == nil {
+		if t.DeliveryFee == nil || t.ServiceFee == nil {
 			out.caveat(CaveatTerms)
 		}
 		fees[o.Market] = t
 	}
-	res, err := basket.Optimize(basket.Request{Needs: len(in.Needs), Options: options, Terms: fees, MaxMarkets: in.MaxMarkets, Now: s.now()})
+	res, err := basket.Optimize(ctx, basket.Request{Needs: len(in.Needs), Options: options, Terms: fees, MaxMarkets: in.MaxMarkets, Now: s.now()})
 	if err != nil {
 		return out, err
 	}
 	out.Best, out.Markets = res.Best, res.Markets
+	if res.Limited {
+		out.caveat(CaveatLimited)
+	}
 	plans := slices.Clone(res.Markets)
 	if res.Best != nil {
 		plans = append(plans, *res.Best)
@@ -303,6 +327,9 @@ func (s *Service) PlanBasket(ctx context.Context, in BasketInput) (BasketOutput,
 			for _, l := range o.Lines {
 				for _, x := range l.Picks {
 					out.Offers[x.ID] = found[x.ID]
+					if x.PriceKind == "pix" {
+						out.caveat(CaveatPix)
+					}
 				}
 			}
 		}
