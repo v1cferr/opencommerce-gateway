@@ -22,13 +22,24 @@ import (
 func refuseRebinding(allowed []string) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if !hostAllowed(r.Host, allowed) {
+			// A proxy may replace Host with this machine's address, and
+			// then only Origin still has the name the browser used.
+			if !hostAllowed(r.Host, allowed) || !originAllowed(r, allowed) {
 				writeJSON(w, http.StatusForbidden, apiError{"unknown Host; add it to OCG_ALLOWED_HOSTS if it is yours"})
 				return
 			}
 			next.ServeHTTP(w, r)
 		})
 	}
+}
+
+func originAllowed(r *http.Request, allowed []string) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return true
+	}
+	u, err := url.Parse(origin)
+	return err == nil && hostAllowed(u.Host, allowed)
 }
 
 func hostAllowed(host string, allowed []string) bool {

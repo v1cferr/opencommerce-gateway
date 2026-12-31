@@ -65,7 +65,7 @@ func TestOtherSitesCannotUseTheAPI(t *testing.T) {
 		}
 		return m
 	}
-	h, hits := localRouter()
+	h, hits := localRouter(WithAllowedHosts([]string{"gw.example"}))
 	cases := []struct {
 		name, method, path string
 		header             map[string]string
@@ -82,6 +82,7 @@ func TestOtherSitesCannotUseTheAPI(t *testing.T) {
 		{"sandboxed frame", http.MethodGet, "/v1/search?q=x", with("Origin", "null"), http.StatusForbidden},
 		{"same origin", http.MethodGet, "/v1/search?q=x", with("Origin", "http://localhost:8080"), http.StatusOK},
 		{"proxy that rewrites Host", http.MethodGet, "/v1/search?q=x", with("Sec-Fetch-Site", "same-origin", "Origin", "https://gw.example"), http.StatusOK},
+		{"rebound name behind that proxy", http.MethodPost, "/v1/shipping/quote", with("Sec-Fetch-Site", "same-origin", "Origin", "http://evil.example"), http.StatusForbidden},
 		{"typed address", http.MethodGet, "/v1/search?q=x", map[string]string{"Sec-Fetch-Site": "none"}, http.StatusOK},
 		{"command line", http.MethodPost, "/v1/shipping/quote", jsonBody, http.StatusNotImplemented}, // reached the service
 	}
