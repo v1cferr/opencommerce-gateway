@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=../schema/v1/case.schema.json
+schema_version: commercebench/v1
+id: OCB-BR-HW-008
+version: 1
+status: backlog
+domain: goods
+category: computers
+title: Low-power server for a home lab
+request: Quero um servidor de baixo consumo para o meu homelab.
+open_questions:
+  - "What is the budget, and what will run on it?"
+  - "Which source states the power it draws at idle?"

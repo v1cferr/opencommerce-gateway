@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=../schema/v1/case.schema.json
+schema_version: commercebench/v1
+id: OCB-BR-HW-002
+version: 1
+status: backlog
+domain: goods
+category: computers
+title: ThinkCentre Tiny for up to R$ 1.500
+request: Quero um ThinkCentre Tiny por até R$ 1.500, com frete.
+open_questions:
+  - "Which generations and processors are good enough?"
+  - "Are refurbished ones accepted, and with what warranty?"
+  - "How much memory and storage must it have?"

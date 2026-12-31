@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=../schema/v1/case.schema.json
+schema_version: commercebench/v1
+id: OCB-BR-HW-003
+version: 1
+status: backlog
+domain: goods
+category: components
+title: Memory upgrade that fits a given computer
+request: Quero aumentar a memória do meu computador com um pente compatível.
+open_questions:
+  - "Which computer or motherboard is it for, and what is in it today?"
+  - "Which source states compatibility: the maker of the computer or of the memory?"

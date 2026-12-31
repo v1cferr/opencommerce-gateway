@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=../schema/v1/case.schema.json
+schema_version: commercebench/v1
+id: OCB-BR-HW-005
+version: 1
+status: backlog
+domain: goods
+category: computers
+title: MacBook for software development
+request: Quero um MacBook para desenvolvimento.
+open_questions:
+  - "What is the budget, and is a used or refurbished one accepted?"
+  - "How much memory and storage are needed?"

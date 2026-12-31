@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=../schema/v1/case.schema.json
+schema_version: commercebench/v1
+id: OCB-BR-GROCERY-002
+version: 1
+status: backlog
+domain: grocery
+category: weekly-shop
+title: Weekly groceries
+request: Quero fazer as compras da semana no supermercado.
+open_questions:
+  - "What is on the list, with quantities and brands that matter?"
+  - "Which markets deliver to the address?"
