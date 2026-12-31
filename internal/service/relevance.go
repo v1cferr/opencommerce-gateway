@@ -8,6 +8,7 @@ import (
 	"unicode"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
+	"github.com/v1cferr/opencommerce-gateway/internal/provider/sitemap"
 )
 
 // relevance says how well an offer's title answers the query. Providers
@@ -313,4 +314,16 @@ func words(s string) []string {
 		}
 	}
 	return ws
+}
+
+// AddressFit compares a query with the words of a page's address, which is
+// all that is known of a product before its page is read.
+func AddressFit(query, address string) sitemap.Fit {
+	switch titleRelevance(query, &commerce.Field[string]{Status: commerce.StatusInferred, Value: &address}) {
+	case relevanceMatch:
+		return sitemap.Fits
+	case relevanceSilent:
+		return sitemap.Maybe
+	}
+	return sitemap.Other
 }

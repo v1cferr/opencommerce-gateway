@@ -58,6 +58,7 @@ type Region struct {
 // information to that destination.
 type SearchQuery struct {
 	Text   string
+	MPN    string // manufacturer part number, when the person gave one
 	Region Region
 	CEP    commerce.CEP
 	Limit  int

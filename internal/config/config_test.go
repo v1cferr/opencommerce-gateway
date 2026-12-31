@@ -237,3 +237,32 @@ func TestMonitoringSettings(t *testing.T) {
 		delete(env, k)
 	}
 }
+
+func TestDiscoveryStores(t *testing.T) {
+	ok := map[string]string{
+		"OCG_DATABASE_URL": testDSN, "OCG_EGRESS_ALLOWED_DOMAINS": "loja.com.br,outra.com.br",
+		"OCG_DISCOVERY_STORES": "www.Loja.com.br, outra.com.br,www.loja.com.br", "OCG_DISCOVERY_DIR": "/tmp/x",
+	}
+	cfg, err := Load(env(ok))
+	if err != nil || strings.Join(cfg.DiscoveryStores, " ") != "www.loja.com.br outra.com.br" {
+		t.Fatalf("stores = %q, %v", cfg.DiscoveryStores, err)
+	}
+	many := make([]string, maxDiscoveryStores+1)
+	for i := range many {
+		many[i] = fmt.Sprintf("l%d.loja.com.br", i)
+	}
+	for key, bad := range map[string]string{
+		"OCG_EGRESS_ALLOWED_DOMAINS": "outra.com.br", // www.loja.com.br is not covered
+		"OCG_DISCOVERY_DIR":          "",
+		"OCG_DISCOVERY_STORES":       strings.Join(many, ","),
+	} {
+		kv := map[string]string{}
+		for k, v := range ok {
+			kv[k] = v
+		}
+		kv[key] = bad
+		if _, err := Load(env(kv)); err == nil || !strings.Contains(err.Error(), "OCG_DISCOVERY") {
+			t.Errorf("%s = %.40q: %v", key, bad, err)
+		}
+	}
+}

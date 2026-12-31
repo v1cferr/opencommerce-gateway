@@ -58,9 +58,15 @@ services:
       OCG_API_TOKEN_FILE: ${OCG_API_TOKEN_FILE:+/run/secrets/ocg_api_token}
       OCG_ALLOWED_HOSTS: ${OCG_ALLOWED_HOSTS:-}
       OCG_EGRESS_ALLOWED_DOMAINS: ${OCG_EGRESS_ALLOWED_DOMAINS:-}
+      # Hosts whose sitemap is read to find products, and where their page
+      # lists are kept.
+      OCG_DISCOVERY_STORES: ${OCG_DISCOVERY_STORES:-}
+      OCG_DISCOVERY_DIR: /var/lib/opencommerce/discovery
       OCG_WATCH_INTERVAL: ${OCG_WATCH_INTERVAL:-}
       OCG_MAX_WATCHES: ${OCG_MAX_WATCHES:-}
       OCG_OBSERVATION_RETENTION: ${OCG_OBSERVATION_RETENTION:-}
+    volumes:
+      - discovery:/var/lib/opencommerce
     secrets: [ocg_db_password, ocg_lomadee_api_key, ocg_melhorenvio_token, ocg_api_token]
     ports:
       - "127.0.0.1:${OCG_HTTP_PORT:-8080}:8080"
@@ -77,6 +83,7 @@ services:
 
 volumes:
   pgdata:
+  discovery:
 
 # Git-ignored files created during setup (docs/DEVELOPMENT.md); mounted
 # read-only under /run/secrets.

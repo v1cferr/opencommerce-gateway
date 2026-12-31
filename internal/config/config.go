@@ -10,6 +10,7 @@ import (
 	"net/netip"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -50,6 +51,12 @@ type Config struct {
 	// EgressAllowedDomains enables verify_offer for these registrable
 	// domains (subdomains included). Empty disables page reads entirely.
 	EgressAllowedDomains []string
+
+	// DiscoveryStores are hosts whose sitemap is read to find products.
+	// Each must be covered by EgressAllowedDomains. Their page lists are
+	// kept in DiscoveryDir.
+	DiscoveryStores []string
+	DiscoveryDir    string
 
 	// MelhorEnvioToken enables quote_shipping. The API requires a
 	// User-Agent naming the application and a contact e-mail.
@@ -158,6 +165,13 @@ func load(getenv func(string) string, needDB bool) (Config, error) {
 		}
 	}
 
+	for _, h := range strings.Split(get("OCG_DISCOVERY_STORES", ""), ",") {
+		if h = strings.ToLower(strings.TrimSpace(h)); h != "" && !slices.Contains(cfg.DiscoveryStores, h) {
+			cfg.DiscoveryStores = append(cfg.DiscoveryStores, h)
+		}
+	}
+	cfg.DiscoveryDir = get("OCG_DISCOVERY_DIR", "")
+
 	for _, h := range strings.Split(get("OCG_ALLOWED_HOSTS", ""), ",") {
 		if h = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(h)), "."); h != "" {
 			cfg.AllowedHosts = append(cfg.AllowedHosts, h)
@@ -219,6 +233,9 @@ func readSecretFile(path string) (Secret, error) {
 	return Secret(v), nil
 }
 
+// maxDiscoveryStores bounds how many stores one search may ask.
+const maxDiscoveryStores = 30
+
 var domainRe = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
 
 func (c Config) validate(needDB bool) []error {
@@ -232,6 +249,17 @@ func (c Config) validate(needDB bool) []error {
 		if !domainRe.MatchString(d) {
 			errs = append(errs, fmt.Errorf("OCG_EGRESS_ALLOWED_DOMAINS: %q is not a public domain name", d))
 		}
+	}
+	for _, h := range c.DiscoveryStores {
+		if !domainRe.MatchString(h) || !slices.ContainsFunc(c.EgressAllowedDomains, func(d string) bool { return h == d || strings.HasSuffix(h, "."+d) }) {
+			errs = append(errs, fmt.Errorf("OCG_DISCOVERY_STORES: %q must be a host name covered by OCG_EGRESS_ALLOWED_DOMAINS", h))
+		}
+	}
+	if len(c.DiscoveryStores) > maxDiscoveryStores {
+		errs = append(errs, fmt.Errorf("OCG_DISCOVERY_STORES: at most %d stores", maxDiscoveryStores))
+	}
+	if len(c.DiscoveryStores) > 0 && c.DiscoveryDir == "" {
+		errs = append(errs, errors.New("OCG_DISCOVERY_DIR: required with OCG_DISCOVERY_STORES"))
 	}
 	for _, h := range c.AllowedHosts {
 		if strings.ContainsAny(h, "/:*@ ") {
