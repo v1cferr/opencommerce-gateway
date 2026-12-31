@@ -16,5 +16,6 @@ supersedes it.
 | [0007](0007-deferred-components.md) | Components deferred until a measured need               | Accepted |
 | [0008](0008-commerce-contracts.md)  | Commerce contracts, money and field-level provenance    | Accepted |
 | [0009](0009-federated-discovery.md) | Federated discovery and provider access rules           | Accepted |
+| [0010](0010-entity-resolution.md)   | Entity resolution and evidence merging                  | Accepted |
 
 Template: Context, Decision, Alternatives considered, Consequences.

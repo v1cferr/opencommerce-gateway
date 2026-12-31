@@ -11,9 +11,12 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
 	"github.com/v1cferr/opencommerce-gateway/internal/federation"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider"
+	"github.com/v1cferr/opencommerce-gateway/internal/resolve"
 )
 
 type fakePinger struct{ err error }
@@ -140,6 +143,8 @@ func TestSearchEndpoint(t *testing.T) {
 	for _, bad := range []string{
 		"/v1/search", "/v1/search?q=%20%20", "/v1/search?q=" + strings.Repeat("a", 201),
 		"/v1/search?q=x&cep=123", "/v1/search?q=x&limit=0", "/v1/search?q=x&limit=abc",
+		"/v1/search?q=x&max_price=12,50", "/v1/search?q=x&max_price=0", "/v1/search?q=x&in_stock=sim",
+		"/v1/search?q=x&gtin=7891234567890",
 	} {
 		if rec, _ := getRaw(h, bad); rec.Code != http.StatusBadRequest {
 			t.Errorf("%s: status %d, want 400", bad, rec.Code)
@@ -165,4 +170,55 @@ func getRaw(h http.Handler, path string) (*httptest.ResponseRecorder, string) {
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
 	return rec, rec.Body.String()
+}
+
+func searchOffer(provider, variant string, priceMinor int64, stock commerce.StockState) commerce.Offer {
+	at := time.Now().UTC()
+	m, _ := commerce.New(priceMinor, commerce.BRL)
+	return commerce.Offer{
+		SchemaVersion: commerce.SchemaVersion, ID: provider + ":" + variant, VariantID: variant,
+		Merchant: commerce.Merchant{ID: "loja.example", Name: "Loja", Domain: "loja.example"},
+		URL:      "https://loja.example/p/" + variant, ObservedAt: at,
+		ListPrice:    commerce.Known(commerce.StatusVerified, m, "e1"),
+		PixPrice:     commerce.Unknown[commerce.Money](),
+		Installments: commerce.Unknown[commerce.InstallmentPlan](),
+		Stock:        commerce.Known(commerce.StatusVerified, stock, "e1"),
+		Evidence:     []commerce.Evidence{{ID: "e1", ProviderID: provider, SourceURL: "https://loja.example/p/" + variant, RetrievedAt: at, Method: commerce.MethodOfficialAPI}},
+	}
+}
+
+func TestSearchMergesAndAppliesConstraints(t *testing.T) {
+	res := federation.Result{Offers: []commerce.Offer{
+		searchOffer("lomadee", "gtin:7891234567895", 34990, commerce.StockInStock),
+		searchOffer("jsonld-verifier", "gtin:7891234567895", 34990, commerce.StockInStock),
+		searchOffer("lomadee", "gtin:7891234567888", 39990, commerce.StockInStock),
+		searchOffer("lomadee", "lomadee:opt-9", 19990, commerce.StockOutOfStock),
+	}}
+	res.Offers[3].Stock = commerce.Unknown[commerce.StockState]()
+	h := NewRouter(slog.New(slog.DiscardHandler), fakePinger{}, fakeSearch{res: res})
+
+	_, body := getRaw(h, "/v1/search?q=fone&max_price=350.00&in_stock=true")
+	var out struct {
+		Offers      []commerce.Offer              `json:"offers"`
+		Assessments map[string]resolve.Assessment `json:"assessments"`
+		Rejected    int                           `json:"rejected_by_constraints"`
+	}
+	if err := json.Unmarshal([]byte(body), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Offers) != 2 || out.Rejected != 1 {
+		t.Fatalf("offers=%d rejected=%d body=%s", len(out.Offers), out.Rejected, body)
+	}
+	merged := out.Offers[0]
+	if merged.ListPrice.Status != commerce.StatusCorroborated || out.Assessments[merged.ID].Verdict != resolve.Match {
+		t.Errorf("merged = %+v, assessment %+v", merged.ListPrice, out.Assessments[merged.ID])
+	}
+	if out.Assessments[out.Offers[1].ID].Verdict != resolve.Unverified {
+		t.Errorf("unknown stock must be unverified: %+v", out.Assessments)
+	}
+
+	_, body = getRaw(h, "/v1/search?q=fone")
+	if strings.Contains(body, "assessments") || !strings.Contains(body, `"rejected_by_constraints":0`) {
+		t.Errorf("unconstrained search: %s", body)
+	}
 }

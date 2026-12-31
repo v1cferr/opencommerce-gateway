@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -211,13 +212,86 @@ func TestInvalidRef(t *testing.T) {
 func FuzzExtract(f *testing.F) {
 	f.Add([]byte(`<script type="application/ld+json">{"@type":"Product","offers":{"price":"1.00"}}</script>`))
 	f.Add([]byte(`<script type="application/ld+json">[{"@graph":[{"@type":["Product"]}]}]</script>`))
+	f.Add([]byte(`<div itemscope itemtype="https://schema.org/Product"><div itemprop="offers" itemscope itemtype="https://schema.org/Offer"><span itemprop="price" content="1.00"></span></div></div>`))
+	f.Add([]byte(`<meta property="product:price:amount" content="1.00">`))
 	f.Fuzz(func(t *testing.T, b []byte) {
-		ps, _ := extractProducts(b)
+		ps, method := extract(b)
 		for _, p := range ps {
 			u, _ := url.Parse(productURL)
-			_ = toOffer(p, egress.Response{URL: u, FetchedAt: fetchedAt})
+			_ = toOffer(p, egress.Response{URL: u, FetchedAt: fetchedAt}, method)
 		}
 	})
+}
+
+func lookupPage(t *testing.T, body string) commerce.Offer {
+	t.Helper()
+	f := &fakeFetcher{pages: map[string]page{"https://loja.example/robots.txt": {200, ""}, productURL: {200, body}}}
+	o, err := lookup(t, f, productURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return o
+}
+
+func readFixture(t *testing.T, name string) string {
+	t.Helper()
+	b, err := os.ReadFile("testdata/" + name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestMicrodata(t *testing.T) {
+	o := lookupPage(t, readFixture(t, "microdata-page.html"))
+	want, _ := commerce.Parse("199.90", commerce.BRL)
+	if o.ListPrice.Status != commerce.StatusVerified || *o.ListPrice.Value != want {
+		t.Errorf("price = %+v (the related product's R$9.90 must not leak in)", o.ListPrice)
+	}
+	if *o.Stock.Value != commerce.StockOutOfStock || o.VariantID != "gtin:7891234567895" || o.Merchant.Name != "Loja Exemplo" {
+		t.Errorf("stock %+v variant %s merchant %+v", o.Stock, o.VariantID, o.Merchant)
+	}
+	if o.Evidence[0].Method != commerce.MethodDeterministic {
+		t.Errorf("method = %s", o.Evidence[0].Method)
+	}
+}
+
+func TestOpenGraph(t *testing.T) {
+	o := lookupPage(t, readFixture(t, "opengraph-page.html"))
+	want, _ := commerce.Parse("89.90", commerce.BRL)
+	if *o.ListPrice.Value != want || *o.Stock.Value != commerce.StockInStock || o.Evidence[0].Method != commerce.MethodDeterministic {
+		t.Errorf("price %+v stock %+v method %s", o.ListPrice, o.Stock, o.Evidence[0].Method)
+	}
+	noPrice := `<meta property="og:type" content="product"><meta property="og:title" content="x">`
+	f := &fakeFetcher{pages: map[string]page{"https://loja.example/robots.txt": {200, ""}, productURL: {200, noPrice}}}
+	if _, err := lookup(t, f, productURL); !errors.Is(err, provider.ErrNotFound) {
+		t.Errorf("og page without price: %v", err)
+	}
+	comma := `<meta property="product:price:amount" content="89,90"><meta property="product:price:currency" content="BRL">`
+	if o := lookupPage(t, comma); o.ListPrice.Status != commerce.StatusUnknown {
+		t.Errorf("comma decimal guessed: %+v", o.ListPrice)
+	}
+}
+
+func TestJSONLDWinsAndFormatsAreNotMixed(t *testing.T) {
+	both := readFixture(t, "product-page.html") + `<meta property="product:price:amount" content="1.00"><meta property="product:price:currency" content="BRL">`
+	o := lookupPage(t, both)
+	want, _ := commerce.Parse("349.90", commerce.BRL)
+	if *o.ListPrice.Value != want || o.Evidence[0].Method != commerce.MethodJSONLD {
+		t.Errorf("price %+v method %s", o.ListPrice, o.Evidence[0].Method)
+	}
+}
+
+func TestOGAvailability(t *testing.T) {
+	for in, want := range map[string]commerce.StockState{"in stock": commerce.StockInStock, "OOS": commerce.StockOutOfStock, "preorder": commerce.StockPreorder} {
+		got, ok := availability(ogAvailability(in))
+		if !ok || got != want {
+			t.Errorf("%q -> %s", in, got)
+		}
+	}
+	if _, ok := availability(ogAvailability("talvez")); ok {
+		t.Error("unknown value mapped")
+	}
 }
 
 // A deploy that breaks robots.txt for a moment must not block the shop for
@@ -260,5 +334,124 @@ func TestRedirectTargetNeedsRobotsPermission(t *testing.T) {
 		if slices.Contains(f.requested, target) {
 			t.Errorf("read %s, which robots.txt forbids", target)
 		}
+	}
+}
+
+func TestMicrodataInsidePageItems(t *testing.T) {
+	product := func(attrs, price string) string {
+		return `<div itemscope itemtype="https://schema.org/Product"` + attrs + `><span itemprop="name">X</span>
+			<div itemprop="offers" itemscope itemtype="https://schema.org/Offer">
+			<meta itemprop="price" content="` + price + `"><meta itemprop="priceCurrency" content="BRL"></div></div>`
+	}
+	want, _ := commerce.Parse("199.90", commerce.BRL)
+	for _, wrapper := range []string{"WebPage", "ItemPage"} {
+		for _, attrs := range []string{"", ` itemprop="mainEntity"`} {
+			o := lookupPage(t, `<body itemscope itemtype="https://schema.org/`+wrapper+`">`+product(` itemprop="relatedItem"`, "9.90")+
+				product(attrs, "199.90")+
+				`<div itemscope itemtype="https://schema.org/ItemList">`+product("", "5.00")+`</div></body>`)
+			if o.ListPrice.Status != commerce.StatusVerified || *o.ListPrice.Value != want {
+				t.Errorf("%s%s: price = %+v", wrapper, attrs, o.ListPrice)
+			}
+		}
+	}
+}
+
+func TestMicrodataPriceRange(t *testing.T) {
+	page := func(price, low, high string) string {
+		return `<div itemscope itemtype="https://schema.org/Product"><div itemprop="offers" itemscope itemtype="https://schema.org/AggregateOffer">
+			<meta itemprop="price" content="` + price + `"><meta itemprop="lowPrice" content="` + low + `"><meta itemprop="highPrice" content="` + high + `"><meta itemprop="priceCurrency" content="BRL"></div></div>`
+	}
+	for _, tc := range []struct {
+		price, low, high string
+		want             commerce.Status
+	}{
+		{"", "99.90", "499.90", commerce.StatusConflicting},
+		{"99.90", "99.90", "499.90", commerce.StatusConflicting},
+		{"", "99.90", "99.90", commerce.StatusVerified},
+		{"", "99.90", "", commerce.StatusUnknown},
+		{"", "899.90", "1,299.90", commerce.StatusUnknown},
+	} {
+		if o := lookupPage(t, page(tc.price, tc.low, tc.high)); o.ListPrice.Status != tc.want {
+			t.Errorf("%s, %s to %s: status %s, want %s", tc.price, tc.low, tc.high, o.ListPrice.Status, tc.want)
+		}
+	}
+}
+
+func TestValuesOfDifferentSellersAreNotMixed(t *testing.T) {
+	const a, b = `"seller":{"name":"Vendedor A"}`, `"seller":{"name":"Vendedor B"}`
+	const inStock, price = `"availability":"InStock"`, `"price":"100.00","priceCurrency":"BRL"`
+	for _, tc := range []struct {
+		name, first, second string
+		merchant            string
+		price, stock        commerce.Status
+	}{
+		{"one has the stock, the other the price", a + "," + inStock, b + "," + price, "loja.example", commerce.StatusUnknown, commerce.StatusUnknown},
+		{"one is not named", a + "," + inStock, price, "loja.example", commerce.StatusUnknown, commerce.StatusUnknown},
+		{"both state the same", a + "," + inStock + "," + price, b + "," + inStock + "," + price, "loja.example", commerce.StatusVerified, commerce.StatusVerified},
+		{"one seller, written twice", a + "," + inStock, `"seller":" vendedor  A",` + price, "vendedor  A", commerce.StatusVerified, commerce.StatusVerified},
+	} {
+		o := lookupPage(t, `<script type="application/ld+json">{"@type":"Product","name":"Fone","offers":[{`+tc.first+`},{`+tc.second+`}]}</script>`)
+		if o.Merchant.Name != tc.merchant || o.ListPrice.Status != tc.price || o.Stock.Status != tc.stock {
+			t.Errorf("%s: merchant %q price %s stock %s", tc.name, o.Merchant.Name, o.ListPrice.Status, o.Stock.Status)
+		}
+	}
+}
+
+const org = "https://schema.org/"
+
+func TestMicrodataMainEntityWins(t *testing.T) {
+	item := func(attrs, price string) string {
+		return `<div itemscope itemtype="` + org + `Product"` + attrs + `><div itemprop="offers" itemscope itemtype="` + org + `Offer">
+			<meta itemprop="price" content="` + price + `"><meta itemprop="priceCurrency" content="BRL"></div></div>`
+	}
+	for name, body := range map[string]string{
+		"unmarked carousel first": item("", "9.90") + item(` itemprop="mainEntity"`, "199.90"),
+		"linked page first": `<div itemprop="significantLink" itemscope itemtype="` + org + `WebPage">` + item("", "9.90") + `</div>` +
+			item("", "199.90"),
+	} {
+		o := lookupPage(t, `<body itemscope itemtype="`+org+`WebPage">`+body+`</body>`)
+		if o.ListPrice.Value == nil || o.ListPrice.Value.AmountMinor != 19990 {
+			t.Errorf("%s: price %+v", name, o.ListPrice)
+		}
+	}
+}
+
+func TestMicrodataRepeatedProperties(t *testing.T) {
+	page := func(kind, props string) string {
+		return `<div itemscope itemtype="` + org + `Product"><div itemprop="offers" itemscope itemtype="` + org + kind + `">
+			<meta itemprop="priceCurrency" content="BRL">` + props + `</div></div>`
+	}
+	meta := func(name, v string) string { return `<meta itemprop="` + name + `" content="` + v + `">` }
+	for _, tc := range []struct {
+		name, body   string
+		price, stock commerce.Status
+	}{
+		{"two prices", page("Offer", meta("price", "199.90")+meta("price", "149.90")), commerce.StatusConflicting, commerce.StatusUnknown},
+		{"one price twice", page("Offer", meta("price", "199.90")+meta("price", "199.90")+meta("availability", "InStock")), commerce.StatusVerified, commerce.StatusVerified},
+		{"two availabilities", page("Offer", meta("price", "199.90")+meta("availability", "OutOfStock")+meta("availability", "InStock")), commerce.StatusVerified, commerce.StatusUnknown},
+		{"repeated end of a range", page("AggregateOffer", meta("lowPrice", "99.90")+meta("highPrice", "499.90")+meta("highPrice", "99.90")), commerce.StatusConflicting, commerce.StatusUnknown},
+		{"two currencies", page("Offer", meta("price", "199.90")+meta("priceCurrency", "USD")), commerce.StatusUnknown, commerce.StatusUnknown},
+	} {
+		if o := lookupPage(t, tc.body); o.ListPrice.Status != tc.price || o.Stock.Status != tc.stock {
+			t.Errorf("%s: price %s, stock %s", tc.name, o.ListPrice.Status, o.Stock.Status)
+		}
+	}
+}
+
+// The work a page causes must not grow with repeats times size.
+func TestHostileMicrodataIsCheap(t *testing.T) {
+	filler := strings.Repeat("x ", 500_000)
+	offer := `<div itemscope itemtype="` + org + `Product"><div itemprop="offers" itemscope itemtype="` + org + `Offer">`
+	start := time.Now()
+	for name, body := range map[string]string{
+		"repeated names": offer + `<b itemprop="` + strings.Repeat("price ", 20_000) + `">` + filler + `</b></div></div>`,
+		"many values":    offer + strings.Repeat(`<b itemprop="price">1`, 400) + filler + `</div></div>`,
+	} {
+		if o := lookupPage(t, body); o.ListPrice.Status == commerce.StatusVerified {
+			t.Errorf("%s: price %+v", name, o.ListPrice)
+		}
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("took %s", d)
 	}
 }
