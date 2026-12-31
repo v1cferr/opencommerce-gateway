@@ -113,7 +113,8 @@ func open(t *testing.T, s *shop, dir string) *Store {
 			}
 			return Other
 		},
-		Now: func() time.Time { return clock }, Gap: -1,
+		Terms: func(q string) []string { return strings.Fields(strings.ToLower(q)) },
+		Now:   func() time.Time { return clock }, Gap: -1,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -367,14 +368,89 @@ func TestAddressesOnTheirOwnLinesAndRepeated(t *testing.T) {
 	}
 }
 
-func TestPriceInTheQueryIsNotPartOfAnAddress(t *testing.T) {
+// The full comparison is slow, and a list has up to millions of addresses.
+func TestOnlyAddressesWithTheTermsAreCompared(t *testing.T) {
 	st := open(t, newShop(), t.TempDir())
-	st.cfg.Terms = func(q string) string { return strings.Replace(q, " até 4500 reais", "", 1) }
+	compared, fits, asked := 0, st.cfg.Fits, 0
+	st.cfg.Fits = func(q, title string) Fit { compared++; return fits(q, title) }
+	st.cfg.Terms = func(string) []string { asked++; return []string{"m3", "viper"} }
 	if err := st.Refresh(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if got, err := search(st, "exemplo viper m3 até 4500 reais"); err != nil || len(got) != 1 {
 		t.Errorf("%v, %v", got, err)
+	}
+	if compared == 0 || compared >= st.pages() || asked != 1 {
+		t.Errorf("compared %d of %d, terms asked %d times", compared, st.pages(), asked)
+	}
+}
+
+// One absurd address does not take the search of a whole store away.
+func TestVeryLongAddressIsLeftOut(t *testing.T) {
+	s := newShop()
+	s.files[base+"/produtos.xml.gz"] = gz(urlset(base+"/produto/9/"+strings.Repeat("a", 1<<20+1), viper))
+	st := open(t, s, t.TempDir())
+	if err := st.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := search(st, "exemplo viper m3"); err != nil || !slices.Equal(got, []string{viper}) {
+		t.Errorf("%v, %v", got, err)
+	}
+}
+
+// A store that answers 403 to all of its list refuses, whatever its
+// robots.txt says.
+func TestAllFilesRefusedIsARefusal(t *testing.T) {
+	for name, refuse := range map[string][]string{
+		"the list":          {"/sitemap.xml"},
+		"each of its files": {"/produtos.xml.gz", "/blog.xml"},
+	} {
+		s, dir := newShop(), t.TempDir()
+		st := open(t, s, dir)
+		if err := st.Refresh(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		for i, f := range refuse {
+			s.status[base+f] = 401 + 2*(i%2)
+		}
+		st.cfg.Now = func() time.Time { return clock.Add(refreshEvery + time.Hour) }
+		err := st.Refresh(context.Background())
+		if !errors.Is(err, jsonld.ErrDisallowed) {
+			t.Errorf("%s: %v", name, err)
+		}
+		if _, err := os.Stat(st.index()); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s: the list was kept: %v", name, err)
+		}
+		if d := st.pauseAfter(err); d != refreshEvery {
+			t.Errorf("%s: asks again in %v", name, d)
+		}
+	}
+	// So does one whose robots.txt lists many files and refuses them all.
+	s := newShop()
+	robots := "User-agent: *\nAllow: /\n"
+	for i := range 2 * maxFailed {
+		f := fmt.Sprintf("%s/lista-%d.xml", base, i)
+		robots, s.status[f] = robots+"Sitemap: "+f+"\n", 403
+	}
+	s.files[base+"/robots.txt"] = robots
+	if err := open(t, s, t.TempDir()).Refresh(context.Background()); !errors.Is(err, jsonld.ErrDisallowed) {
+		t.Errorf("many files: %v", err)
+	}
+	if n := len(s.asked); n > maxFailed+2 {
+		t.Errorf("asked %d times", n)
+	}
+	// One that opens the index and refuses its files is not asked every hour.
+	s = newShop()
+	s.status[base+"/produtos.xml.gz"], s.status[base+"/blog.xml"] = 403, 401
+	st := open(t, s, t.TempDir())
+	if d := st.pauseAfter(fmt.Errorf("%w: %w", errHole, errRefused)); d != refreshEvery {
+		t.Errorf("asks again in %v", d)
+	}
+	// With another failure among them it is not known.
+	s = newShop()
+	s.status[base+"/produtos.xml.gz"], s.status[base+"/blog.xml"] = 500, 403
+	if err := open(t, s, t.TempDir()).Refresh(context.Background()); err == nil || errors.Is(err, jsonld.ErrDisallowed) {
+		t.Errorf("one refused, one broken: %v", err)
 	}
 }
 

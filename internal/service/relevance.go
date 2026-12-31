@@ -422,6 +422,25 @@ func SearchTerms(query string) string {
 	return rest
 }
 
+// amount is a size as one word, or a decimal number.
+var amount = regexp.MustCompile(`^\d+(?:d\d+)?(?:tb|gb|mb|kg|g|ml|l)$|^\d+d\d+$`)
+
+// AddressTerms are the words of a query that every address AddressFit accepts
+// has in it, once what separates words is taken out. What an address may leave
+// out or write in another way is not among them: how the product connects,
+// sizes, covers, and the words that describe the wish.
+func AddressTerms(query string) []string {
+	ts, _, _ := terms(query)
+	var out []string
+	for _, t := range ts {
+		if units[t] || connections[t] != "" || t == "capa" || amount.MatchString(t) {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
 // AddressFit compares a query with the words of a page's address, which is
 // all that is known of a product before its page is read.
 func AddressFit(query, address string) sitemap.Fit {

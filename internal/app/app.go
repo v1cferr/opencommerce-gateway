@@ -94,7 +94,7 @@ func discovery(cfg config.Config, logger *slog.Logger, o Options) ([]*sitemap.St
 	pages := jsonld.New(o.fetcher(egress.Config{AllowedDomains: cfg.EgressAllowedDomains}))
 	files := o.fetcher(egress.Config{AllowedDomains: cfg.EgressAllowedDomains, MaxBodyBytes: 32 << 20, Timeout: time.Minute})
 	for _, h := range cfg.DiscoveryStores {
-		st, err := sitemap.New(sitemap.Config{Host: h, Dir: cfg.DiscoveryDir, Pages: pages, Files: files, Fits: service.AddressFit, Terms: service.SearchTerms, Logger: logger, Now: o.Now, Gap: o.Gap})
+		st, err := sitemap.New(sitemap.Config{Host: h, Dir: cfg.DiscoveryDir, Pages: pages, Files: files, Fits: service.AddressFit, Terms: service.AddressTerms, Logger: logger, Now: o.Now, Gap: o.Gap})
 		if err != nil {
 			return nil, err
 		}
