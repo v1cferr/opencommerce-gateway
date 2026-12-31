@@ -23,3 +23,8 @@ updates:
     directory: /
     schedule: { interval: weekly }
     cooldown: { default-days: 7 }
+    # A new PostgreSQL major version needs the databases to be migrated, so it
+    # is planned by hand (ADR 0003).
+    ignore:
+      - dependency-name: postgres
+        update-types: [version-update:semver-major]
