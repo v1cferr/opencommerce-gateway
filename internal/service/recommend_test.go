@@ -188,6 +188,7 @@ func TestTitleRelevance(t *testing.T) {
 		{"notebook abaixo de 3000", "Notebook Dell Inspiron", relevanceMatch},
 		{"mouse até 50", "Mouse Logitech M90", relevanceMatch},
 		{"air fryer até 12 litros", "Air Fryer Mondial 5 Litros", relevanceOther},
+		{"air fryer até 12 litros", "Air Fryer Mondial 12 Litros", relevanceMatch},
 		{"melhor", "O melhor produto", relevanceMatch},
 		{"!!!", "Produto", relevanceUnknown},
 	} {
