@@ -31,7 +31,7 @@ type Used struct {
 	Model        string `json:"model"`
 	Effort       string `json:"effort"`
 	Calls        int    `json:"calls"`
-	Replayed     int    `json:"replayed"` // calls that were answered from kept answers, at once
+	Replayed     int    `json:"replayed"` // calls that were answered from kept answers
 	Tokens       Usage  `json:"tokens"`
 	CostMicroUSD int64  `json:"cost_micro_usd"`
 }
@@ -47,7 +47,15 @@ type Meaning struct {
 	mu   sync.Mutex
 	used Used
 	err  error
-	memo map[string][]resolve.Sameness
+	memo map[string]remembered
+	// skipped is the time that the model would have taken for the answers that
+	// were remembered or replayed.
+	skipped float64
+}
+
+type remembered struct {
+	said   []resolve.Sameness
+	millis float64
 }
 
 type titleIn struct {
@@ -75,7 +83,8 @@ func (m *Meaning) Compare(ctx context.Context, wanted string, titles []string) (
 		return nil, m.err
 	}
 	if v, ok := m.memo[string(b)]; ok {
-		return slices.Clone(v), nil
+		m.skipped += v.millis
+		return slices.Clone(v.said), nil
 	}
 	res, err := m.Completer.Complete(ctx, Request{
 		Task: m.Task, Model: m.Model, Effort: m.Effort, System: meaningSystem, Input: string(b), Schema: meaningSchema, MaxTokens: 8000,
@@ -84,6 +93,7 @@ func (m *Meaning) Compare(ctx context.Context, wanted string, titles []string) (
 	m.used.Calls++
 	if res.Replayed {
 		m.used.Replayed++
+		m.skipped += res.Millis
 	}
 	m.used.CostMicroUSD += res.CostMicroUSD
 	m.used.Tokens.add(res.Usage)
@@ -96,9 +106,9 @@ func (m *Meaning) Compare(ctx context.Context, wanted string, titles []string) (
 		return nil, err
 	}
 	if m.memo == nil {
-		m.memo = map[string][]resolve.Sameness{}
+		m.memo = map[string]remembered{}
 	}
-	m.memo[string(b)] = out
+	m.memo[string(b)] = remembered{out, res.Millis}
 	return slices.Clone(out), nil
 }
 
@@ -133,6 +143,14 @@ func (m *Meaning) Used() Used {
 	u := m.used
 	u.Model, u.Effort = m.Model, m.Effort
 	return u
+}
+
+// Skipped is how many milliseconds the model took, when they were new, for
+// answers that were given again without asking.
+func (m *Meaning) Skipped() float64 {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.skipped
 }
 
 // Err is the first failure so far, if any. The gateway goes on without a model; a

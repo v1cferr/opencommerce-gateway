@@ -229,17 +229,6 @@ func ran(v func(Result) string) func(Result) string {
 	}
 }
 
-// ownTime is ran, for the time. Kept answers of a model come back at once, which
-// says nothing about how long the model takes.
-func ownTime(v func(Result) string) func(Result) string {
-	return ran(func(r Result) string {
-		if r.Inference != nil && r.Inference.Replayed > 0 {
-			return "not measured"
-		}
-		return v(r)
-	})
-}
-
 func costPerSuccess(r Result) string {
 	if r.Metrics.Success.Of == 0 || r.Effort.CostUnknown {
 		return "not measured"
@@ -274,8 +263,8 @@ var others = []struct {
 }{
 	{"wrong recommendations", func(r Result) string { return r.Metrics.mistakes(r.Metrics.FalsePositives) }},
 	{"missed recommendations", func(r Result) string { return r.Metrics.mistakes(r.Metrics.FalseNegatives) }},
-	{"time per query, p50", ownTime(func(r Result) string { return fmt.Sprintf("%.1f ms", r.Metrics.LatencyP50) })},
-	{"time per query, p95", ownTime(func(r Result) string { return fmt.Sprintf("%.1f ms", r.Metrics.LatencyP95) })},
+	{"time per query, p50", ran(func(r Result) string { return fmt.Sprintf("%.1f ms", r.Metrics.LatencyP50) })},
+	{"time per query, p95", ran(func(r Result) string { return fmt.Sprintf("%.1f ms", r.Metrics.LatencyP95) })},
 	{"requests", ran(func(r Result) string { return fmt.Sprint(r.Requests) })},
 	{"cost", func(r Result) string {
 		if r.Effort.CostUnknown {

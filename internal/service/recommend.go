@@ -93,6 +93,9 @@ type ToCheck struct {
 	// EstimatedTotal is the confirmed price plus an estimated delivery. It is
 	// not what the shop charges.
 	EstimatedTotal *commerce.Money `json:"estimated_total,omitempty"`
+	// disputed: only a model says that it is another product. These are always
+	// shown, so that a title cannot make the others disappear.
+	disputed bool
 }
 
 // What an offer in ToCheck is missing.
@@ -223,6 +226,11 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 		case resolve.Unclear:
 			match = relevanceSilent
 		}
+		disputed := opinion == string(resolve.Different) && words != relevanceOther
+		check := func(c ToCheck) {
+			c.disputed = disputed
+			out.ToCheck = append(out.ToCheck, c)
+		}
 		// Offers that do not state the part number asked for stop below, at
 		// the constraints. For the others it says what the title leaves out.
 		if in.MPN != "" && match != relevanceOther && opinion != string(resolve.Different) && res.Assessments[o.ID].Verdict == resolve.Match {
@@ -238,19 +246,19 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 		}
 		// With constraints, only offers that satisfy them for certain.
 		if a, ok := res.Assessments[o.ID]; ok && a.Verdict != resolve.Match {
-			out.ToCheck = append(out.ToCheck, ToCheck{Offer: o, Code: CheckConstraint, Reason: "does not confirm every constraint: " + strings.Join(a.Reasons, "; ")})
+			check(ToCheck{Offer: o, Code: CheckConstraint, Reason: "does not confirm every constraint: " + strings.Join(a.Reasons, "; ")})
 			continue
 		}
 		p, kind, okPrice := bestConfirmedPrice(o)
 		switch {
 		case !okPrice:
-			out.ToCheck = append(out.ToCheck, ToCheck{Offer: o, Code: CheckPrice, Reason: "price not confirmed (" + string(o.ListPrice.Status) + ")"})
+			check(ToCheck{Offer: o, Code: CheckPrice, Reason: "price not confirmed (" + string(o.ListPrice.Status) + ")"})
 			continue
 		case !inStock(o):
-			out.ToCheck = append(out.ToCheck, ToCheck{Offer: o, Code: CheckStock, Reason: "stock not confirmed as available (" + string(o.Stock.Status) + ")"})
+			check(ToCheck{Offer: o, Code: CheckStock, Reason: "stock not confirmed as available (" + string(o.Stock.Status) + ")"})
 			continue
 		case match == relevanceUnknown:
-			out.ToCheck = append(out.ToCheck, ToCheck{Offer: o, Code: CheckProduct, Reason: "the source gives no title, so the product is not confirmed"})
+			check(ToCheck{Offer: o, Code: CheckProduct, Reason: "the source gives no title, so the product is not confirmed"})
 			continue
 		case match == relevanceSilent:
 			reason := "the title does not say whether it is wired or wireless; a part number (mpn) would settle it"
@@ -260,7 +268,7 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 			case resolve.Unclear, resolve.Same:
 				reason = "a model says that the title leaves out something that was asked for"
 			}
-			out.ToCheck = append(out.ToCheck, ToCheck{Offer: o, Code: CheckProduct, Reason: reason})
+			check(ToCheck{Offer: o, Code: CheckProduct, Reason: reason})
 			continue
 		}
 		cost, stated := p, (*commerce.ShippingQuote)(nil)
@@ -274,7 +282,7 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 					c.Reason = "the delivery cost to this CEP is an estimate, not the shop's"
 				}
 				undelivered = true
-				out.ToCheck = append(out.ToCheck, c)
+				check(c)
 				continue
 			}
 			if cost = *total; budget != nil {
@@ -368,7 +376,7 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 		}
 		out.ToCheck = slices.DeleteFunc(out.ToCheck, func(c ToCheck) bool {
 			p, ok := lowestStated(c.Offer)
-			if !ok {
+			if !ok || c.disputed {
 				return false
 			}
 			cmp, err := p.Cmp(bestCost)
@@ -389,9 +397,13 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 		}
 		return 0
 	})
-	if len(out.ToCheck) > n {
-		out.ToCheck = out.ToCheck[:n]
-	}
+	others := 0
+	out.ToCheck = slices.DeleteFunc(out.ToCheck, func(c ToCheck) bool {
+		if !c.disputed {
+			others++
+		}
+		return !c.disputed && others > n
+	})
 
 	switch {
 	case len(out.Sources) == 0 || allFailed(out.Sources):

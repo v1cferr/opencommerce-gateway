@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/bench"
 	"github.com/v1cferr/opencommerce-gateway/internal/inference"
@@ -75,6 +76,7 @@ func TestStrategyDFromKeptAnswers(t *testing.T) {
 	number := regexp.MustCompile(`"n":(\d+)`)
 	m := &inference.Meaning{Model: "claude-opus-5-6", Effort: "medium", Completer: &inference.Replay{Dir: answers, Next: inference.Func(
 		func(_ context.Context, r inference.Request) (inference.Response, error) {
+			time.Sleep(20 * time.Millisecond)
 			var as []string
 			for _, n := range number.FindAllStringSubmatch(r.Input, -1) {
 				as = append(as, `{"n":`+n[1]+`,"answer":"different"}`)
@@ -89,18 +91,17 @@ func TestStrategyDFromKeptAnswers(t *testing.T) {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	out, err := command(t, append(args, "-strategy", "D", "-answers", answers)...)
-	if err != nil || !strings.Contains(out, "strategy D") || !strings.Contains(out, "claude-opus-5-6") || strings.Contains(out, "p50") || strings.Contains(out, "first useful") {
+	if err != nil || !strings.Contains(out, "strategy D") || !strings.Contains(out, "claude-opus-5-6") {
 		t.Fatalf("%v\n%s", err, out)
 	}
 	out, err = command(t, "compare", filepath.Join(dir, "result-deterministic.json"), filepath.Join(dir, "result-deterministic-D.json"))
 	if err == nil || !strings.Contains(out, "D deterministic") || !strings.Contains(out, "Fails now") {
 		t.Errorf("%v\n%s", err, out)
 	}
-	// Kept answers come back at once, which says nothing about the model.
-	for _, l := range strings.Split(out, "\n") {
-		if strings.Contains(l, "time per query") && !strings.Contains(l, "not measured") {
-			t.Error(l)
-		}
+	// Kept answers come back at once, but the model did take its time.
+	var r bench.Result
+	if err := read(dir, "result-deterministic-D.json", &r); err != nil || r.Inference.Replayed != r.Inference.Calls || r.Metrics.LatencyP50 < 20 {
+		t.Errorf("%v, %+v, %+v", err, r.Inference, r.Metrics)
 	}
 }
 

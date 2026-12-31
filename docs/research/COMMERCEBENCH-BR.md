@@ -101,7 +101,7 @@ bench run -case OCB-BR-HW-007 -dir "$D"
 bench compare "$D/result-deterministic.json" "$D/result-deterministic-D.json"
 ```
 
-`-model`, `-effort`, `-max-calls` and `-day-limit-usd` narrow it further. The result has the model, the tokens and the cost. A question that comes back in a run counts once, and a kept answer counts what it cost when it was new. Time is not measured in a run with kept answers, because they come back at once. Kept answers are in `data/inference/answers`.
+`-model`, `-effort`, `-max-calls` and `-day-limit-usd` narrow it further. The result has the model, the tokens and the cost. A question that comes back in a run counts once, and a kept answer counts what it cost when it was new. It counts the time it took then, too. Kept answers are in `data/inference/answers`.
 
 A failure of strategy D does not fail the command: it is what is being measured.
 

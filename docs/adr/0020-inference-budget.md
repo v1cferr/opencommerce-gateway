@@ -45,13 +45,14 @@ for writing code must never pay for it, nor the other way around.
 - **Nothing is repeated or replaced on its own.** No retries, since each would
   be a new charge, and no other model when one fails or refuses.
 - **Answers are kept by the hash of the whole question,** so a run can be
-  repeated offline and free. The question itself is not kept. How long the
-  model took is not measured in such a run.
+  repeated offline and free. The question itself is not kept. The
+  cost and the time of the model are kept with the answer, and count again.
 - **A measurement without the model is not one of the model.** The gateway
   goes on with words when the model does not answer. The benchmark stops at
   the first question without an answer, and asks nothing more.
 - **A model alone does not hide an offer.** When the words of a title fit and
-  the model says it is another product, a person is asked to check it.
+  the model says it is another product, a person is asked to check it, also
+  when it costs more than the one recommended.
 
 ## Alternatives considered
 

@@ -47,8 +47,10 @@ type Response struct {
 	Output       json.RawMessage `json:"output"`
 	Usage        Usage           `json:"usage"`
 	CostMicroUSD int64           `json:"cost_micro_usd"`
-	// Replayed answers cost nothing now. CostMicroUSD is what they cost when
-	// the question was new.
+	// Millis is how long the model took.
+	Millis float64 `json:"millis"`
+	// Replayed answers take and cost nothing now. Millis and CostMicroUSD are
+	// what they took and cost when the question was new.
 	Replayed bool `json:"-"`
 }
 
