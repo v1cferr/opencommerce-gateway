@@ -3,6 +3,7 @@ package bench
 import (
 	"fmt"
 	"slices"
+	"time"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/app"
 	"github.com/v1cferr/opencommerce-gateway/internal/inference"
@@ -53,6 +54,22 @@ func options(o app.Options, m *inference.Meaning) app.Options {
 		o.Meaning = m
 	}
 	return o
+}
+
+// stopwatch returns what tells the milliseconds since now. An answer of m that
+// was kept or remembered counts the time it took when it was new.
+func stopwatch(m *inference.Meaning) func() float64 {
+	start, before := time.Now(), 0.0
+	if m != nil {
+		before = m.Skipped()
+	}
+	return func() float64 {
+		ms := float64(time.Since(start).Microseconds()) / 1000
+		if m != nil {
+			ms += m.Skipped() - before
+		}
+		return ms
+	}
 }
 
 // complete is an error when m did not answer something. The gateway goes on

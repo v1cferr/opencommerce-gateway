@@ -86,19 +86,15 @@ func Report(w io.Writer, c Case, r Result) error {
 			m.Instalments.Right, m.Instalments.Of, m.Abstained.Right, m.Abstained.Of)
 	}
 	if !Recorded(r.Strategy) {
-		if r.Inference != nil && r.Inference.Replayed > 0 {
-			p("  %-28s not measured: %d of %d answers of the model were kept ones", "time per query", r.Inference.Replayed, r.Inference.Calls)
-		} else {
-			p("  %-28s p50 %.1f ms, p95 %.1f ms", "time per query", m.LatencyP50, m.LatencyP95)
-			if m.FirstUseful != nil {
-				p("  %-28s %.1f ms", "first useful answer", *m.FirstUseful)
-			}
+		p("  %-28s p50 %.1f ms, p95 %.1f ms", "time per query", m.LatencyP50, m.LatencyP95)
+		if m.FirstUseful != nil {
+			p("  %-28s %.1f ms", "first useful answer", *m.FirstUseful)
 		}
 		p("  %-28s %d (paid: %d)", "requests", r.Requests, m.PaidRequests)
 		p("  %-28s %.1f MiB of heap, %.2f s of CPU", "resources", m.HeapMiB, m.CPUSeconds)
 	}
 	if u := r.Inference; u != nil {
-		p("  %-28s %s, effort %s: %d questions, %d tokens in and %d out, %s", "inference", u.Model, u.Effort, u.Calls,
+		p("  %-28s %s, effort %s: %d questions (%d from kept answers), %d tokens in and %d out, %s", "inference", u.Model, u.Effort, u.Calls, u.Replayed,
 			u.Tokens.Input+u.Tokens.CacheWrite+u.Tokens.CacheRead, u.Tokens.Output, usd(u.CostMicroUSD))
 	}
 	// Stores write the titles: keep them from driving the terminal.

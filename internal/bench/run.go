@@ -162,7 +162,7 @@ func (r *Result) scenario(ctx context.Context, c Case, s Scenario, m *inference.
 			v.WantPick = "https://" + st.Pick
 		}
 		for qi, q := range c.Queries {
-			a := ask(ctx, svc, q)
+			a := ask(ctx, svc, q, m)
 			a.Scenario, a.Step, a.Truth = s.Name, i+1, truth
 			if a.Error != "" {
 				return fmt.Errorf("%s: %s", q.Name, a.Error)
@@ -196,9 +196,10 @@ func hide(c *service.Choice) {
 	}
 }
 
-func ask(ctx context.Context, svc *service.Service, q Query) Answer {
-	start := time.Now()
+func ask(ctx context.Context, svc *service.Service, q Query, m *inference.Meaning) Answer {
+	took := stopwatch(m)
 	out, err := svc.RecommendProducts(ctx, q.RecommendInput)
+	millis := took()
 	if out.Pick != nil {
 		hide(out.Pick)
 	}
@@ -208,7 +209,7 @@ func ask(ctx context.Context, svc *service.Service, q Query) Answer {
 	for i := range out.ToCheck {
 		withoutCEP(&out.ToCheck[i].Offer)
 	}
-	a := Answer{Query: q.Name, MaxPrice: q.MaxPrice, Output: out, Millis: float64(time.Since(start).Microseconds()) / 1000}
+	a := Answer{Query: q.Name, MaxPrice: q.MaxPrice, Output: out, Millis: millis}
 	if err != nil {
 		a.Error = err.Error()
 	}
@@ -332,7 +333,7 @@ func Pages(ctx context.Context, c Case, w World, logger *slog.Logger) (Result, e
 		}
 	}
 	for _, q := range c.Queries {
-		a := ask(ctx, svc, q)
+		a := ask(ctx, svc, q, w.Meaning)
 		a.Truth = w.Truth
 		res.Answers = append(res.Answers, a)
 	}
