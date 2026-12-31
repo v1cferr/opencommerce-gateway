@@ -60,7 +60,7 @@ func TestComplete(t *testing.T) {
 	if h.Get("Authorization") != "Bearer the-research-key" || h.Get("X-Api-Key") != "" || h.Get("X-Other") != "" {
 		t.Errorf("headers: %v", h)
 	}
-	for _, want := range []string{`"max_tokens":1000`, `"effort":"low"`, `"json_schema"`, `"cache_control"`, `"additionalProperties":false`} {
+	for _, want := range []string{`"max_tokens":1000`, `"effort":"low"`, `"json_schema"`, `"cache_control"`, `"inference_geo":"global"`, `"additionalProperties":false`} {
 		if !strings.Contains(strings.ReplaceAll(bodies[0], " ", ""), want) {
 			t.Errorf("no %s in %s", want, bodies[0])
 		}

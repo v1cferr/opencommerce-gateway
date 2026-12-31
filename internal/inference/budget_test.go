@@ -23,9 +23,18 @@ func answer(context.Context, Request) (Response, error) {
 	return Response{Model: "claude-haiku-5-5", Output: json.RawMessage(`{"ok":true}`), Usage: Usage{Input: 1000, Output: 100}}, nil
 }
 
+func ledger(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "private", "ledger.jsonl")
+	if err := NewLedger(path); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
 func guard(t *testing.T, l Limits, next Func) *Guard {
 	t.Helper()
-	g, err := NewGuard(next, filepath.Join(t.TempDir(), "ledger.jsonl"), l)
+	g, err := NewGuard(next, ledger(t), l)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,7 +106,7 @@ func TestGuardRefusesBeforeSpending(t *testing.T) {
 func TestNobodyRaisesTheCeiling(t *testing.T) {
 	l := limits()
 	l.TotalMicroUSD = Ceiling + 1
-	if _, err := NewGuard(Func(answer), filepath.Join(t.TempDir(), "l"), l); err == nil {
+	if _, err := NewGuard(Func(answer), ledger(t), l); err == nil {
 		t.Error("the research budget can be exceeded by configuration")
 	}
 }
@@ -109,8 +118,10 @@ func TestFailuresCountUnlessNothingWasSent(t *testing.T) {
 		name string
 		err  error
 		want int64
-	}{{"connection lost", errors.New("reset"), worst}, {"refused by us", ErrNotSent, 0}} {
-		g := guard(t, limits(), func(context.Context, Request) (Response, error) { return Response{}, tc.err })
+	}{{"connection lost", errors.New("reset"), worst}, {"refused by us", ErrNotSent, 0}, {"an answer that does not say what it used", nil, worst}} {
+		g := guard(t, limits(), func(context.Context, Request) (Response, error) {
+			return Response{Output: json.RawMessage(`{"ok":true}`)}, tc.err
+		})
 		if _, err := g.Complete(context.Background(), request()); !errors.Is(err, tc.err) {
 			t.Errorf("%s: %v", tc.name, err)
 		}
@@ -176,9 +187,34 @@ func TestYesterdayIsNotToday(t *testing.T) {
 	if _, err := g.Complete(context.Background(), request()); !errors.Is(err, ErrBudget) {
 		t.Errorf("the limit of the day did not hold: %v", err)
 	}
-	day = day.Add(2 * time.Hour)
+	day = day.Add(-48 * time.Hour)
+	if _, err := g.Complete(context.Background(), request()); !errors.Is(err, ErrBudget) {
+		t.Errorf("setting the clock back gave another day: %v", err)
+	}
+	day = day.Add(50 * time.Hour)
 	if _, err := g.Complete(context.Background(), request()); err != nil {
 		t.Errorf("the next day: %v", err)
+	}
+}
+
+// A ledger that is not there may have been moved or misspelled. Starting it is
+// a step of its own.
+func TestALostLedgerIsNotAnEmptyOne(t *testing.T) {
+	g := guard(t, limits(), func(context.Context, Request) (Response, error) {
+		t.Error("called without a ledger")
+		return Response{}, nil
+	})
+	if err := NewLedger(g.path); err == nil {
+		t.Error("a ledger in use was started again")
+	}
+	if err := os.Remove(g.path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := g.Complete(context.Background(), request()); err == nil {
+		t.Error("the ledger is gone, and nobody noticed")
+	}
+	if _, err := NewGuard(Func(answer), g.path, limits()); err == nil {
+		t.Error("a guard was made without a ledger")
 	}
 }
 
@@ -195,7 +231,7 @@ func TestConcurrentCallsShareTheBudget(t *testing.T) {
 		calls.Add(1)
 		return Response{}, errors.New("lost") // costs the whole reservation
 	})
-	path := filepath.Join(t.TempDir(), "ledger.jsonl")
+	path := ledger(t)
 	var wg sync.WaitGroup
 	for range 2 {
 		g, err := NewGuard(next, path, l)

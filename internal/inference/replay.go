@@ -42,6 +42,9 @@ func (c *Replay) Complete(ctx context.Context, r Request) (Response, error) {
 		return Response{}, ErrNotRecorded
 	}
 	res, err := c.Next.Complete(ctx, r)
+	if err == nil && r.Check != nil {
+		err = r.Check(res.Output)
+	}
 	if err != nil {
 		return res, err
 	}

@@ -69,4 +69,36 @@ func TestMeaningRemembersFailures(t *testing.T) {
 	if _, err := m.Compare(context.Background(), "x", []string{"a"}); !errors.Is(err, ErrNotRecorded) || !errors.Is(m.Err(), ErrNotRecorded) {
 		t.Errorf("%v, %v", err, m.Err())
 	}
+	// Nothing more is paid for a run that is lost.
+	m.Completer = Func(func(context.Context, Request) (Response, error) {
+		t.Error("asked again after a failure")
+		return Response{}, nil
+	})
+	if _, err := m.Compare(context.Background(), "x", []string{"b"}); !errors.Is(err, ErrNotRecorded) {
+		t.Error(err)
+	}
+}
+
+// An answer that is of no use is not kept: it would fail every later run.
+func TestUselessAnswersAreNotKept(t *testing.T) {
+	dir, out := t.TempDir(), `{"answers":[]}`
+	live := Func(func(context.Context, Request) (Response, error) { return Response{Output: json.RawMessage(out)}, nil })
+	ask := func(next Completer) (Used, error) {
+		m := &Meaning{Completer: &Replay{Dir: dir, Next: next}}
+		_, err := m.Compare(context.Background(), "x", []string{"a"})
+		return m.Used(), err
+	}
+	if _, err := ask(live); !errors.Is(err, ErrNoAnswer) {
+		t.Error(err)
+	}
+	if _, err := ask(nil); !errors.Is(err, ErrNotRecorded) {
+		t.Errorf("it was kept: %v", err)
+	}
+	out = `{"answers":[{"n":1,"answer":"same"}]}`
+	if u, err := ask(live); err != nil || u.Replayed != 0 {
+		t.Errorf("%+v, %v", u, err)
+	}
+	if u, err := ask(nil); err != nil || u.Replayed != 1 {
+		t.Errorf("%+v, %v", u, err)
+	}
 }

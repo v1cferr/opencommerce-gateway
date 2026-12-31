@@ -20,6 +20,9 @@ type Request struct {
 	Schema    json.RawMessage `json:"schema"` // of the answer
 	MaxTokens int64           `json:"max_tokens"`
 	Effort    string          `json:"effort"`
+	// Check, when set, refuses an answer that fits Schema and is still of no
+	// use. Such an answer is paid for and not kept.
+	Check func(json.RawMessage) error `json:"-"`
 }
 
 // Usage is what a call used, in tokens.
