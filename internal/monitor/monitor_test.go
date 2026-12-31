@@ -3,7 +3,9 @@ package monitor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math/rand/v2"
+	"slices"
 	"testing"
 	"time"
 
@@ -269,5 +271,182 @@ func TestSoak(t *testing.T) {
 	}
 	if len(st.Alerts()) == 0 || calls < 200 {
 		t.Errorf("soak did nothing: %d alerts, %d calls", len(st.Alerts()), calls)
+	}
+}
+
+func TestPriceAlertsWaitForStock(t *testing.T) {
+	w := Watch{ID: 1, TargetPrice: brl(180000), Last: State{OfferID: "o", Price: brl(200000), Available: yes()}}
+	step := func(r Result) []AlertKind {
+		t.Helper()
+		r.OfferID, r.ObservedAt = "o", t0
+		as, next := Evaluate(w, r)
+		w.Last = next
+		return kinds(as)
+	}
+	if got := step(Result{Price: brl(170000), Available: no()}); len(got) != 0 {
+		t.Fatalf("sold out: %v", got)
+	}
+	// Stock not stated: the last thing confirmed is that it is sold out.
+	if got := step(Result{Price: brl(160000)}); len(got) != 0 {
+		t.Fatalf("still sold out: %v", got)
+	}
+	if got := step(Result{Price: brl(160000), Available: yes()}); !slices.Equal(got, []AlertKind{AlertBelowTarget, AlertBackInStock}) {
+		t.Fatalf("back under target: %v", got)
+	}
+	if got := step(Result{Price: brl(160000), Available: yes()}); len(got) != 0 {
+		t.Fatalf("repeated: %v", got)
+	}
+}
+
+func TestNewTargetIsJudgedAgain(t *testing.T) {
+	st, src := NewMemoryStore(), &source{price: 170000, at: t0}
+	clock := t0
+	s := &Scheduler{Store: st, Check: src.check, Now: func() time.Time { return clock }}
+	ctx := context.Background()
+	w := newWatch(t, st, KindPage, "https://loja.example/p/1", t0) // target 1800.00
+	_, _ = s.Tick(ctx)
+	if got := kinds(st.Alerts()); len(got) != 1 {
+		t.Fatalf("first target: %v", got)
+	}
+	watch := func(target *commerce.Money) Watch {
+		t.Helper()
+		got, err := st.CreateWatch(ctx, Watch{Kind: w.Kind, Target: w.Target, TargetPrice: target, NextRunAt: clock})
+		if err != nil || got.ID != w.ID {
+			t.Fatalf("%+v %v", got, err)
+		}
+		return got
+	}
+	clock = t0.Add(time.Minute)
+	if got := watch(nil); got.TargetPrice == nil || !got.NextRunAt.After(clock) {
+		t.Fatalf("no target given: nothing changes: %+v", got)
+	}
+	if got := watch(brl(175000)); *got.TargetPrice != *brl(175000) || got.NextRunAt.After(clock) {
+		t.Fatalf("new target: %+v", got)
+	}
+	_, _ = s.Tick(ctx)
+	if got := kinds(st.Alerts()); len(got) != 2 || got[1] != AlertBelowTarget {
+		t.Fatalf("price already under the new target: %v", got)
+	}
+}
+
+func TestRateLimitIsNotAFailure(t *testing.T) {
+	st, src := NewMemoryStore(), &source{err: fmt.Errorf("search: %w", ErrBusy)}
+	s := &Scheduler{Store: st, Check: src.check, Now: func() time.Time { return t0 }}
+	newWatch(t, st, KindQuery, "a", t0)
+	newWatch(t, st, KindQuery, "b", t0)
+	stats, err := s.Tick(context.Background())
+	if err != nil || stats.Deferred != 2 || stats.Checked != 0 || stats.Failed != 0 {
+		t.Fatalf("%+v %v", stats, err)
+	}
+	ws, _ := st.ListWatches(context.Background())
+	for _, w := range ws {
+		if w.Failures != 0 || w.LastError != "" || !w.NextRunAt.Equal(t0.Add(BusyDelay)) {
+			t.Errorf("watch %+v", w)
+		}
+	}
+}
+
+// A slow batch takes longer than a lease. Another worker must not find any
+// of its watches free, and a check that did lose its lease stores nothing.
+func TestLeaseCoversEachCheck(t *testing.T) {
+	st := NewMemoryStore()
+	clock := t0
+	ctx := context.Background()
+	for _, target := range []string{"a", "b", "c", "d"} {
+		newWatch(t, st, KindQuery, target, t0)
+	}
+	seen := map[string]int{}
+	slow := func(took time.Duration) CheckFunc {
+		return func(_ context.Context, w Watch) (Result, error) {
+			seen[w.Target]++
+			clock = clock.Add(took)
+			return Result{OfferID: w.Target, Price: brl(100), Available: yes(), ObservedAt: clock}, nil
+		}
+	}
+	s := &Scheduler{Store: st, Check: slow(4 * time.Minute), Now: func() time.Time { return clock }}
+	if stats, err := s.Tick(ctx); err != nil || stats.Checked != 4 || len(st.Alerts()) != 4 {
+		t.Fatalf("%+v %v, %d alerts", stats, err, len(st.Alerts()))
+	}
+	for target, n := range seen {
+		if n != 1 {
+			t.Errorf("%s checked %d times", target, n)
+		}
+	}
+
+	lost := newWatch(t, st, KindQuery, "lost", clock)
+	s.Check = func(ctx context.Context, w Watch) (Result, error) {
+		r, err := slow(DefaultLease+time.Second)(ctx, w)
+		if got, _ := st.Claim(ctx, clock, DefaultLease, 1); len(got) != 1 || got[0].ID != lost.ID {
+			t.Fatalf("the other worker got %+v", got)
+		}
+		return r, err
+	}
+	s.Batch = 1
+	if stats, err := s.Tick(ctx); err != nil || stats.Alerts != 0 || len(st.Alerts()) != 4 {
+		t.Errorf("lost lease: %+v %v, %d alerts", stats, err, len(st.Alerts()))
+	}
+}
+
+// brokenStore cannot save one watch.
+type brokenStore struct {
+	*MemoryStore
+	target string
+}
+
+func (b brokenStore) Complete(ctx context.Context, w Watch, as []Alert) error {
+	if w.Target == b.target {
+		return errors.New("cannot save")
+	}
+	return b.MemoryStore.Complete(ctx, w, as)
+}
+
+func TestOneBrokenWatchDoesNotStopTheRest(t *testing.T) {
+	st, src := NewMemoryStore(), &source{price: 199900, at: t0}
+	s := &Scheduler{Store: brokenStore{st, "a"}, Check: src.check, Now: func() time.Time { return t0 }}
+	newWatch(t, st, KindQuery, "a", t0)
+	newWatch(t, st, KindQuery, "b", t0)
+	if _, err := s.Tick(context.Background()); err == nil || src.calls != 2 {
+		t.Fatalf("calls = %d, err = %v; want both checked and the error reported", src.calls, err)
+	}
+}
+
+func TestStoredErrorIsSafe(t *testing.T) {
+	st, src := NewMemoryStore(), &source{err: errors.New("dial tcp 10.0.0.5:5432: refused")}
+	s := &Scheduler{Store: st, Check: src.check, Now: func() time.Time { return t0 }}
+	newWatch(t, st, KindQuery, "a", t0)
+	_, _ = s.Tick(context.Background())
+	if ws, _ := st.ListWatches(context.Background()); ws[0].LastError != "check failed" {
+		t.Errorf("last_error = %q", ws[0].LastError)
+	}
+	s.Describe = func(error) string { return "provider unavailable" }
+	s.Now = func() time.Time { return t0.Add(24 * time.Hour) }
+	_, _ = s.Tick(context.Background())
+	if ws, _ := st.ListWatches(context.Background()); ws[0].LastError != "provider unavailable" {
+		t.Errorf("last_error = %q", ws[0].LastError)
+	}
+}
+
+func TestOnlyConfirmedChecksCount(t *testing.T) {
+	st := NewMemoryStore()
+	clock := t0
+	var r Result
+	s := &Scheduler{Store: st, Check: func(context.Context, Watch) (Result, error) { return r, nil }, Now: func() time.Time { return clock }}
+	newWatch(t, st, KindPage, "https://loja.example/p/1", t0)
+	for i, tc := range []struct {
+		r         Result
+		confirmed bool
+	}{
+		{Result{}, false},
+		{Result{Available: yes()}, false}, // in stock at no known price
+		{Result{Available: no()}, true},
+		{Result{Price: brl(100)}, true},
+	} {
+		r = tc.r
+		clock = clock.Add(100 * time.Hour)
+		_, _ = s.Tick(context.Background())
+		ws, _ := st.ListWatches(context.Background())
+		if got := ws[0].LastConfirmedAt != nil && ws[0].LastConfirmedAt.Equal(clock); got != tc.confirmed || !ws[0].LastSuccessAt.Equal(clock) {
+			t.Errorf("case %d: %+v", i, ws[0])
+		}
 	}
 }

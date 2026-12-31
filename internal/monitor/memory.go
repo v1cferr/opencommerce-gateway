@@ -12,7 +12,6 @@ import (
 type MemoryStore struct {
 	mu      sync.Mutex
 	watches map[int64]*Watch
-	leases  map[int64]time.Time
 	alerts  []Alert
 	keys    map[string]bool
 	nextID  int64
@@ -20,7 +19,7 @@ type MemoryStore struct {
 
 // NewMemoryStore returns an empty store.
 func NewMemoryStore() *MemoryStore {
-	return &MemoryStore{watches: map[int64]*Watch{}, leases: map[int64]time.Time{}, keys: map[string]bool{}}
+	return &MemoryStore{watches: map[int64]*Watch{}, keys: map[string]bool{}}
 }
 
 func (m *MemoryStore) CreateWatch(_ context.Context, w Watch) (Watch, error) {
@@ -28,6 +27,10 @@ func (m *MemoryStore) CreateWatch(_ context.Context, w Watch) (Watch, error) {
 	defer m.mu.Unlock()
 	for _, x := range m.watches {
 		if x.Active && x.Kind == w.Kind && x.Target == w.Target {
+			if w.TargetPrice != nil && (x.TargetPrice == nil || *x.TargetPrice != *w.TargetPrice) {
+				x.TargetPrice, x.Last.TargetMet = w.TargetPrice, false
+				x.NextRunAt, x.LeaseUntil = w.NextRunAt, nil
+			}
 			return *x, nil
 		}
 	}
@@ -42,7 +45,9 @@ func (m *MemoryStore) ListWatches(context.Context) ([]Watch, error) {
 	defer m.mu.Unlock()
 	var out []Watch
 	for _, w := range m.watches {
-		out = append(out, *w)
+		if w.Active {
+			out = append(out, *w)
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
@@ -50,13 +55,7 @@ func (m *MemoryStore) ListWatches(context.Context) ([]Watch, error) {
 
 func (m *MemoryStore) CountActiveWatches(ctx context.Context) (int, error) {
 	ws, _ := m.ListWatches(ctx)
-	n := 0
-	for _, w := range ws {
-		if w.Active {
-			n++
-		}
-	}
-	return n, nil
+	return len(ws), nil
 }
 
 func (m *MemoryStore) DeactivateWatch(_ context.Context, id int64) error {
@@ -66,7 +65,7 @@ func (m *MemoryStore) DeactivateWatch(_ context.Context, id int64) error {
 	if !ok || !w.Active {
 		return ErrNotFound
 	}
-	w.Active = false
+	w.Active, w.LeaseUntil = false, nil
 	return nil
 }
 
@@ -88,10 +87,11 @@ func (m *MemoryStore) Claim(_ context.Context, now time.Time, lease time.Duratio
 	})
 	for _, id := range ids {
 		w := m.watches[id]
-		if len(out) == n || !w.Active || w.NextRunAt.After(now) || m.leases[id].After(now) {
+		if len(out) == n || !w.Active || w.NextRunAt.After(now) || w.LeaseUntil != nil && !w.LeaseUntil.Before(now) {
 			continue
 		}
-		m.leases[id] = now.Add(lease)
+		until := now.Add(lease)
+		w.LeaseUntil = &until
 		out = append(out, *w)
 	}
 	return out, nil
@@ -100,10 +100,12 @@ func (m *MemoryStore) Claim(_ context.Context, now time.Time, lease time.Duratio
 func (m *MemoryStore) Complete(_ context.Context, w Watch, alerts []Alert) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	stored := m.watches[w.ID]
-	w.Active = stored.Active
+	stored, ok := m.watches[w.ID]
+	if !ok || w.LeaseUntil == nil || stored.LeaseUntil == nil || !stored.LeaseUntil.Equal(*w.LeaseUntil) {
+		return ErrLeaseLost
+	}
+	w.LeaseUntil = nil
 	*stored = w
-	delete(m.leases, w.ID)
 	for _, a := range alerts {
 		if m.keys[a.DedupKey] {
 			continue

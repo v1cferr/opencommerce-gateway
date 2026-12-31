@@ -3,6 +3,7 @@ package monitor
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/url"
 	"strings"
@@ -17,11 +18,14 @@ type Scheduler struct {
 	Store  Store
 	Check  CheckFunc
 	Logger *slog.Logger
-	Now    func() time.Time
+	// Describe turns a check's error into the message clients see. Without
+	// it they see a generic one.
+	Describe func(error) string
+	Now      func() time.Time
 	// Lease is how long a claimed watch stays reserved; a crashed
 	// worker's watches are taken again after it.
 	Lease time.Duration
-	// Batch bounds the watches claimed per tick.
+	// Batch bounds the watches checked per tick.
 	Batch int
 	// HostGap is the minimum time between two page checks on one host.
 	HostGap time.Duration
@@ -37,6 +41,8 @@ const (
 	DefaultBatch        = 20
 	DefaultHostGap      = 30 * time.Second
 	DefaultCheckTimeout = 30 * time.Second
+	// BusyDelay is how soon a watch that met a rate limit is tried again.
+	BusyDelay = time.Minute
 )
 
 func (s *Scheduler) now() time.Time {
@@ -60,7 +66,9 @@ type Stats struct {
 	MaxLag                            time.Duration
 }
 
-// Tick claims due watches and checks them one by one.
+// Tick checks due watches one by one, up to Batch. Each is claimed right
+// before its check, so a slow batch cannot outlive a lease. What goes wrong
+// with one watch does not stop the others.
 func (s *Scheduler) Tick(ctx context.Context) (Stats, error) {
 	var st Stats
 	lease, batch := s.Lease, s.Batch
@@ -73,65 +81,86 @@ func (s *Scheduler) Tick(ctx context.Context) (Stats, error) {
 	if s.lastHit == nil {
 		s.lastHit = map[string]time.Time{}
 	}
-	start := s.now()
-	due, err := s.Store.Claim(ctx, start, lease, batch)
-	if err != nil {
-		return st, err
-	}
-	for _, w := range due {
+	var errs []error
+	for range batch {
 		if err := ctx.Err(); err != nil {
-			return st, err // leases expire; the watches are taken again
-		}
-		now := s.now()
-		if lag := now.Sub(w.NextRunAt); lag > st.MaxLag {
-			st.MaxLag = lag
-		}
-		if host := pageHost(w); host != "" && s.HostGap > 0 {
-			if last, ok := s.lastHit[host]; ok && now.Sub(last) < s.HostGap {
-				w.NextRunAt = last.Add(s.HostGap)
-				if err := s.Store.Complete(ctx, w, nil); err != nil {
-					return st, err
-				}
-				st.Deferred++
-				continue
-			}
-			s.lastHit[host] = now
-		}
-		alerts, err := s.run(ctx, &w, now)
-		if err != nil {
 			return st, err
 		}
-		st.Checked++
-		st.Alerts += alerts
-		if w.Failures > 0 {
-			st.Failed++
+		now := s.now()
+		due, err := s.Store.Claim(ctx, now, lease, 1)
+		if err != nil {
+			return st, errors.Join(append(errs, err)...)
+		}
+		if len(due) == 0 {
+			break
+		}
+		err = s.step(ctx, due[0], now, &st)
+		switch {
+		case ctx.Err() != nil:
+			return st, ctx.Err() // the lease expires; the watch is taken again
+		case errors.Is(err, ErrLeaseLost):
+			s.logger().InfoContext(ctx, "watch changed during its check; outcome dropped", "watch", due[0].ID)
+		case err != nil:
+			errs = append(errs, fmt.Errorf("watch %d: %w", due[0].ID, err))
 		}
 	}
-	return st, nil
+	return st, errors.Join(errs...)
 }
 
-func (s *Scheduler) run(ctx context.Context, w *Watch, now time.Time) (int, error) {
+// step runs one claimed watch, or defers it when its source needs a pause.
+func (s *Scheduler) step(ctx context.Context, w Watch, now time.Time, st *Stats) error {
+	st.MaxLag = max(st.MaxLag, now.Sub(w.NextRunAt))
+	postpone := func(until time.Time) error {
+		w.NextRunAt = until
+		st.Deferred++
+		return s.Store.Complete(ctx, w, nil)
+	}
+	if host := pageHost(w); host != "" && s.HostGap > 0 {
+		if last, ok := s.lastHit[host]; ok && now.Sub(last) < s.HostGap {
+			return postpone(last.Add(s.HostGap))
+		}
+		s.lastHit[host] = now
+	}
 	timeout := s.CheckTimeout
 	if timeout <= 0 {
 		timeout = DefaultCheckTimeout
 	}
 	cctx, cancel := context.WithTimeout(ctx, timeout)
-	r, err := s.Check(cctx, *w)
+	r, err := s.Check(cctx, w)
 	cancel()
-	if err != nil {
-		*w = Reschedule(*w, now, false, err)
-		s.logger().WarnContext(ctx, "watch check failed", "watch", w.ID, "failures", w.Failures, "next_run_at", w.NextRunAt, "error", err)
-		return 0, s.Store.Complete(ctx, *w, nil)
+	if ctx.Err() != nil {
+		return ctx.Err() // shutting down is not a failure of the watch
 	}
-	alerts, next := Evaluate(*w, r)
+	if errors.Is(err, ErrBusy) {
+		return postpone(now.Add(BusyDelay))
+	}
+	st.Checked++
+	if err != nil {
+		st.Failed++
+		w = Reschedule(w, now, false, err)
+		// The stored error is shown to clients, so it holds only what
+		// Describe says; the cause goes to the log.
+		w.LastError = "check failed"
+		if s.Describe != nil {
+			w.LastError = s.Describe(err)
+		}
+		s.logger().WarnContext(ctx, "watch check failed", "watch", w.ID, "failures", w.Failures, "next_run_at", w.NextRunAt, "error", err)
+		return s.Store.Complete(ctx, w, nil)
+	}
+	alerts, next := Evaluate(w, r)
 	changed := changedState(w.Last, next)
 	w.Last = next
-	*w = Reschedule(*w, now, changed, nil)
-	if err := s.Store.Complete(ctx, *w, alerts); err != nil {
-		return 0, err
+	if r.confirmed() {
+		w.LastConfirmedAt = &now
 	}
+	// Confirming nothing is no reason to look less often.
+	w = Reschedule(w, now, changed || !r.confirmed(), nil)
+	if err := s.Store.Complete(ctx, w, alerts); err != nil {
+		return err
+	}
+	st.Alerts += len(alerts)
 	s.logger().InfoContext(ctx, "watch checked", "watch", w.ID, "changed", changed, "alerts", len(alerts), "next_run_at", w.NextRunAt)
-	return len(alerts), nil
+	return nil
 }
 
 // Run ticks every interval until ctx ends.
