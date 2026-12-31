@@ -404,7 +404,7 @@ func (s *Store) Search(ctx context.Context, q provider.SearchQuery) ([]commerce.
 	var out []commerce.Offer
 	var failed error
 	for _, c := range found {
-		o, err := s.page(ctx, c.url, q.CEP)
+		o, err := s.page(ctx, c.url)
 		switch {
 		case err == nil:
 			out = append(out, o)
@@ -431,9 +431,9 @@ func ctxErr(out []commerce.Offer, ctx context.Context) error {
 }
 
 // page reads one page, or repeats what it said a moment ago. s.mu is held.
-func (s *Store) page(ctx context.Context, raw string, cep commerce.CEP) (commerce.Offer, error) {
-	now, key := s.cfg.Now(), raw+" "+string(cep)
-	if c, ok := s.cache[key]; ok && now.Before(c.until) {
+func (s *Store) page(ctx context.Context, raw string) (commerce.Offer, error) {
+	now := s.cfg.Now()
+	if c, ok := s.cache[raw]; ok && now.Before(c.until) {
 		return c.offer, c.err
 	}
 	for k, c := range s.cache {
@@ -444,9 +444,9 @@ func (s *Store) page(ctx context.Context, raw string, cep commerce.CEP) (commerc
 	if err := s.wait(ctx); err != nil {
 		return commerce.Offer{}, err
 	}
-	o, err := s.cfg.Pages.LookupOffer(ctx, provider.OfferRef{URL: raw, CEP: cep})
+	o, err := s.cfg.Pages.LookupOffer(ctx, provider.OfferRef{URL: raw})
 	if ctx.Err() == nil {
-		s.cache[key] = cached{o, err, now.Add(pageTTL)}
+		s.cache[raw] = cached{o, err, now.Add(pageTTL)}
 	}
 	return o, err
 }
