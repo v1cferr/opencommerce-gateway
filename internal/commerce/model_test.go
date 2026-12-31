@@ -100,7 +100,15 @@ func TestGTINAndCEP(t *testing.T) {
 			t.Errorf("%s should be valid", g)
 		}
 	}
-	for _, g := range []string{"7891234567890", "1234567", "789123456789a", ""} {
+	invalid := []string{
+		"7891234567890", "1234567", "789123456789a", "",
+		// Placeholders and in-store codes have a correct check digit but
+		// identify nothing outside one shop.
+		"00000000", "000000000000", "0000000000000", "00000000000000",
+		"2000000000008", "2991234567897", "200000000004", "0212345678909", "0412345678903",
+		"20000004", "00000020000004", "12000000000005",
+	}
+	for _, g := range invalid {
 		if ValidGTIN(g) {
 			t.Errorf("%s should be invalid", g)
 		}

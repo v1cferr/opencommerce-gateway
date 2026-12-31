@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -23,11 +24,21 @@ type page struct {
 // fakeFetcher serves fixed pages and records which URLs were requested.
 type fakeFetcher struct {
 	pages     map[string]page
+	redirects map[string]string
 	requested []string
 }
 
-func (f *fakeFetcher) Get(_ context.Context, raw string) (egress.Response, error) {
+func (f *fakeFetcher) Get(ctx context.Context, raw string, onRedirect egress.RedirectCheck) (egress.Response, error) {
 	f.requested = append(f.requested, raw)
+	if to, ok := f.redirects[raw]; ok {
+		u, _ := url.Parse(to)
+		if onRedirect != nil {
+			if err := onRedirect(ctx, u); err != nil {
+				return egress.Response{}, err
+			}
+		}
+		return f.Get(ctx, to, onRedirect)
+	}
 	p, ok := f.pages[raw]
 	if !ok {
 		p = page{status: 404}
@@ -89,7 +100,7 @@ func TestRobotsTxt(t *testing.T) {
 		{"disallowed for everyone", page{200, "User-agent: *\nDisallow: /p/\n"}, ErrDisallowed},
 		{"disallowed for our bot", page{200, "User-agent: OpenCommerceGatewayBot\nDisallow: /\n\nUser-agent: *\nAllow: /\n"}, ErrDisallowed},
 		{"robots refused (403)", page{403, ""}, ErrDisallowed},
-		{"robots erroring (503)", page{503, ""}, ErrDisallowed},
+		{"robots erroring (503)", page{503, ""}, provider.ErrUnavailable},
 		{"no robots (404) allows", page{404, ""}, nil},
 	}
 	for _, tc := range cases {
@@ -165,7 +176,9 @@ func TestPriceEdgeCases(t *testing.T) {
 		{"numeric price", `{"@type":"Offer","price":19.9,"priceCurrency":"BRL"}`, commerce.StatusVerified},
 		{"two prices conflict", `[{"@type":"Offer","price":"10.00","priceCurrency":"BRL"},{"@type":"Offer","price":"12.00","priceCurrency":"BRL"}]`, commerce.StatusConflicting},
 		{"same price twice", `[{"@type":"Offer","price":"10.00","priceCurrency":"BRL"},{"@type":"Offer","price":"10.00","priceCurrency":"BRL"}]`, commerce.StatusVerified},
-		{"aggregate low price", `{"@type":"AggregateOffer","lowPrice":"99.00","priceCurrency":"BRL"}`, commerce.StatusVerified},
+		{"aggregate with one price", `{"@type":"AggregateOffer","lowPrice":"99.00","highPrice":"99.00","priceCurrency":"BRL"}`, commerce.StatusVerified},
+		{"aggregate range is not one price", `{"@type":"AggregateOffer","lowPrice":"99.90","highPrice":"499.90","priceCurrency":"BRL"}`, commerce.StatusConflicting},
+		{"aggregate \"from\" price alone", `{"@type":"AggregateOffer","lowPrice":"99.00","priceCurrency":"BRL"}`, commerce.StatusUnknown},
 		{"other currency", `{"@type":"Offer","price":"10.00","priceCurrency":"USD"}`, commerce.StatusUnknown},
 		{"comma decimal is not guessed", `{"@type":"Offer","price":"10,00","priceCurrency":"BRL"}`, commerce.StatusUnknown},
 		{"too many decimals", `{"@type":"Offer","price":"10.001","priceCurrency":"BRL"}`, commerce.StatusUnknown},
@@ -272,5 +285,48 @@ func TestOGAvailability(t *testing.T) {
 	}
 	if _, ok := availability(ogAvailability("talvez")); ok {
 		t.Error("unknown value mapped")
+	}
+}
+
+// A deploy that breaks robots.txt for a moment must not block the shop for
+// as long as a real rule would.
+func TestRobotsServerErrorIsForgottenSoon(t *testing.T) {
+	const robots = "https://loja.example/robots.txt"
+	f := &fakeFetcher{pages: map[string]page{robots: {503, ""}, productURL: {200, fixture(t)}}}
+	now := fetchedAt
+	v := New(f)
+	v.now = func() time.Time { return now }
+	ref := provider.OfferRef{URL: productURL}
+	for range 2 { // the second answer comes from the cache
+		if _, err := v.LookupOffer(context.Background(), ref); !errors.Is(err, provider.ErrUnavailable) || errors.Is(err, ErrDisallowed) {
+			t.Fatalf("err = %v", err)
+		}
+	}
+	if len(f.requested) != 1 {
+		t.Fatalf("requests = %v", f.requested)
+	}
+	f.pages[robots] = page{200, ""}
+	now = now.Add(robotsRetry + time.Second)
+	if _, err := v.LookupOffer(context.Background(), ref); err != nil {
+		t.Fatalf("still blocked after the server recovered: %v", err)
+	}
+}
+
+func TestRedirectTargetNeedsRobotsPermission(t *testing.T) {
+	for _, target := range []string{"https://loja.example/interno/1", "https://outra.example/p/1"} {
+		f := &fakeFetcher{
+			pages: map[string]page{
+				"https://loja.example/robots.txt":  {200, "User-agent: *\nDisallow: /interno/\n"},
+				"https://outra.example/robots.txt": {200, "User-agent: *\nDisallow: /\n"},
+				target:                             {200, fixture(t)},
+			},
+			redirects: map[string]string{productURL: target},
+		}
+		if _, err := lookup(t, f, productURL); !errors.Is(err, ErrDisallowed) {
+			t.Errorf("%s: err = %v, want ErrDisallowed", target, err)
+		}
+		if slices.Contains(f.requested, target) {
+			t.Errorf("read %s, which robots.txt forbids", target)
+		}
 	}
 }
