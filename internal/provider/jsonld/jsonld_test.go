@@ -344,6 +344,23 @@ func TestBlocksOfOneProductAreCombined(t *testing.T) {
 	if err != nil || o.ListPrice.Status != commerce.StatusConflicting {
 		t.Errorf("one block with the page url: %+v %v", o.ListPrice, err)
 	}
+	// However each block writes the page's address, they are the same product.
+	for _, u := range []string{"https://loja.example/p/fone/135891", "https://www.loja.example/p/fone/135891/", "http://loja.example/p/fone/135891/", "/p/fone/135891/"} {
+		o, err = lookupAt(t, pageURL, "", other+block("135891", `,"url":"`+pageURL+`"`, "199.90")+block("135891", `,"url":"`+u+`"`, "249.90"))
+		if err != nil || o.ListPrice.Status != commerce.StatusConflicting {
+			t.Errorf("block with url %s: %+v %v", u, o.ListPrice, err)
+		}
+	}
+	// No block names this page: none is preferred.
+	o, err = lookupAt(t, pageURL, "", other+block("135891", `,"url":"?cor=preto"`, "199.90")+block("135891", `,"url":"?cor=azul"`, "249.90"))
+	if err != nil || o.ListPrice.Status != commerce.StatusConflicting {
+		t.Errorf("two variants under one SKU: %+v %v", o.ListPrice, err)
+	}
+	// One that names another page is another variant.
+	o, err = lookupAt(t, pageURL, "", other+block("135891", `,"url":"`+pageURL+`"`, "199.90")+block("135891", `,"url":"?cor=azul"`, "249.90"))
+	if err != nil || o.ListPrice.Status != commerce.StatusVerified {
+		t.Errorf("block of another page: %+v %v", o.ListPrice, err)
+	}
 	// A placeholder GTIN does not hide a valid one, and two valid ones that
 	// differ are two items.
 	const zero, valid, otherGTIN = `,"gtin":"0000000000000"`, `,"gtin":"7891234567895"`, `,"gtin":"7891234567888"`
@@ -590,6 +607,11 @@ func TestHostileMicrodataIsCheap(t *testing.T) {
 		if o := lookupPage(t, body); o.ListPrice.Status == commerce.StatusVerified {
 			t.Errorf("%s: price %+v", name, o.ListPrice)
 		}
+	}
+	// Too long to read is not the same as not stated, nor as its beginning.
+	o := lookupPage(t, offer+`<meta itemprop="priceCurrency" content="BRL"><b itemprop="price">`+strings.Repeat(" ", maxText-3)+`1999.90</b></div></div>`)
+	if o.ListPrice.Status != commerce.StatusUnknown {
+		t.Errorf("cut price: %+v", o.ListPrice)
 	}
 	if d := time.Since(start); d > 5*time.Second {
 		t.Errorf("took %s", d)

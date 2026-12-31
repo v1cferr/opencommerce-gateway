@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -510,24 +511,24 @@ func choose(ps []ldProduct, page *url.URL) (ldProduct, error) {
 			return ldProduct{}, ErrAmbiguous
 		}
 		if len(found) > 0 {
-			return combine(found[0], ps)
+			return combine(found[0], ps, match)
 		}
 	}
 	return ldProduct{}, ErrAmbiguous
 }
 
 // combine joins the blocks that describe the chosen product: those with its
-// SKU that name this page or no page at all. Themes and SEO plugins often
+// SKU that match the page like it does or name no page at all. Themes and SEO plugins often
 // describe one product twice. Every offer counts, so blocks that disagree on
 // the price become a conflict. Blocks with different GTINs are not one item.
-func combine(chosen ldProduct, ps []ldProduct) (ldProduct, error) {
+func combine(chosen ldProduct, ps []ldProduct, match func(ldProduct) bool) (ldProduct, error) {
 	if chosen.sku == "" {
 		return chosen, nil
 	}
 	p := chosen
 	p.offers, p.gtin = nil, ""
 	for _, x := range ps {
-		if x.sku != chosen.sku || x.url != chosen.url && x.url != "" && chosen.url != "" {
+		if x.sku != chosen.sku || !match(x) && x.namesPage() {
 			continue
 		}
 		p.offers = append(p.offers, x.offers...)
@@ -543,6 +544,10 @@ func combine(chosen ldProduct, ps []ldProduct) (ldProduct, error) {
 }
 
 func gtin14(g string) string { return strings.Repeat("0", 14-len(g)) + g }
+
+func (p ldProduct) namesPage() bool {
+	return p.url != "" || slices.ContainsFunc(p.offers, func(o ldOffer) bool { return o.url != "" })
+}
 
 func (p ldProduct) pointsTo(page *url.URL) bool {
 	if sameURL(p.url, page) {
