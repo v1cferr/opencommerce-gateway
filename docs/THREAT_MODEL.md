@@ -1,7 +1,8 @@
 # Threat model
 
-Status: initial, for the V1C-137 foundation. Review it whenever a new trust
-boundary appears: provider calls, MCP tools, browser workers, inference.
+Status: covers the foundation, provider calls, REST, MCP and monitoring.
+Review it whenever a new trust boundary appears, such as browser workers or
+inference.
 
 ## Scope and assets
 
