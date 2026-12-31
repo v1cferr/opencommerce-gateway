@@ -96,7 +96,7 @@ CI runs these checks and a few more on every pull request; see
 ## Benchmark
 
 ```sh
-go run ./cmd/commercebench run      # every ready case in invented stores, offline, also part of the tests
+go run -buildvcs=true ./cmd/commercebench run      # every ready case in invented stores, offline, also part of the tests
 ```
 
 Runs with real stores are described in
