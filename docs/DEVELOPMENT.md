@@ -72,7 +72,8 @@ gitleaks git .
 markdownlint-cli2 "**/*.md"
 ```
 
-CI runs the same checks on every pull request (`.github/workflows/ci.yml`).
+CI runs these checks and a few more on every pull request; see
+[Continuous integration](CI.md).
 
 ## Migrations
 

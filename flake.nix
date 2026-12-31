@@ -19,6 +19,9 @@
             govulncheck
             gitleaks
             markdownlint-cli2
+            actionlint
+            shellcheck
+            zizmor
             syft
             postgresql_17
           ];
