@@ -1,6 +1,6 @@
 # Architecture
 
-Implemented (V1C-137): configuration, REST health and readiness, PostgreSQL connectivity and migrations, Compose testbed. Everything else below is proposed. Decisions are recorded in [ADRs](adr/README.md).
+Implemented (V1C-137): configuration, REST health and readiness, PostgreSQL connectivity and migrations, Compose testbed. Implemented (V1C-138): exact money, the canonical model with field-level provenance, the v1 JSON Schema contract with fixtures, and capability-based provider ports. Everything else below is proposed. Decisions are recorded in [ADRs](adr/README.md).
 
 ## Scope
 
