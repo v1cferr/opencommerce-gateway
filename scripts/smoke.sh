@@ -81,11 +81,15 @@ expect /readyz '"database":"up"'
 
 # No provider is configured, so a search is valid and empty.
 expect '/v1/search?q=fone' '"offers":[]'
+expect /v1/watches '"watches":[]'
 answer="$(mcp '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"0"}}}')"
 [[ "$answer" == *'"opencommerce-gateway"'* ]] || fail "MCP initialize answered: $answer"
 answer="$(mcp '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search_products","arguments":{"query":"fone"}}}')"
 [[ "$answer" == *'"structuredContent"'* && "$answer" != *'"isError":true'* ]] || fail "MCP search answered: $answer"
 echo "ok: MCP initialize and search_products"
+
+# A watch is kept across the restart below.
+curl -fsS --max-time 10 "$base/v1/watches" -H 'Content-Type: application/json' -d '{"query":"fone"}' >/dev/null || fail "POST /v1/watches"
 
 # Web pages must not reach the API. Only the real container shows this:
 # there, every connection comes from the bridge network.
@@ -99,6 +103,7 @@ compose restart gateway >/dev/null 2>&1
 compose up -d --no-build --wait --wait-timeout 60 >/dev/null 2>&1 || fail "gateway did not come back after a restart"
 find_base
 expect /readyz '"database":"up"'
+expect /v1/watches '"target":"fone"'
 
 # SIGTERM must drain and exit cleanly, not be killed.
 compose stop --timeout 20 gateway >/dev/null 2>&1
