@@ -5,11 +5,13 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
+	"github.com/v1cferr/opencommerce-gateway/internal/federation"
 	"github.com/v1cferr/opencommerce-gateway/internal/monitor"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider"
 	"github.com/v1cferr/opencommerce-gateway/internal/resolve"
@@ -26,9 +28,20 @@ const (
 // ErrTooManyWatches means the configured cap on active watches is reached.
 var ErrTooManyWatches = errors.New("too many active watches")
 
+// ErrItemChanged means a watched page no longer shows the product it was
+// watched for.
+var ErrItemChanged = errors.New("the page now leads to another address or product; if it is the right one, watch the new address instead")
+
+// PastOffer is an offer as it was from Since until its ObservedAt, the last
+// time the same values were seen.
+type PastOffer struct {
+	Offer commerce.Offer
+	Since time.Time
+}
+
 // HistoryStore is implemented by stores that keep every observation.
 type HistoryStore interface {
-	OfferHistory(ctx context.Context, id string, limit int) ([]commerce.Offer, error)
+	OfferHistory(ctx context.Context, id string, limit int) ([]PastOffer, error)
 }
 
 func (s *Service) watchInterval() time.Duration {
@@ -61,7 +74,8 @@ type WatchInput struct {
 	TargetPrice string `json:"target_price,omitempty" jsonschema:"optional price in BRL (decimal string) that raises a below_target alert when reached"`
 }
 
-// WatchOutput is the watch, new or existing: watching twice is one watch.
+// WatchOutput is the watch, new or existing: watching twice is one watch,
+// and a new target price replaces the old one.
 type WatchOutput struct {
 	Watch monitor.Watch `json:"watch"`
 }
@@ -110,7 +124,6 @@ func (s *Service) WatchProduct(ctx context.Context, in WatchInput) (WatchOutput,
 		if existing == nil {
 			return WatchOutput{}, fmt.Errorf("%w: limit is %d", ErrTooManyWatches, s.maxWatches())
 		}
-		return WatchOutput{Watch: *existing}, nil
 	}
 	got, err := st.CreateWatch(ctx, w)
 	if err != nil {
@@ -137,8 +150,9 @@ func findWatch(ctx context.Context, st monitor.Store, kind monitor.Kind, target 
 // ListWatchesInput has no parameters.
 type ListWatchesInput struct{}
 
-// WatchStatus is a watch with a freshness verdict: stale means the last
-// successful check is older than twice its current interval.
+// WatchStatus is a watch with a freshness verdict: stale means nothing about
+// the offer was confirmed for more than twice the watch's current interval,
+// even if its checks succeed.
 type WatchStatus struct {
 	monitor.Watch
 	Stale bool `json:"stale"`
@@ -163,10 +177,11 @@ func (s *Service) ListWatches(ctx context.Context, _ ListWatchesInput) (ListWatc
 	now := s.now()
 	for _, w := range ws {
 		interval := max(w.CurrentInterval, w.BaseInterval)
-		stale := w.LastSuccessAt != nil && now.Sub(*w.LastSuccessAt) > 2*interval
-		if w.LastSuccessAt == nil && now.Sub(w.CreatedAt) > 2*interval {
-			stale = true // never succeeded
+		since := w.CreatedAt // never confirmed
+		if w.LastConfirmedAt != nil {
+			since = *w.LastConfirmedAt
 		}
+		stale := now.Sub(since) > 2*interval
 		w.Target = clean(w.Target)
 		out.Watches = append(out.Watches, WatchStatus{Watch: w, Stale: stale})
 	}
@@ -252,8 +267,10 @@ type PriceHistoryInput struct {
 	Limit int    `json:"limit,omitempty" jsonschema:"1 to 200 observations (default 50)"`
 }
 
-// PricePoint is one observation, re-assessed for freshness now.
+// PricePoint is what was seen from Since to ObservedAt, re-assessed for
+// freshness now.
 type PricePoint struct {
+	Since      time.Time                           `json:"since"`
 	ObservedAt time.Time                           `json:"observed_at"`
 	ListPrice  commerce.Field[commerce.Money]      `json:"list_price"`
 	PixPrice   commerce.Field[commerce.Money]      `json:"pix_price"`
@@ -290,9 +307,9 @@ func (s *Service) PriceHistory(ctx context.Context, in PriceHistoryInput) (Price
 	}
 	out := PriceHistoryOutput{OfferID: id, Points: make([]PricePoint, 0, len(offers))}
 	now, ttl := s.now(), s.ttl()
-	for _, o := range offers {
-		o = resolve.Freshen(o, now, ttl)
-		out.Points = append(out.Points, PricePoint{ObservedAt: o.ObservedAt, ListPrice: o.ListPrice, PixPrice: o.PixPrice, Stock: o.Stock})
+	for _, past := range offers {
+		o := resolve.Freshen(past.Offer, now, ttl)
+		out.Points = append(out.Points, PricePoint{Since: past.Since, ObservedAt: o.ObservedAt, ListPrice: o.ListPrice, PixPrice: o.PixPrice, Stock: o.Stock})
 	}
 	return out, nil
 }
@@ -310,12 +327,25 @@ func (s *Service) CheckWatch(ctx context.Context, w monitor.Watch) (monitor.Resu
 			return monitor.Result{}, err
 		}
 		o := out.Offer
-		r := monitor.Result{OfferID: o.ID, ObservedAt: o.ObservedAt}
+		item := ""
+		if g, ok := strings.CutPrefix(o.VariantID, "gtin:"); ok {
+			if g14, ok := resolve.GTIN14(g); ok {
+				item = "gtin:" + g14
+			}
+		}
+		// A shop that drops a product often redirects its page to another
+		// one, whose price is not news about this product.
+		moved := resolve.CanonicalURL(o.URL) != resolve.CanonicalURL(w.Target)
+		known := w.Last.Item != "" && item != ""
+		if known && item != w.Last.Item || moved && !known {
+			return monitor.Result{}, ErrItemChanged
+		}
+		r := monitor.Result{OfferID: o.ID, Item: item, ObservedAt: o.ObservedAt}
 		if p, _, ok := bestConfirmedPrice(o); ok {
 			r.Price = &p
 		}
 		if confirmed(o.Stock.Status) && o.Stock.Value != nil {
-			v := *o.Stock.Value == commerce.StockInStock || *o.Stock.Value == commerce.StockLimited
+			v := inStock(o)
 			r.Available = &v
 		}
 		return r, nil
@@ -326,7 +356,12 @@ func (s *Service) CheckWatch(ctx context.Context, w monitor.Watch) (monitor.Resu
 		}
 		if out.Pick == nil {
 			if len(out.Sources) == 0 || allFailed(out.Sources) {
-				return monitor.Result{}, errors.New("no provider answered")
+				// Watches share the providers' limits with each other and
+				// with the person's own searches.
+				if slices.ContainsFunc(out.Sources, func(r federation.SourceReport) bool { return r.Outcome == federation.OutcomeRateLimited }) {
+					return monitor.Result{}, monitor.ErrBusy
+				}
+				return monitor.Result{}, fmt.Errorf("%w: no provider answered", provider.ErrUnavailable)
 			}
 			return monitor.Result{ObservedAt: s.now()}, nil // nothing confirmed: no alert, state kept
 		}

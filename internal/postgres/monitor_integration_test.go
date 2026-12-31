@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -147,6 +148,70 @@ func TestConcurrentClaims(t *testing.T) {
 	for id, n := range seen {
 		if n != 1 {
 			t.Errorf("watch %d claimed %d times", id, n)
+		}
+	}
+}
+
+func TestMonitorStoreLeaseAndTarget(t *testing.T) {
+	s := monitorStore(t)
+	ctx := context.Background()
+	t0 := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Hour)
+	target := fmt.Sprintf("itest:%d", time.Now().UnixNano())
+	in := monitor.Watch{Kind: monitor.KindQuery, Target: target, TargetPrice: brlMoney(180000), BaseInterval: time.Hour, NextRunAt: t0}
+	w, err := s.CreateWatch(ctx, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim := func(at time.Time) monitor.Watch {
+		t.Helper()
+		got, err := s.Claim(ctx, at, time.Minute, 1)
+		if err != nil || len(got) != 1 || got[0].ID != w.ID || got[0].LeaseUntil == nil {
+			t.Fatalf("claim: %+v %v", got, err)
+		}
+		return got[0]
+	}
+	alert := []monitor.Alert{{WatchID: w.ID, Kind: monitor.AlertPriceDrop, OfferID: "o", ObservedAt: t0, DedupKey: target}}
+
+	// A worker whose lease expired and was taken over stores nothing.
+	first := claim(t0)
+	second := claim(t0.Add(2 * time.Minute))
+	if err := s.Complete(ctx, first, alert); !errors.Is(err, monitor.ErrLeaseLost) {
+		t.Fatalf("expired lease: %v", err)
+	}
+	// The error is cut between characters, and everything round-trips.
+	second.LastError = strings.Repeat("a", 499) + "ção\x00"
+	second.LastConfirmedAt, second.Last = &t0, monitor.State{OfferID: "o", Item: "gtin:07891234567895", Price: brlMoney(170000), TargetMet: true}
+	if err := s.Complete(ctx, second, nil); err != nil {
+		t.Fatal(err)
+	}
+	third := claim(t0.Add(4 * time.Minute))
+	if third.LastError != strings.Repeat("a", 499) || !third.LastConfirmedAt.Equal(t0) || third.Last.Item != "gtin:07891234567895" || !third.Last.TargetMet {
+		t.Errorf("stored = %+v", third)
+	}
+
+	// Watching again without a target, or with the same one, changes nothing.
+	for _, p := range []*commerce.Money{nil, brlMoney(180000)} {
+		in.TargetPrice = p
+		if got, err := s.CreateWatch(ctx, in); err != nil || got.ID != w.ID || got.TargetPrice.AmountMinor != 180000 || got.LeaseUntil == nil {
+			t.Fatalf("%+v %v", got, err)
+		}
+	}
+	// A new target is judged from scratch: the check in progress is dropped.
+	in.TargetPrice, in.NextRunAt = brlMoney(175000), t0.Add(5*time.Minute)
+	got, err := s.CreateWatch(ctx, in)
+	if err != nil || got.ID != w.ID || got.TargetPrice.AmountMinor != 175000 || got.Last.TargetMet || !got.NextRunAt.Equal(in.NextRunAt) {
+		t.Fatalf("%+v %v", got, err)
+	}
+	if err := s.Complete(ctx, third, alert); !errors.Is(err, monitor.ErrLeaseLost) {
+		t.Fatalf("check of the old target: %v", err)
+	}
+	as, err := s.ListAlerts(ctx, 0, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range as {
+		if a.WatchID == w.ID {
+			t.Errorf("alert from a lost lease: %+v", a)
 		}
 	}
 }

@@ -14,6 +14,9 @@ import (
 
 // shop is a merchant page whose price the test changes.
 type shop struct {
+	// url and variant, when set, are what the page now leads to.
+	url, variant string
+
 	price int64
 	at    time.Time
 	stock commerce.StockState
@@ -22,7 +25,14 @@ type shop struct {
 func (*shop) Info() provider.Info { return provider.Info{ID: "jsonld-verifier"} }
 func (s *shop) LookupOffer(_ context.Context, ref provider.OfferRef) (commerce.Offer, error) {
 	o := offer("jsonld-verifier", "gtin:7891234567895", "loja.example", s.price, commerce.StatusVerified)
-	o.ID, o.URL, o.ObservedAt = "jsonld:"+ref.URL, ref.URL, s.at
+	u := ref.URL
+	if s.url != "" {
+		u = s.url
+	}
+	o.ID, o.URL, o.ObservedAt = "jsonld:"+u, u, s.at
+	if s.variant != "" {
+		o.VariantID = s.variant
+	}
 	o.Evidence[0].RetrievedAt = s.at
 	o.Stock = commerce.Known(commerce.StatusVerified, s.stock, "e1")
 	return o, nil
@@ -84,7 +94,7 @@ func TestPageWatchAlertsOnce(t *testing.T) {
 }
 
 func TestQueryWatchFollowsTheBestConfirmedPrice(t *testing.T) {
-	s, _ := svc(offer("lomadee", "gtin:7891234567895", "a.example", 189900, commerce.StatusVerified))
+	s, _ := svc(titled(offer("lomadee", "gtin:7891234567895", "a.example", 189900, commerce.StatusVerified), "ThinkPad T480"))
 	f := s.Searcher.(*fakeSearch)
 	f.res.Sources = []federation.SourceReport{{ProviderID: "lomadee", Outcome: federation.OutcomeOK}}
 	s.Monitor = monitor.NewMemoryStore()
@@ -98,8 +108,13 @@ func TestQueryWatchFollowsTheBestConfirmedPrice(t *testing.T) {
 	}
 	// No provider answering is a failure (backoff), not "no change".
 	f.res = federation.Result{}
-	if _, err := s.CheckWatch(context.Background(), w.Watch); err == nil {
-		t.Error("a check with no sources succeeded")
+	if _, err := s.CheckWatch(context.Background(), w.Watch); !errors.Is(err, provider.ErrUnavailable) {
+		t.Errorf("a check with no sources: %v", err)
+	}
+	// Neither is our own rate limit: the watch only waits.
+	f.res.Sources = []federation.SourceReport{{ProviderID: "lomadee", Outcome: federation.OutcomeRateLimited}}
+	if _, err := s.CheckWatch(context.Background(), w.Watch); !errors.Is(err, monitor.ErrBusy) {
+		t.Errorf("rate limited: %v", err)
 	}
 }
 
@@ -134,6 +149,11 @@ func TestWatchInputAndLimits(t *testing.T) {
 	if _, err := s.WatchProduct(context.Background(), WatchInput{Query: "monitor"}); !errors.Is(err, ErrTooManyWatches) {
 		t.Errorf("cap: %v", err)
 	}
+	// At the cap, an existing watch still takes a new target price.
+	target, err := s.WatchProduct(context.Background(), WatchInput{Query: "fone", TargetPrice: "99.90"})
+	if err != nil || target.Watch.ID != a.Watch.ID || target.Watch.TargetPrice == nil || target.Watch.TargetPrice.AmountMinor != 9990 {
+		t.Errorf("new target at cap: %+v %v", target, err)
+	}
 	// At the cap, an existing watch is still returned.
 	if got, err := s.WatchProduct(context.Background(), WatchInput{Query: "fone"}); err != nil || got.Watch.ID != a.Watch.ID {
 		t.Errorf("existing at cap: %v", err)
@@ -154,24 +174,42 @@ func TestWatchInputAndLimits(t *testing.T) {
 func TestWatchesReportStaleness(t *testing.T) {
 	s, st, _ := monitored()
 	w, _ := s.WatchProduct(context.Background(), WatchInput{URL: "https://loja.example/p/1"})
-	last := now.Add(-5 * time.Hour)
-	w.Watch.LastSuccessAt, w.Watch.CreatedAt = &last, now.Add(-10*time.Hour)
-	if err := st.Complete(context.Background(), w.Watch, nil); err != nil {
-		t.Fatal(err)
-	}
-	out, err := s.ListWatches(context.Background(), ListWatchesInput{})
-	if err != nil || len(out.Watches) != 1 || !out.Watches[0].Stale {
-		t.Fatalf("5h since success on a 1h watch should be stale: %+v %v", out, err)
+	ago := func(h int) *time.Time { at := now.Add(-time.Duration(h) * time.Hour); return &at }
+	for _, tc := range []struct {
+		name      string
+		confirmed *time.Time
+		created   int
+		stale     bool
+	}{
+		{"confirmed 5h ago", ago(5), 10, true},
+		{"confirmed 1h ago", ago(1), 10, false},
+		// Its checks succeed, but none said a price or a stock.
+		{"never confirmed", nil, 10, true},
+		{"new", nil, 1, false},
+	} {
+		claimed, err := st.Claim(context.Background(), now, time.Minute, 1)
+		if err != nil || len(claimed) != 1 || claimed[0].ID != w.Watch.ID {
+			t.Fatalf("claim: %+v %v", claimed, err)
+		}
+		x := claimed[0]
+		x.LastSuccessAt, x.LastConfirmedAt, x.CreatedAt = ago(0), tc.confirmed, *ago(tc.created)
+		if err := st.Complete(context.Background(), x, nil); err != nil {
+			t.Fatal(err)
+		}
+		out, err := s.ListWatches(context.Background(), ListWatchesInput{})
+		if err != nil || len(out.Watches) != 1 || out.Watches[0].Stale != tc.stale {
+			t.Errorf("%s: %+v %v, want stale %v", tc.name, out, err, tc.stale)
+		}
 	}
 }
 
 type historyStore struct {
 	*memStore
-	offers []commerce.Offer
+	offers []PastOffer
 }
 
-func (h historyStore) OfferHistory(_ context.Context, id string, limit int) ([]commerce.Offer, error) {
-	if len(h.offers) == 0 || h.offers[0].ID != id {
+func (h historyStore) OfferHistory(_ context.Context, id string, limit int) ([]PastOffer, error) {
+	if len(h.offers) == 0 || h.offers[0].Offer.ID != id {
 		return nil, provider.ErrNotFound
 	}
 	return h.offers[:min(limit, len(h.offers))], nil
@@ -187,15 +225,48 @@ func TestPriceHistoryLabelsOldPointsStale(t *testing.T) {
 	old.ObservedAt = now.Add(-30 * 24 * time.Hour)
 	old.Evidence = []commerce.Evidence{{ID: "e1", ProviderID: "lomadee", SourceURL: recent.URL, RetrievedAt: old.ObservedAt, Method: commerce.MethodOfficialAPI}}
 	old.ListPrice = commerce.Known(commerce.StatusVerified, brl(199900), "e1")
-	s.Store = historyStore{memStore: &memStore{}, offers: []commerce.Offer{recent, old}}
+	s.Store = historyStore{memStore: &memStore{}, offers: []PastOffer{{recent, now.Add(-time.Hour)}, {old, old.ObservedAt}}}
 	out, err := s.PriceHistory(context.Background(), PriceHistoryInput{ID: recent.ID})
 	if err != nil || len(out.Points) != 2 {
 		t.Fatalf("%+v %v", out, err)
+	}
+	if !out.Points[0].Since.Equal(now.Add(-time.Hour)) || !out.Points[0].ObservedAt.Equal(recent.ObservedAt) {
+		t.Errorf("since %s, observed at %s", out.Points[0].Since, out.Points[0].ObservedAt)
 	}
 	if out.Points[0].ListPrice.Status != commerce.StatusVerified || out.Points[1].ListPrice.Status != commerce.StatusStale {
 		t.Errorf("statuses = %s, %s", out.Points[0].ListPrice.Status, out.Points[1].ListPrice.Status)
 	}
 	if _, err := s.PriceHistory(context.Background(), PriceHistoryInput{ID: recent.ID, Limit: MaxHistory + 1}); !errors.Is(err, ErrInvalidInput) {
 		t.Errorf("limit: %v", err)
+	}
+}
+
+func TestPageWatchNoticesAnotherProduct(t *testing.T) {
+	const page, other = "https://loja.example/p/t480", "https://loja.example/p/t14"
+	const same, different = "gtin:7891234567895", "gtin:7891234567888"
+	for _, tc := range []struct {
+		name, url, variant, known string
+		changed                   bool
+	}{
+		{"same page", page, same, "", false},
+		{"same page, tracking and www", "https://www.loja.example/p/t480/?utm_source=x", same, "gtin:07891234567895", false},
+		{"redirected, nothing known", other, same, "", true},
+		{"redirected to another product", other, different, "gtin:07891234567895", true},
+		{"redirected, product not stated", other, "url:" + other, "gtin:07891234567895", true},
+		{"new address of the same product", other, same, "gtin:07891234567895", false},
+		{"page reused for another product", page, different, "gtin:07891234567895", true},
+	} {
+		s, _, sh := monitored()
+		sh.url, sh.variant = tc.url, tc.variant
+		r, err := s.CheckWatch(context.Background(), monitor.Watch{Kind: monitor.KindPage, Target: page, Last: monitor.State{Item: tc.known}})
+		if errors.Is(err, ErrItemChanged) != tc.changed || err != nil && !tc.changed {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+		if err == nil && r.Item != "gtin:07891234567895" {
+			t.Errorf("%s: item %q", tc.name, r.Item)
+		}
+	}
+	if code, msg := Describe(ErrItemChanged); code != 422 || msg != ErrItemChanged.Error() {
+		t.Errorf("described as %d %q", code, msg)
 	}
 }

@@ -376,6 +376,9 @@
           "401": {
             "$ref": "#/components/responses/Err"
           },
+          "403": {
+            "$ref": "#/components/responses/Err"
+          },
           "404": {
             "$ref": "#/components/responses/Err"
           },
@@ -528,6 +531,9 @@
           "401": {
             "$ref": "#/components/responses/Err"
           },
+          "403": {
+            "$ref": "#/components/responses/Err"
+          },
           "500": {
             "$ref": "#/components/responses/Err"
           },
@@ -567,7 +573,13 @@
           "401": {
             "$ref": "#/components/responses/Err"
           },
+          "403": {
+            "$ref": "#/components/responses/Err"
+          },
           "409": {
+            "$ref": "#/components/responses/Err"
+          },
+          "415": {
             "$ref": "#/components/responses/Err"
           },
           "500": {
@@ -610,6 +622,9 @@
             "$ref": "#/components/responses/Err"
           },
           "401": {
+            "$ref": "#/components/responses/Err"
+          },
+          "403": {
             "$ref": "#/components/responses/Err"
           },
           "404": {
@@ -665,6 +680,9 @@
             "$ref": "#/components/responses/Err"
           },
           "401": {
+            "$ref": "#/components/responses/Err"
+          },
+          "403": {
             "$ref": "#/components/responses/Err"
           },
           "500": {
@@ -1165,6 +1183,11 @@
             "type": "string",
             "format": "date-time"
           },
+          "last_confirmed_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Last check that confirmed a price or that the offer is out of stock"
+          },
           "failures": {
             "type": "integer",
             "minimum": 0
@@ -1184,11 +1207,16 @@
               },
               "available": {
                 "type": "boolean"
+              },
+              "item": {
+                "type": "string",
+                "description": "The product the page showed, as gtin:<GTIN-14>, when it says"
               }
             }
           },
           "stale": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Nothing confirmed for more than twice the current interval, even if checks succeed"
           }
         }
       },
@@ -1298,15 +1326,22 @@
       "PricePoint": {
         "type": "object",
         "required": [
+          "since",
           "observed_at",
           "list_price",
           "pix_price",
           "stock"
         ],
         "properties": {
+          "since": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When these values were first seen"
+          },
           "observed_at": {
             "type": "string",
-            "format": "date-time"
+            "format": "date-time",
+            "description": "When they were last seen"
           },
           "list_price": {
             "$ref": "../schemas/v1/commerce.schema.json#/$defs/moneyField"

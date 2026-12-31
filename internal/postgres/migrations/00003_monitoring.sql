@@ -17,12 +17,16 @@ CREATE TABLE commerce.watches (
     lease_until        timestamptz,
     last_run_at        timestamptz,
     last_success_at    timestamptz,
+    -- A check can succeed without confirming anything about the offer.
+    last_confirmed_at  timestamptz,
     failures           integer     NOT NULL DEFAULT 0,
     last_error         text,
     -- Last confirmed state, compared with each new check.
     last_offer_id      text,
+    last_item          text,
     last_price_minor   bigint,
-    last_available     boolean
+    last_available     boolean,
+    last_target_met    boolean     NOT NULL DEFAULT false
 );
 
 -- One active watch per target: watching twice is the same watch.
@@ -42,8 +46,16 @@ CREATE TABLE commerce.alerts (
     dedup_key   text        NOT NULL UNIQUE
 );
 
+-- Retention counts from when values were last confirmed.
+DROP INDEX commerce.offer_observations_recorded;
+CREATE INDEX offer_observations_observed
+    ON commerce.offer_observations (observed_at);
+
 CREATE INDEX alerts_recent ON commerce.alerts (created_at DESC, id DESC);
 
 -- +goose Down
+DROP INDEX commerce.offer_observations_observed;
+CREATE INDEX offer_observations_recorded
+    ON commerce.offer_observations (recorded_at);
 DROP TABLE commerce.alerts;
 DROP TABLE commerce.watches;

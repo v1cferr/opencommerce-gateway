@@ -80,6 +80,10 @@ gitleaks git .
 markdownlint-cli2 "**/*.md"
 ```
 
+Integration tests take turns on the database. Stop the gateway first
+(`docker compose stop gateway`) if it uses the same one: its scheduler would
+run the watches that the tests create.
+
 CI runs these checks and a few more on every pull request; see
 [Continuous integration](CI.md).
 

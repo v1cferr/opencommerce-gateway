@@ -16,6 +16,7 @@ import (
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider"
+	"github.com/v1cferr/opencommerce-gateway/internal/service"
 )
 
 // OfferStore keeps offer observations in commerce.offer_observations.
@@ -148,25 +149,26 @@ func money(f commerce.Field[commerce.Money]) (*int64, *string) {
 }
 
 // OfferHistory returns up to limit observations of id, newest first.
-func (s *OfferStore) OfferHistory(ctx context.Context, id string, limit int) ([]commerce.Offer, error) {
+func (s *OfferStore) OfferHistory(ctx context.Context, id string, limit int) ([]service.PastOffer, error) {
 	rows, err := s.pool.Query(ctx, `
-SELECT document FROM commerce.offer_observations
+SELECT document, recorded_at FROM commerce.offer_observations
 WHERE offer_id = $1 ORDER BY observed_at DESC, id DESC LIMIT $2`, id, limit)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: offer history: %w", err)
 	}
 	defer rows.Close()
-	var out []commerce.Offer
+	var out []service.PastOffer
 	for rows.Next() {
 		var doc []byte
-		if err := rows.Scan(&doc); err != nil {
+		var since time.Time
+		if err := rows.Scan(&doc, &since); err != nil {
 			return nil, fmt.Errorf("postgres: offer history: %w", err)
 		}
 		var o commerce.Offer
 		if err := json.Unmarshal(doc, &o); err != nil {
 			return nil, fmt.Errorf("postgres: decode offer: %w", err)
 		}
-		out = append(out, o)
+		out = append(out, service.PastOffer{Offer: o, Since: since.UTC()})
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("postgres: offer history: %w", err)
@@ -177,12 +179,12 @@ WHERE offer_id = $1 ORDER BY observed_at DESC, id DESC LIMIT $2`, id, limit)
 	return out, nil
 }
 
-// PurgeObservations deletes observations recorded before cutoff, except
+// PurgeObservations deletes observations last confirmed before cutoff, except
 // each offer's latest, so get_offer keeps working. It returns the count.
 func (s *OfferStore) PurgeObservations(ctx context.Context, cutoff time.Time) (int64, error) {
 	tag, err := s.pool.Exec(ctx, `
 DELETE FROM commerce.offer_observations o
-WHERE o.recorded_at < $1
+WHERE o.observed_at < $1
   AND o.id <> (
     SELECT l.id FROM commerce.offer_observations l
     WHERE l.offer_id = o.offer_id ORDER BY l.observed_at DESC, l.id DESC LIMIT 1

@@ -67,7 +67,7 @@ func New(svc *service.Service, version string) *mcp.Server {
 	if _, ok := svc.Store.(service.HistoryStore); ok {
 		mcp.AddTool(s, &mcp.Tool{
 			Name:        "price_history",
-			Description: "How an offer's price and stock changed over time, newest first. A point is stored only when something changed; old points come back stale.",
+			Description: "How an offer's price and stock changed over time, newest first. Each point is one set of values, seen from 'since' to 'observed_at'; old points come back stale.",
 			Annotations: ro("Price history"),
 		}, adapt(svc.PriceHistory))
 	}
@@ -77,12 +77,12 @@ func New(svc *service.Service, version string) *mcp.Server {
 		no, yes := false, true
 		mcp.AddTool(s, &mcp.Tool{
 			Name:        "watch_product",
-			Description: "Start monitoring a product page (url) or a product query (query) and raise alerts when the confirmed price drops, reaches target_price, or stock comes back. Watching the same target again returns the existing watch. Only do this when the user asks to be alerted.",
+			Description: "Start monitoring a product page (url) or a product query (query) and raise alerts when the confirmed price drops, reaches target_price, or stock comes back. Watching the same target again returns the existing watch, with the new target_price if one is given. Only do this when the user asks to be alerted.",
 			Annotations: &mcp.ToolAnnotations{Title: "Watch product", ReadOnlyHint: false, IdempotentHint: true, DestructiveHint: &no, OpenWorldHint: &yes},
 		}, adapt(svc.WatchProduct))
 		mcp.AddTool(s, &mcp.Tool{
 			Name:        "list_watches",
-			Description: "List active watches with their last confirmed price, schedule, failures and whether they are stale.",
+			Description: "List active watches with their last confirmed price, schedule, failures and whether they are stale (nothing confirmed lately, even if checks succeed).",
 			Annotations: ro("List watches"),
 		}, adapt(svc.ListWatches))
 		mcp.AddTool(s, &mcp.Tool{
