@@ -38,15 +38,16 @@ var accessories = wordSet(`para pra p compativel compatible for
 	suporte base dock bateria battery tela display lcd peca pecas kit bolsa mochila
 	pulseira almofada espuma refil cartucho toner antena parafuso tampa carcaca dobradica
 	vidro estojo cesto forro papel grade filtro flex conector botao
-	alto skin adesivo strap correia ventoinha`)
+	alto skin adesivo strap correia ventoinha gabinete painel prateleira
+	carregador charger fonte cartao cooler lente resistencia helice borracha mangueira`)
 
 // goods are products of their own, "Teclado Logitech MX Keys", but parts or
 // extras next to a device's name: "Teclado ThinkPad T480", "Jogo FC 25 PS5".
 var (
-	goods = wordSet(`teclado camera lente fonte controle cooler memoria placa ssd hd cartao
-	carregador charger jogo jogos game`)
+	goods   = wordSet(`teclado mouse camera controle memoria placa ssd hd jogo game`)
 	devices = wordSet(`notebook laptop computador pc desktop celular smartphone tablet tv
 	iphone ipad macbook galaxy moto motorola redmi xiaomi echo kindle airpod
+	condicionado maquina lavadora geladeira impressora drone cama
 	thinkpad ideapad inspiron vostro latitude vivobook aspire nitro
 	playstation ps4 ps5 xbox nintendo switch`)
 )
@@ -54,7 +55,7 @@ var (
 // components are sold alone and inside computers. Someone who starts a query
 // with one is not asking for the computer.
 var (
-	components = wordSet(`placa rtx gtx rx geforce radeon ryzen ssd hd nvme memoria ram ddr3 ddr4 ddr5`)
+	components = wordSet(`placa processador rtx gtx rx geforce radeon ryzen ssd hd nvme memoria ram ddr3 ddr4 ddr5`)
 	computers  = wordSet(`notebook laptop computador pc desktop`)
 )
 
@@ -71,7 +72,7 @@ var (
 // also follow a name without a number, as in "Switch Lite"; a "MacBook Pro" is
 // still what someone asking for a MacBook wants.
 var (
-	modelVersions = wordSet(`fe lite pro max plus ultra mini`)
+	modelVersions = wordSet(`fe lite pro max plus ultra mini ti super`)
 	lineVersions  = wordSet(`lite mini`)
 )
 
@@ -83,7 +84,7 @@ var units = wordSet(`gb tb mb l lt litro ml kg g w v hz mah cm mm m pol polegada
 
 // queryPrice is a price limit written in the query. The last group is the
 // word after a number that has no currency: "até 12 litros" is no price.
-var queryPrice = regexp.MustCompile(`(?:\b(?:ate|abaixo de|menos de|no maximo) )?(?:r\$ ?\d[\d.,]*(?: ?mil\b| ?k\b)?(?: ?reais\b)?|\d[\d.,]*(?: ?mil| ?k)? ?(?:reais|real|contos?)\b)|\b(?:ate|abaixo de|menos de|no maximo) \d[\d.,]*(?: ?mil\b| ?k\b)?( ?[a-z"”]+)?`)
+var queryPrice = regexp.MustCompile(`(?:\b(?:ate|abaixo de|menos de|no maximo|entre (?:r\$ ?)?\d[\d.,]*(?: ?mil| ?k)? e) )?(?:r\$ ?\d[\d.,]*(?: ?mil\b| ?k\b)?(?: ?reais\b)?|\d[\d.,]*(?: ?mil| ?k)? ?(?:reais|contos?)\b)|\b(?:ate|abaixo de|menos de|no maximo) \d[\d.,]*(?: ?mil\b| ?k\b)?( ?[a-z"”]+)?`)
 
 // withoutPrice removes price limits from a folded query.
 func withoutPrice(q string) (rest string, found bool) {
@@ -150,7 +151,8 @@ func titleRelevance(query string, title *commerce.Field[string]) relevance {
 		for next < len(in) && (in[next] == "5g" || in[next] == "4g") {
 			next++
 		}
-		if next < len(in) && !slices.Contains(ts, in[next]) &&
+		ultraHD := next+1 < len(in) && in[next+1] == "hd" // a resolution
+		if next < len(in) && !ultraHD && !slices.Contains(ts, in[next]) &&
 			(lineVersions[in[next]] || (hasDigit(term) || modelVersions[term]) && modelVersions[in[next]]) {
 			return relevanceOther
 		}
@@ -201,7 +203,7 @@ func find(in, ts []string, i int) int {
 					if w == term && next == unit || w == term+unit {
 						return j
 					}
-				case w == ts[i-1]+term, w == term && (next == "geracao" || j > 0 && in[j-1] == ts[i-1]):
+				case w == term && i+1 < len(ts) && next == ts[i+1], w == ts[i-1]+term, w == term && (next == "geracao" || j > 0 && in[j-1] == ts[i-1]):
 					return j
 				}
 			}
@@ -209,6 +211,9 @@ func find(in, ts []string, i int) int {
 		}
 	}
 	at := position(in, term)
+	if at < 0 && i+1 < len(ts) && ts[i+1] == "polegada" { // 15 inches are also 15.6
+		at = slices.IndexFunc(in, func(w string) bool { return strings.HasPrefix(w, term+"d") })
+	}
 	if at < 0 && i > 0 {
 		at = position(in, ts[i-1]+term)
 	}
@@ -260,7 +265,13 @@ var spellings = []struct {
 	{regexp.MustCompile(`\bcom fios?\b`), "comfio"},
 	{regexp.MustCompile(`(\d)(?: ?["”]| ?''| ?pol(?:egadas?)?\b)`), "$1 polegada "},
 	{regexp.MustCompile(`(\d) ?(?:litros?|lts?|l)\b`), "$1 l "},
+	{regexp.MustCompile(`(\d) ?(?:metros?|mts?|m)\b`), "$1 m "},
 	{regexp.MustCompile(`\b(\d{1,3})\.(\d{3})\b`), "$1$2"},
+	// A decimal stays one word: an iPad 10.2 is not an iPad 10.
+	{regexp.MustCompile(`(\d)[.,](\d)`), "${1}d$2"},
+	{regexp.MustCompile(`\bmouse pads?\b`), "mousepad"},
+	{regexp.MustCompile(`\b(?:capinhas?|cases?)\b`), "capa"},
+	{regexp.MustCompile(`\bfonte carregador\b`), "carregador"},
 	// A "+" that ends a model's name, as in "Galaxy S24+".
 	{regexp.MustCompile(`([a-z0-9])\+([^a-z0-9]|$)`), "$1 plus $2"},
 }
