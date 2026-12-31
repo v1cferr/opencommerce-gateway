@@ -42,7 +42,7 @@ func hostAllowed(host string, allowed []string) bool {
 	// 0.0.0.0 also reaches this machine, and browsers do not say which site
 	// a request to it comes from.
 	ip, err := netip.ParseAddr(host)
-	return err == nil && !ip.IsUnspecified()
+	return err == nil && !ip.Unmap().IsUnspecified()
 }
 
 // refuseCrossSite refuses requests that a browser makes for another site's
@@ -53,7 +53,7 @@ func refuseCrossSite(next http.Handler) http.Handler {
 	protected := http.NewCrossOriginProtection()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		site := r.Header.Get("Sec-Fetch-Site")
-		if site == "cross-site" || site == "same-site" || foreignOrigin(r) || protected.Check(r) != nil {
+		if site == "cross-site" || site == "same-site" || site == "" && foreignOrigin(r) || protected.Check(r) != nil {
 			writeJSON(w, http.StatusForbidden, apiError{"cross-origin browser requests are refused"})
 			return
 		}

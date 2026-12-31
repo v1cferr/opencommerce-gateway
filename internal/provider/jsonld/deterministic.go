@@ -167,25 +167,33 @@ func value(n *html.Node) string {
 			return v
 		}
 	}
-	return strings.Join(strings.Fields(text(n)), " ")
+	return text(n)
 }
 
-// maxText bounds the text read for one value.
-const maxText = 1 << 10
+const (
+	// maxText bounds the text read for one value.
+	maxText = 4 << 10
+	// unreadable stands for a longer text. Cutting it could turn 1999.90
+	// into 199, and leaving it out would hide that something was stated.
+	unreadable = "?"
+)
 
 func text(n *html.Node) string {
 	var b strings.Builder
 	var walk func(*html.Node)
 	walk = func(n *html.Node) {
 		if n.Type == html.TextNode {
-			b.WriteString(n.Data[:min(len(n.Data), maxText)])
+			b.WriteString(n.Data[:min(len(n.Data), maxText+1)])
 		}
-		for c := n.FirstChild; c != nil && b.Len() < maxText; c = c.NextSibling {
+		for c := n.FirstChild; c != nil && b.Len() <= maxText; c = c.NextSibling {
 			walk(c)
 		}
 	}
 	walk(n)
-	return strings.ToValidUTF8(b.String(), "")
+	if b.Len() > maxText {
+		return unreadable
+	}
+	return strings.Join(strings.Fields(b.String()), " ")
 }
 
 func microProduct(scope *html.Node) ldProduct {
