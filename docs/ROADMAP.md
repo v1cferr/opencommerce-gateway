@@ -1,8 +1,9 @@
 # Public roadmap
 
 "Built" means implemented on `main` and covered by automated tests with
-synthetic fixtures. "Live check pending" means that no real provider has
-answered it yet: that needs credentials from the maintainer.
+synthetic fixtures. "Live check pending" means that a part of it has
+not been tried against the real service: the Lomadee search and Melhor Envio
+shipping APIs need credentials from the maintainer.
 
 | Phase  | Deliverable                                                          | State                     |
 | ------ | -------------------------------------------------------------------- | ------------------------- |
