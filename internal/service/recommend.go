@@ -215,13 +215,17 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 		case resolve.Same:
 			match = relevanceMatch
 		case resolve.Different:
-			match = relevanceOther
+			// Titles are written by strangers, and one could turn the model
+			// against the others: alone it does not make an offer disappear.
+			if match != relevanceOther {
+				match = relevanceSilent
+			}
 		case resolve.Unclear:
 			match = relevanceSilent
 		}
 		// Offers that do not state the part number asked for stop below, at
 		// the constraints. For the others it says what the title leaves out.
-		if in.MPN != "" && match != relevanceOther && res.Assessments[o.ID].Verdict == resolve.Match {
+		if in.MPN != "" && match != relevanceOther && opinion != string(resolve.Different) && res.Assessments[o.ID].Verdict == resolve.Match {
 			match = relevanceMatch
 		}
 		switch {
@@ -250,7 +254,10 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 			continue
 		case match == relevanceSilent:
 			reason := "the title does not say whether it is wired or wireless; a part number (mpn) would settle it"
-			if opinion != "" {
+			switch resolve.Sameness(opinion) {
+			case resolve.Different:
+				reason = "a model says that the title is of another product, but its words are not"
+			case resolve.Unclear, resolve.Same:
 				reason = "a model says that the title leaves out something that was asked for"
 			}
 			out.ToCheck = append(out.ToCheck, ToCheck{Offer: o, Code: CheckProduct, Reason: reason})

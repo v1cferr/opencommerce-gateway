@@ -22,7 +22,7 @@ A ready case has the ways to ask for the product, invented markets with a known 
 | `validation`  | See whether a change holds for other data | Everything, but no change is made to fit it     |
 | `held_out`    | Judge a release                           | Totals only, and each use is kept with a reason |
 
-A mistake found in a validation case is fixed against a new development scenario with another product. Pages of real stores have a split too (`-capture-split`). Those of 2026-12-31 were used to build the extraction, so they are development data. There is no held-out case yet: the author of the gateway should not write them. They can be kept in a private folder and used with `-cases`.
+A mistake found in a validation case is fixed against a new development scenario with another product. Pages of real stores have a split too (`-capture-split`), and the stricter of the two counts: a held-out case needs its `-reason` to be replayed, run live or recorded by hand as well. Those of 2026-12-31 were used to build the extraction, so they are development data. There is no held-out case yet: the author of the gateway should not write them. They can be kept in a private folder and used with `-cases`.
 
 [known-failures.yaml](../../benchmarks/commercebench-br/known-failures.yaml) lists what fails today. CI fails when something else fails, and when something listed there passes.
 
@@ -48,7 +48,7 @@ A mistake found in a validation case is fixed against a new development scenario
 
 ```sh
 nix develop
-alias bench='go run ./cmd/commercebench'
+alias bench='go run -buildvcs=true ./cmd/commercebench'   # so that results name their commit
 
 bench list                       # or: -domain, -category, -split, -status
 bench strategies
@@ -91,6 +91,7 @@ Strategy D is the same gateway, with a model that says which titles are the prod
 ```sh
 export OCG_ANTHROPIC_API_KEY_FILE="$PWD/secrets/anthropic_api_key"  # made for this project only
 export OCG_INFERENCE_LEDGER=/full/path/to/ledger.jsonl              # one file for every worktree
+bench ledger -new "$OCG_INFERENCE_LEDGER"                           # once: a missing ledger is an error, not a new budget
 
 bench run -strategy D -case OCB-BR-HW-007 -dir "$D" -spend-up-to-usd 2.00
 bench run -strategy D -case OCB-BR-HW-007 -dir "$D"                 # again, offline and free
@@ -98,7 +99,7 @@ bench run -case OCB-BR-HW-007 -dir "$D"
 bench compare "$D/result-deterministic.json" "$D/result-deterministic-D.json"
 ```
 
-`-model`, `-effort`, `-max-calls` and `-day-limit-usd` narrow it further. The result has the model, the tokens and the cost. A question that comes back in a run counts once, and a kept answer counts what it cost when it was new. Kept answers are in `data/inference/answers`.
+`-model`, `-effort`, `-max-calls` and `-day-limit-usd` narrow it further. The result has the model, the tokens and the cost. A question that comes back in a run counts once, and a kept answer counts what it cost when it was new. Time is not measured in a run with kept answers, because they come back at once. Kept answers are in `data/inference/answers`.
 
 A failure of strategy D does not fail the command: it is what is being measured.
 
@@ -129,6 +130,8 @@ The folder is private to its owner and never goes to Git.
 - **Human:** whether it is the exact product, the price, stock and delivery are right, the seller can be trusted, it is useful, they would buy it, a better option was missed and time was saved. They are never mixed with the automatic ones.
 
 Counts come with Wilson's 95% confidence interval, which treats the examples as independent. Scenarios of one case are not quite, so the real uncertainty is larger. What nobody measured is shown as not measured, never as zero.
+
+Answers that are written down by hand are judged by what the case asks for, like those of the gateway: with a delivered price when it asks for one, and within its budget. What the answer leaves out is not done.
 
 RVP@K, the count of the first K results with a relevant, verified offer and verified delivery, is a proposal and is not computed yet.
 

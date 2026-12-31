@@ -218,8 +218,30 @@ func (m Metrics) mistakes(n int) string {
 	return fmt.Sprint(n)
 }
 
+// ran is what was measured while a strategy ran here. Of answers that were
+// written down there is no such measure.
+func ran(v func(Result) string) func(Result) string {
+	return func(r Result) string {
+		if Recorded(r.Strategy) {
+			return "not measured"
+		}
+		return v(r)
+	}
+}
+
+// ownTime is ran, for the time. Kept answers of a model come back at once, which
+// says nothing about how long the model takes.
+func ownTime(v func(Result) string) func(Result) string {
+	return ran(func(r Result) string {
+		if r.Inference != nil && r.Inference.Replayed > 0 {
+			return "not measured"
+		}
+		return v(r)
+	})
+}
+
 func costPerSuccess(r Result) string {
-	if r.Metrics.Success.Of == 0 {
+	if r.Metrics.Success.Of == 0 || r.Effort.CostUnknown {
 		return "not measured"
 	}
 	if r.Metrics.Success.Right == 0 {
@@ -252,10 +274,15 @@ var others = []struct {
 }{
 	{"wrong recommendations", func(r Result) string { return r.Metrics.mistakes(r.Metrics.FalsePositives) }},
 	{"missed recommendations", func(r Result) string { return r.Metrics.mistakes(r.Metrics.FalseNegatives) }},
-	{"time per query, p50", func(r Result) string { return fmt.Sprintf("%.1f ms", r.Metrics.LatencyP50) }},
-	{"time per query, p95", func(r Result) string { return fmt.Sprintf("%.1f ms", r.Metrics.LatencyP95) }},
-	{"requests", func(r Result) string { return fmt.Sprint(r.Requests) }},
-	{"cost", func(r Result) string { return usd(r.Effort.CostMicroUSD) }},
+	{"time per query, p50", ownTime(func(r Result) string { return fmt.Sprintf("%.1f ms", r.Metrics.LatencyP50) })},
+	{"time per query, p95", ownTime(func(r Result) string { return fmt.Sprintf("%.1f ms", r.Metrics.LatencyP95) })},
+	{"requests", ran(func(r Result) string { return fmt.Sprint(r.Requests) })},
+	{"cost", func(r Result) string {
+		if r.Effort.CostUnknown {
+			return "not measured"
+		}
+		return usd(r.Effort.CostMicroUSD)
+	}},
 	{"cost per successful task", costPerSuccess},
 	{"minutes of a person", func(r Result) string { return optional(r.Effort.HumanMinutes, "%.0f") }},
 	{"times a person stepped in", func(r Result) string { return optional(r.Effort.Interventions, "%d") }},

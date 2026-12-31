@@ -39,8 +39,20 @@ type Guard struct {
 	now    func() time.Time
 }
 
-// NewGuard keeps its ledger in path. Programs that share the path share the
-// budget.
+// NewLedger starts a ledger at zero. It never replaces one.
+func NewLedger(path string) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return fmt.Errorf("inference: ledger: %w", err)
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600) //nolint:gosec // G304: the operator chooses the path.
+	if err != nil {
+		return fmt.Errorf("inference: ledger: %w", err)
+	}
+	return f.Close()
+}
+
+// NewGuard keeps its ledger in path, which NewLedger has made. Programs that
+// share the path share the budget.
 func NewGuard(next Completer, path string, l Limits) (*Guard, error) {
 	if l.TotalMicroUSD > Ceiling {
 		return nil, fmt.Errorf("inference: the total limit is over the ceiling of US$ %d", Ceiling/1_000_000)
@@ -48,8 +60,8 @@ func NewGuard(next Completer, path string, l Limits) (*Guard, error) {
 	if l.Concurrent < 1 {
 		return nil, errors.New("inference: no calls at a time are allowed")
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return nil, fmt.Errorf("inference: %w", err)
+	if _, err := os.Stat(path); err != nil {
+		return nil, fmt.Errorf("inference: without the ledger, what was spent is not known: %w", err)
 	}
 	return &Guard{next: next, path: path, limits: l, slots: make(chan struct{}, l.Concurrent), now: time.Now}, nil
 }
@@ -62,8 +74,8 @@ type entry struct {
 	Model    string    `json:"model"`
 	MicroUSD int64     `json:"micro_usd"`
 	Usage    Usage     `json:"usage"`
-	// State is "reserved", "settled", or "unknown" when the call failed in a
-	// way that may have been charged.
+	// State is "reserved", "settled", or "unknown" when the call may have been
+	// charged and nobody said how much.
 	State string `json:"state"`
 }
 
@@ -101,8 +113,8 @@ func (g *Guard) Complete(ctx context.Context, r Request) (Response, error) {
 	switch {
 	case errors.Is(err, ErrNotSent):
 		e.State, e.MicroUSD = "settled", 0
-	case err != nil && res.Usage == (Usage{}):
-		e.State = "unknown"
+	case res.Usage == (Usage{}):
+		e.State, res.CostMicroUSD = "unknown", worst
 	default:
 		e.State, e.Usage = "settled", res.Usage
 		e.MicroUSD = prices[r.Model].cost(res.Usage)
@@ -175,7 +187,7 @@ func usd(micro int64) float64 { return float64(micro) / 1e6 }
 
 // locked runs f with the ledger, alone among the programs that use it.
 func (g *Guard) locked(f func(*os.File) error) (err error) {
-	file, err := os.OpenFile(g.path, os.O_RDWR|os.O_CREATE|os.O_APPEND, 0o600)
+	file, err := os.OpenFile(g.path, os.O_RDWR|os.O_APPEND, 0o600)
 	if err != nil {
 		return fmt.Errorf("inference: ledger: %w", err)
 	}
@@ -223,10 +235,11 @@ func (g *Guard) sum(f *os.File) (Spent, error) {
 	if err := sc.Err(); err != nil {
 		return s, fmt.Errorf("inference: ledger: %w", err)
 	}
-	today := g.now().UTC().Format(time.DateOnly)
+	// What is dated later than today counts too: the clock was set back.
+	today := g.now().UTC().Truncate(24 * time.Hour)
 	for _, e := range last {
 		s.TotalMicroUSD += e.MicroUSD
-		if e.At.UTC().Format(time.DateOnly) == today {
+		if !e.At.Before(today) {
 			s.DayMicroUSD += e.MicroUSD
 		}
 		s.Calls++

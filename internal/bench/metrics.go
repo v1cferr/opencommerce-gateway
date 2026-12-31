@@ -221,7 +221,21 @@ func (m *Metrics) judge(a Answer) {
 	truth := map[string]Truth{}
 	delivered := a.Output.PriceBasis == service.BasisDelivered
 	good := 0
-	recommendable := func(t Truth) bool { return t.Match && !t.Hidden && (!delivered || t.Shipping != nil) }
+	budget := minor(a.MaxPrice)
+	gone := func(t Truth) bool { return t.Hidden || t.InStock != nil && !*t.InStock }
+	recommendable := func(t Truth) bool {
+		if !t.Match || gone(t) || delivered && t.Shipping == nil {
+			return false
+		}
+		if budget == nil || t.Price == nil {
+			return true
+		}
+		cost := *t.Price
+		if delivered {
+			cost += *t.Shipping
+		}
+		return cost <= *budget
+	}
 	for _, t := range a.Truth {
 		truth[t.URL] = t
 		if recommendable(t) {
@@ -244,7 +258,7 @@ func (m *Metrics) judge(a Answer) {
 		}
 	}
 	for _, t := range a.Truth {
-		if t.Hidden && t.Match {
+		if t.Match && gone(t) {
 			continue // rightly left out for another reason
 		}
 		if t.Match {
@@ -266,7 +280,11 @@ func (m *Metrics) judge(a Answer) {
 	}
 	m.task(a, truth, good, recommendable)
 	if good == 0 {
-		m.Abstained.add(len(hits) == 0)
+		if a.Output.Pick == nil {
+			m.Abstained.add(true)
+		} else if _, judged := truth[a.Output.Pick.Offer.URL]; judged {
+			m.Abstained.add(false)
+		}
 		return
 	}
 	top := hits[:min(len(hits), 5)]
@@ -313,7 +331,9 @@ func (m *Metrics) task(a Answer, truth map[string]Truth, good int, recommendable
 	var one Metrics
 	one.attributes(*p, t, a.Output.PriceBasis == service.BasisDelivered)
 	right := func(s Share) bool { return s.Right == s.Of }
-	m.Success.add(right(one.Price) && right(one.Stock) && right(one.Shipping) && right(one.Total))
+	// What it left out, the person still has to find.
+	told := t.InStock == nil || p.Offer.Stock.Value != nil
+	m.Success.add(told && right(one.Price) && right(one.Stock) && right(one.Shipping) && right(one.Total))
 }
 
 func host(raw string) string {

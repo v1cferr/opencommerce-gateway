@@ -28,10 +28,12 @@ for writing code must never pay for it, nor the other way around.
   answer as long as allowed. If that does not fit in what is left of the total,
   the day, the run or the number of calls, nothing is sent. After the call the
   real cost replaces it.
-  - The total is US$ 300, in the source code. A setting can only lower it.
+  - The total is US$ 300, in the source code. No setting raises it.
   - A call that ended without a known cost, and one that a crash cut, count
     in full.
-  - A ledger that cannot be read stops everything.
+  - A ledger that cannot be read, or is not where it was, stops everything.
+    A new one is started on purpose, with `commercebench ledger -new`.
+  - Setting the clock back does not give another day.
   - A lock on the file makes it safe for several programs.
   - A model without a known price cannot be used.
 - **Paying is a decision made each time.** It needs an amount in the command
@@ -43,9 +45,13 @@ for writing code must never pay for it, nor the other way around.
 - **Nothing is repeated or replaced on its own.** No retries, since each would
   be a new charge, and no other model when one fails or refuses.
 - **Answers are kept by the hash of the whole question,** so a run can be
-  repeated offline and free. The question itself is not kept.
+  repeated offline and free. The question itself is not kept. How long the
+  model took is not measured in such a run.
 - **A measurement without the model is not one of the model.** The gateway
-  goes on with words when the model does not answer. The benchmark stops.
+  goes on with words when the model does not answer. The benchmark stops at
+  the first question without an answer, and asks nothing more.
+- **A model alone does not hide an offer.** When the words of a title fit and
+  the model says it is another product, a person is asked to check it.
 
 ## Alternatives considered
 
@@ -72,12 +78,16 @@ for writing code must never pay for it, nor the other way around.
 - What a person typed, but never the CEP, and titles of stores are sent to the
   provider. The default model, Claude Opus 5.6, requires 30 days of retention
   there.
-- A hostile title could still get itself called `same`. It can gain no more
-  than that: there are no tools, the answer is one of three words, and the
-  price and stock of the offer still need evidence.
+- All titles of a search are in one question, so a hostile one could get
+  itself called `same`, and the others `different`. The others then need to be
+  checked by a person instead of being recommended, and are still shown.
+  Nothing else can be gained: there are no tools, the answer is one of three
+  words, and price and stock still need evidence. Asking about each title
+  alone would close this, for many times the cost.
 
 ## Not checked
 
 No paid call was made. The adapter was tested against a local server that
 imitates the API, and the live test is skipped unless asked for. That errors
-400, 401, 402, 403, 404, 413 and 429 are free is an assumption.
+400, 401, 402, 403, 404, 413 and 429 are free is an assumption. How well a model
+resists hostile titles was not measured.

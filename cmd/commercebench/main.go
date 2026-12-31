@@ -61,11 +61,12 @@ type options struct {
 	interventions                           int
 	model, effort, answers, spend, spendDay string
 	maxCalls                                int
+	ledger                                  string
 }
 
 func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("say list, strategies, run, compare, record, review, score or report")
+		return errors.New("say list, strategies, run, compare, record, review, score, report or ledger")
 	}
 	var o options
 	f := flag.NewFlagSet(args[0], flag.ContinueOnError)
@@ -74,7 +75,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		f.StringVar(&o.cases, "cases", defaultCases, "folder of the cases")
 		f.StringVar(&o.id, "case", "", "id of one case")
 	}
-	if args[0] != "list" && args[0] != "strategies" && args[0] != "compare" {
+	if !slices.Contains([]string{"list", "strategies", "compare", "ledger"}, args[0]) {
 		f.StringVar(&o.dir, "dir", "", "folder of the results; with real pages, inside a private place such as data/")
 	}
 	if args[0] == "list" || args[0] == "run" {
@@ -83,6 +84,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		f.StringVar(&o.split, "split", "", "only the cases of this split: development, validation or held_out")
 	}
 	switch args[0] {
+	case "ledger":
+		f.StringVar(&o.ledger, "new", "", "file to write all spending down in, from zero; it must not exist yet")
 	case "list":
 		f.StringVar(&o.status, "status", "", "ready or backlog")
 	case "run":
@@ -102,6 +105,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		f.IntVar(&o.maxCalls, "max-calls", 200, "D: the most questions to pay for in this run")
 	case "record":
 		f.StringVar(&o.strategy, "strategy", "", "strategy whose answers are recorded: see strategies")
+		f.StringVar(&o.reason, "reason", "", "held_out: why it is used now; it is kept on record")
 		f.StringVar(&o.result, "result", "", "result of the gateway to add the effort of a person to")
 		f.Float64Var(&o.humanMinutes, "human-minutes", -1, "with -result: minutes of a person's attention, by the clock")
 		f.IntVar(&o.interventions, "interventions", -1, "with -result: times a person had to step in")
@@ -119,6 +123,11 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 			return err
 		}
 		return bench.List(stdout, cs)
+	case "ledger":
+		if o.ledger == "" {
+			return errors.New("-new is needed: the file to start")
+		}
+		return inference.NewLedger(o.ledger)
 	case "strategies":
 		return bench.ListStrategies(stdout)
 	case "run":
@@ -206,11 +215,14 @@ func runCases(ctx context.Context, o options, getenv func(string) string, stdout
 	for _, c := range cs {
 		r, err := bench.Deterministic(ctx, c, meaning(), slog.New(slog.DiscardHandler))
 		if err != nil {
+			if c.Split == bench.HeldOut { // it was used, and its scenarios stay unnamed
+				return errors.Join(errors.Unwrap(err), onRecord(o, r, true))
+			}
 			return err
 		}
 		fresh, _ := known.Check(r)
 		if c.Split == bench.HeldOut {
-			if err := onRecord(o, r); err != nil {
+			if err := onRecord(o, r, false); err != nil {
 				return err
 			}
 			fresh = nil // the totals tell
@@ -254,9 +266,13 @@ func runCases(ctx context.Context, o options, getenv func(string) string, stdout
 }
 
 // onRecord notes the use of a held-out case next to the cases.
-func onRecord(o options, r bench.Result) error {
+func onRecord(o options, r bench.Result, failed bool) error {
+	model := ""
+	if o.strategy == "D" {
+		model = o.model
+	}
 	b, err := json.Marshal(map[string]any{
-		"case": r.Case, "case_version": r.CaseVersion, "mode": r.Mode, "revision": r.Revision, "at": r.StartedAt, "reason": o.reason,
+		"case": r.Case, "case_version": r.CaseVersion, "mode": r.Mode, "strategy": o.strategy, "model": model, "failed": failed, "revision": r.Revision, "at": r.StartedAt, "reason": o.reason,
 		"scenario_days": r.Metrics.Scenarios, "tasks_done": r.Metrics.Success,
 	})
 	if err != nil {
@@ -303,7 +319,7 @@ func runPages(ctx context.Context, o options, c bench.Case, m *inference.Meaning
 		}
 		w.Fetcher = func(e egress.Config) jsonld.Fetcher { return rec.With(egress.New(e)) }
 		requests = rec.Requests
-		c.Split = o.captureSplit
+		c.Split = bench.Stricter(c.Split, o.captureSplit)
 		if err := errors.Join(save(o.dir, "stores.json", w.Stores), save(o.dir, "capture.json", kept{c.ID, c.Split})); err != nil {
 			return err
 		}
@@ -322,7 +338,7 @@ func runPages(ctx context.Context, o options, c bench.Case, m *inference.Meaning
 		if k.Case != c.ID {
 			return fmt.Errorf("the pages in %s are of %s", o.dir, k.Case)
 		}
-		c.Split = k.Split
+		c.Split = bench.Stricter(c.Split, k.Split)
 		at := rep.Time()
 		w.Now, w.Gap = func() time.Time { return at }, -1
 		w.Fetcher = func(egress.Config) jsonld.Fetcher { return rep }
@@ -335,6 +351,9 @@ func runPages(ctx context.Context, o options, c bench.Case, m *inference.Meaning
 	}
 	r, err := bench.Pages(ctx, c, w, logger)
 	if err != nil {
+		if c.Split == bench.HeldOut {
+			err = errors.Join(err, onRecord(o, r, true))
+		}
 		return err
 	}
 	r.Requests = requests()
@@ -344,7 +363,7 @@ func runPages(ctx context.Context, o options, c bench.Case, m *inference.Meaning
 		}
 	}
 	if c.Split == bench.HeldOut {
-		if err := onRecord(o, r); err != nil {
+		if err := onRecord(o, r, false); err != nil {
 			return err
 		}
 	}
@@ -383,6 +402,9 @@ func record(o options, stdout io.Writer) error {
 	if !bench.Recorded(o.strategy) || o.dir == "" {
 		return errors.New("-dir is needed, and a -strategy that is recorded by hand: see strategies")
 	}
+	if c.Split == bench.HeldOut && o.reason == "" {
+		return errors.New("held-out cases need -reason: each use makes them less independent")
+	}
 	name := "answers-" + o.strategy + ".yaml"
 	path := filepath.Join(o.dir, name)
 	f, err := os.Open(path) //nolint:gosec // G304: the operator chooses the folder.
@@ -408,6 +430,12 @@ func record(o options, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if c.Split == bench.HeldOut {
+		if err := onRecord(o, r, false); err != nil {
+			return err
+		}
+	}
+	r = r.Shareable()
 	if err := save(o.dir, "result-"+o.strategy+".json", r); err != nil {
 		return err
 	}
@@ -442,6 +470,9 @@ func report(o options, stdout io.Writer) error {
 			return err
 		}
 		rs = append(rs, r)
+		if r.Case != rs[0].Case {
+			return fmt.Errorf("%s has results of %s and of %s: a report is about one case", o.dir, rs[0].Case, r.Case)
+		}
 	}
 	o.id = rs[0].Case
 	c, err := o.one()
@@ -483,23 +514,25 @@ func review(dir string, stdout io.Writer) error {
 		return errors.New("-dir is needed")
 	}
 	path := filepath.Join(dir, "review.csv")
-	if _, err := os.Stat(path); err == nil {
-		return fmt.Errorf("%s exists and may have answers: move it away first", path)
+	// The key goes with its sheet: a new one would give the answers in the old
+	// sheet to other offers.
+	for _, p := range []string{path, filepath.Join(dir, "review-key.json")} {
+		if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
+			return fmt.Errorf("%s exists: move review.csv and review-key.json away together first", p)
+		}
 	}
 	var rs []bench.Result
-	for _, mode := range []string{"live", "replay"} {
-		var r bench.Result
-		if err := read(dir, "result-"+mode+".json", &r); err == nil {
-			rs = append(rs, r)
-			var d bench.Result
-			if err := read(dir, "result-"+mode+"-D.json", &d); err == nil {
-				rs = append(rs, d)
-			} else if !errors.Is(err, os.ErrNotExist) {
+	for _, strategy := range []string{"", "-D"} {
+		for _, mode := range []string{"live", "replay"} {
+			var r bench.Result
+			err := read(dir, "result-"+mode+strategy+".json", &r)
+			if err == nil {
+				rs = append(rs, r)
+				break // a replay repeats the live run
+			}
+			if !errors.Is(err, os.ErrNotExist) {
 				return err
 			}
-			break // a replay repeats the live run
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return err
 		}
 	}
 	if len(rs) == 0 {

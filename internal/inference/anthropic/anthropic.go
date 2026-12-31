@@ -57,6 +57,8 @@ func (c *Client) Complete(ctx context.Context, r inference.Request) (inference.R
 	m, err := c.api.Messages.New(ctx, sdk.MessageNewParams{
 		Model:     r.Model,
 		MaxTokens: r.MaxTokens,
+		// Elsewhere the prices are others than those in the budget.
+		InferenceGeo: sdk.String("global"),
 		// The instructions are the same in every call of a task, and come
 		// first, so they can be read from the provider's cache.
 		System:       []sdk.TextBlockParam{{Text: r.System, CacheControl: sdk.NewCacheControlEphemeralParam()}},

@@ -31,6 +31,7 @@ type Used struct {
 	Model        string `json:"model"`
 	Effort       string `json:"effort"`
 	Calls        int    `json:"calls"`
+	Replayed     int    `json:"replayed"` // calls that were answered from kept answers, at once
 	Tokens       Usage  `json:"tokens"`
 	CostMicroUSD int64  `json:"cost_micro_usd"`
 }
@@ -54,7 +55,8 @@ type titleIn struct {
 	Title string `json:"title"`
 }
 
-// Compare implements resolve.Meaning.
+// Compare implements resolve.Meaning. After a failure it asks nothing more: a
+// run that lacks one answer is not measured, whatever the others cost.
 func (m *Meaning) Compare(ctx context.Context, wanted string, titles []string) ([]resolve.Sameness, error) {
 	in := struct {
 		Wanted string    `json:"wanted"`
@@ -69,13 +71,20 @@ func (m *Meaning) Compare(ctx context.Context, wanted string, titles []string) (
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.err != nil {
+		return nil, m.err
+	}
 	if v, ok := m.memo[string(b)]; ok {
 		return slices.Clone(v), nil
 	}
 	res, err := m.Completer.Complete(ctx, Request{
 		Task: m.Task, Model: m.Model, Effort: m.Effort, System: meaningSystem, Input: string(b), Schema: meaningSchema, MaxTokens: 8000,
+		Check: func(b json.RawMessage) error { _, err := samenesses(b, len(titles)); return err },
 	})
 	m.used.Calls++
+	if res.Replayed {
+		m.used.Replayed++
+	}
 	m.used.CostMicroUSD += res.CostMicroUSD
 	m.used.Tokens.add(res.Usage)
 	var out []resolve.Sameness
@@ -83,9 +92,7 @@ func (m *Meaning) Compare(ctx context.Context, wanted string, titles []string) (
 		out, err = samenesses(res.Output, len(titles))
 	}
 	if err != nil {
-		if m.err == nil {
-			m.err = err
-		}
+		m.err = err
 		return nil, err
 	}
 	if m.memo == nil {
