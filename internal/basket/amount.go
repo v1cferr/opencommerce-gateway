@@ -51,7 +51,9 @@ var (
 	// packed is a number of packs next to a measure, but not in a form that
 	// says what the measure is of: one pack or all of them.
 	packed = regexp.MustCompile(`(?:^|[^\d.,])(?:(\d+) ?(?:x|` + containers + `)\b|\b(?:x|c/|cxs?|` + containers + `)(?: ?(?:com|c/|de|x))? ?(\d+)\b|\bcom (\d+) ?\W*(?:#|$))|^ *(\d+) +\pL|[(](\d+)[)]|\b(\d+)/ *#`)
-	added  = regexp.MustCompile(`# *\+`) // 1L+1L
+	// inOne counts what a thing does, not packs: "2 em 1".
+	inOne = regexp.MustCompile(`\b\d+ ?em ?1\b`)
+	added = regexp.MustCompile(`# *\+`) // 1L+1L
 	// loose is a number after the measure, unless it is a percentage.
 	loose = regexp.MustCompile(`^\pL?(\d+)\pL*$`)
 	whole = regexp.MustCompile(`^(?:` + number + ` ?` + measures + `|(\d+) ?un|(?:(?:\d+|uma|meia) )?d[uú]zias?)$`)
@@ -60,7 +62,7 @@ var (
 // SizeOf reads how much is in a pack from its title. Titles that state more
 // than one size, or a bundle without its sum, state none.
 func SizeOf(title string) (Amount, bool) {
-	s := strings.ToLower(title)
+	s := inOne.ReplaceAllString(strings.ToLower(title), " ")
 	if bundles.MatchString(s) {
 		return Amount{}, false
 	}
