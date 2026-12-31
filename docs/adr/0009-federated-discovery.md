@@ -37,7 +37,10 @@ affiliate sales, and large retailers refuse automated clients outright.
 - **robots.txt is stricter than RFC 9309.** A 401 or 403 on robots.txt
   means "disallow all" (the RFC says "allow all"), because a site that
   refuses robots.txt to us is refusing automated clients. A 403 on a page
-  is final: no retry with another identity, header set or proxy.
+  is final: no retry with another identity, header set or proxy. A server
+  error on robots.txt also blocks the page, but only for five minutes,
+  because it is a failure and not a rule. Redirect targets are checked
+  against robots.txt before they are followed.
 - **No automatic fallback.** Providers run only when their credentials
   are configured. With none, searches succeed with zero sources rather
   than reaching for an unconfigured, scraped or paid source.
