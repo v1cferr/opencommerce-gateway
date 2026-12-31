@@ -29,6 +29,7 @@ const (
 	CaveatNoConfirmed  = "No offer has both a confirmed price and confirmed stock; see to_check."
 	CaveatRelevance    = "The product is matched by the words in the offer's title. Check that the pick is the product itself and not an accessory, a part or another model."
 	CaveatOther        = "Offers whose title does not clearly name this product were left out (other_products); search_products lists them, and a GTIN identifies the item exactly."
+	CaveatQueryPrice   = "The price written in the query was not applied: give it as max_price."
 	reasonCheapest     = "lowest confirmed price for this item among the offers found"
 	reasonCorroborated = "price confirmed by more than one source"
 	reasonPix          = "price is the Pix price"
@@ -38,9 +39,9 @@ const (
 type RecommendInput struct {
 	Query        string `json:"query" jsonschema:"the product, as a person would type it, 1 to 200 characters"`
 	CEP          string `json:"cep,omitempty" jsonschema:"optional Brazilian postal code (8 digits) for delivery context"`
-	MaxPrice     string `json:"max_price,omitempty" jsonschema:"optional budget in BRL as a decimal string, e.g. 2500.00"`
+	MaxPrice     string `json:"max_price,omitempty" jsonschema:"optional budget in BRL as a decimal string, e.g. 2500.00; compared with the list price"`
 	GTIN         string `json:"gtin,omitempty" jsonschema:"optional exact item (GTIN-8, 12, 13 or 14)"`
-	Alternatives int    `json:"alternatives,omitempty" jsonschema:"how many alternatives besides the pick, 0 to 20 (default 5)"`
+	Alternatives int    `json:"alternatives,omitempty" jsonschema:"how many alternatives besides the pick, 1 to 20 (default 5)"`
 }
 
 // Choice is one recommended item: its best offer and why.
@@ -100,7 +101,7 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 	case n == 0:
 		n = DefaultAlternatives
 	case n < 0 || n > MaxAlternatives:
-		return RecommendOutput{}, invalid("alternatives must be 0 to %d", MaxAlternatives)
+		return RecommendOutput{}, invalid("alternatives must be 1 to %d", MaxAlternatives)
 	}
 	res, err := s.SearchProducts(ctx, SearchInput{Query: in.Query, CEP: in.CEP, MaxPrice: in.MaxPrice, GTIN: in.GTIN, Limit: MaxResults})
 	if err != nil {
@@ -116,6 +117,9 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 	if byTitle {
 		out.Caveats = append(out.Caveats, CaveatRelevance)
 	}
+	if _, _, priced := terms(in.Query); priced && in.MaxPrice == "" {
+		out.Caveats = append(out.Caveats, CaveatQueryPrice)
+	}
 
 	type cand struct {
 		offer commerce.Offer
@@ -126,7 +130,8 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 	var order []string
 	for _, o := range res.Offers {
 		match := relevanceMatch
-		if byTitle {
+		// An offer that states a GTIN passed the constraint on it.
+		if byTitle || !strings.HasPrefix(o.VariantID, "gtin:") {
 			match = titleRelevance(in.Query, o.Title)
 		}
 		switch {
