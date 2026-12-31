@@ -17,6 +17,7 @@ import (
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
 	"github.com/v1cferr/opencommerce-gateway/internal/egress"
 	"github.com/v1cferr/opencommerce-gateway/internal/federation"
+	"github.com/v1cferr/opencommerce-gateway/internal/inference"
 	"github.com/v1cferr/opencommerce-gateway/internal/monitor"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider/jsonld"
 	"github.com/v1cferr/opencommerce-gateway/internal/service"
@@ -100,20 +101,25 @@ var ScenarioStart = time.Date(2027, 1, 4, 12, 0, 0, 0, time.UTC)
 // that a scenario can cause.
 const Day = 24 * time.Hour
 
-// Deterministic runs the scenarios of c in invented stores, in memory.
-func Deterministic(ctx context.Context, c Case, logger *slog.Logger) (Result, error) {
+// Deterministic runs the scenarios of c in invented stores, in memory. With m
+// it is strategy D, and only as repeatable as the answers that m keeps.
+func Deterministic(ctx context.Context, c Case, m *inference.Meaning, logger *slog.Logger) (Result, error) {
 	res := newResult(c, "deterministic")
 	for _, s := range c.Scenarios {
-		if err := res.scenario(ctx, c, s, logger); err != nil {
+		if err := res.scenario(ctx, c, s, m, logger); err != nil {
+			return res, fmt.Errorf("bench: %s: %w", s.Name, err)
+		}
+		if err := complete(m); err != nil {
 			return res, fmt.Errorf("bench: %s: %w", s.Name, err)
 		}
 	}
 	res.Criteria = c.criteria(res.Verdicts)
 	res.finish()
+	res.matched(m)
 	return res, nil
 }
 
-func (r *Result) scenario(ctx context.Context, c Case, s Scenario, logger *slog.Logger) error {
+func (r *Result) scenario(ctx context.Context, c Case, s Scenario, m *inference.Meaning, logger *slog.Logger) error {
 	dir, err := os.MkdirTemp("", "commercebench-*")
 	if err != nil {
 		return err
@@ -122,9 +128,9 @@ func (r *Result) scenario(ctx context.Context, c Case, s Scenario, logger *slog.
 	clock := ScenarioStart
 	now := func() time.Time { return clock }
 	market := NewMarket(s, now)
-	svc, stores, err := app.NewService(Config(s.Hosts(), dir), logger, app.Options{
+	svc, stores, err := app.NewService(Config(s.Hosts(), dir), logger, options(app.Options{
 		Fetcher: func(egress.Config) jsonld.Fetcher { return market }, Now: now, Gap: -1,
-	})
+	}, m))
 	if err != nil {
 		return err
 	}
@@ -277,6 +283,8 @@ type World struct {
 	Refresh time.Duration
 	// Truth is what is known about the pages, if anything.
 	Truth []Truth
+	// Meaning makes it a run of strategy D.
+	Meaning *inference.Meaning
 }
 
 // paced is w.Fetcher that keeps the gap.
@@ -299,9 +307,9 @@ func Pages(ctx context.Context, c Case, w World, logger *slog.Logger) (Result, e
 	res := newResult(c, w.Mode)
 	hosts := slices.Clone(w.Stores)
 	fetcher := w.paced()
-	svc, stores, err := app.NewService(Config(hosts, filepath.Join(w.Dir, "lists")), logger, app.Options{
+	svc, stores, err := app.NewService(Config(hosts, filepath.Join(w.Dir, "lists")), logger, options(app.Options{
 		Fetcher: fetcher, Now: w.Now, Gap: w.Gap, SearchTimeout: 5 * time.Minute,
-	})
+	}, w.Meaning))
 	if err != nil {
 		return res, err
 	}
@@ -338,7 +346,8 @@ func Pages(ctx context.Context, c Case, w World, logger *slog.Logger) (Result, e
 		res.Given = append(res.Given, g)
 	}
 	res.finish()
-	return res, nil
+	res.matched(w.Meaning)
+	return res, complete(w.Meaning)
 }
 
 func okSources(rs []federation.SourceReport) (ok int) {
