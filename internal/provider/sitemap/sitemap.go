@@ -198,17 +198,14 @@ func (s *Store) age() (time.Duration, error) {
 // Run keeps the list fresh until ctx ends.
 func (s *Store) Run(ctx context.Context) {
 	for {
-		pause := retryAfter
 		err := s.Refresh(ctx)
 		if ctx.Err() != nil {
 			return
 		}
 		if err != nil {
 			s.cfg.Logger.WarnContext(ctx, "store list not refreshed", "store", s.cfg.Host, "error", err)
-		} else if age, err := s.age(); err == nil {
-			pause = max(refreshEvery-age, time.Minute)
 		}
-		t := time.NewTimer(pause)
+		t := time.NewTimer(s.pauseAfter(err))
 		select {
 		case <-ctx.Done():
 			t.Stop()
@@ -216,6 +213,20 @@ func (s *Store) Run(ctx context.Context) {
 		case <-t.C:
 		}
 	}
+}
+
+// pauseAfter is how long to leave the store alone after a refresh. When it
+// failed to serve some of its files, asking for all of them every hour would
+// be a burden for the store, and there is a list in use.
+func (s *Store) pauseAfter(err error) time.Duration {
+	age, ageErr := s.age()
+	switch {
+	case errors.Is(err, errHole) && ageErr == nil && age < maxAge:
+		return refreshEvery
+	case err != nil || ageErr != nil:
+		return retryAfter
+	}
+	return max(refreshEvery-age, time.Minute)
 }
 
 // Refresh reads the store's sitemaps when the list is a day old. The old list
@@ -240,10 +251,10 @@ func (s *Store) Refresh(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if missing != nil {
-		// A whole list from yesterday is better than a new one with a hole.
+	// A whole list from yesterday is better than a new one with a big hole.
+	if missing != nil && urls < s.pages()*9/10 {
 		if age, err := s.age(); err == nil && age < maxAge {
-			return missing
+			return fmt.Errorf("%w: %w", errHole, missing)
 		}
 	}
 	if err := errors.Join(w.Flush(), tmp.Close()); err != nil {
@@ -255,6 +266,18 @@ func (s *Store) Refresh(ctx context.Context) error {
 	}
 	s.cfg.Logger.InfoContext(ctx, "store list refreshed", "store", s.cfg.Host, "files", files, "pages", urls, "took", time.Since(start).Round(time.Second))
 	return nil
+}
+
+// errHole says that the store did not serve some of its files.
+var errHole = errors.New("sitemap: files are missing")
+
+// pages counts the pages in the list in use.
+func (s *Store) pages() int {
+	b, err := os.ReadFile(s.index())
+	if err != nil {
+		return 0
+	}
+	return bytes.Count(b, []byte("\n"))
 }
 
 // crawl writes the store's page addresses, one a line. It ends with
@@ -284,6 +307,7 @@ func (s *Store) crawl(ctx context.Context, w io.Writer) (files, urls int, missin
 			continue
 		}
 		seen[next] = true
+		files++
 		body, err := s.file(ctx, next)
 		switch {
 		case err == nil:
@@ -293,16 +317,16 @@ func (s *Store) crawl(ctx context.Context, w io.Writer) (files, urls int, missin
 			continue // an index may list files that are gone
 		default:
 			s.cfg.Logger.WarnContext(ctx, "store file not read", "store", s.cfg.Host, "file", next, "error", err)
-			refused = refused || errors.Is(err, jsonld.ErrDisallowed)
-			if errors.Is(err, provider.ErrUnavailable) {
+			if errors.Is(err, jsonld.ErrDisallowed) {
+				refused = true // by robots.txt, which is no failure
+			} else if errors.Is(err, provider.ErrUnavailable) {
 				missing = err
 				if failed++; failed == maxFailed {
-					return files, urls, nil, err
+					return files, urls, nil, fmt.Errorf("%w: %w", errHole, err)
 				}
 			}
 			continue
 		}
-		files++
 		more, pages, err := parse(body)
 		if err != nil {
 			// What came before the error counts: one broken file of many is
@@ -375,9 +399,7 @@ func (s *Store) file(ctx context.Context, raw string) ([]byte, error) {
 	case http.StatusTooManyRequests:
 		s.pause(provider.ErrRateLimited)
 		return nil, provider.ErrRateLimited
-	case http.StatusUnauthorized, http.StatusForbidden:
-		return nil, jsonld.ErrDisallowed
-	default:
+	default: // 403 as well: robots.txt allows the file, so this is not a rule
 		return nil, fmt.Errorf("%w: HTTP %d", provider.ErrUnavailable, resp.StatusCode)
 	}
 	if !bytes.HasPrefix(resp.Body, []byte{0x1f, 0x8b}) {

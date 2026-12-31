@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -477,5 +478,66 @@ func TestPausesTheWholeStore(t *testing.T) {
 	st.cfg.Now = func() time.Time { return clock.Add(pauseTime) }
 	if err := ask(""); err != nil {
 		t.Errorf("after the pause: %v", err)
+	}
+}
+
+// A store that serves the index and refuses most files did not lose its
+// products: the list of yesterday stays, and the store is left alone.
+func TestManyRefusedFilesDoNotEmptyTheList(t *testing.T) {
+	s := newShop()
+	var files strings.Builder
+	files.WriteString(`<sitemapindex>`)
+	for i := range 40 {
+		f := fmt.Sprintf("%s/produtos-%d.xml", base, i)
+		files.WriteString(`<sitemap><loc>` + f + `</loc></sitemap>`)
+		s.files[f] = urlset(fmt.Sprintf("%s/produto/%d/outro", base, 100+i))
+	}
+	s.files[base+"/sitemap.xml"] = files.String() + `</sitemapindex>`
+	s.files[base+"/produtos-0.xml"] = urlset(viper)
+	st := open(t, s, t.TempDir())
+	if err := st.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 39 {
+		s.status[fmt.Sprintf("%s/produtos-%d.xml", base, i)] = 403
+	}
+	before := len(s.asked)
+	st.cfg.Now = func() time.Time { return clock.Add(refreshEvery + time.Hour) }
+	err := st.Refresh(context.Background())
+	if err == nil {
+		t.Error("a list with holes took the place of a whole one")
+	}
+	if n := len(s.asked) - before; n > maxFailed+3 {
+		t.Errorf("asked %d times for files that are refused", n)
+	}
+	if got, err := search(st, "exemplo viper m3"); err != nil || len(got) != 1 {
+		t.Errorf("%v, %v", got, err)
+	}
+	if d := st.pauseAfter(err); d != refreshEvery {
+		t.Errorf("asks again in %v", d)
+	}
+}
+
+// One small file that always fails does not freeze the list, nor makes the
+// store serve all of it every hour.
+func TestOneFileThatAlwaysFails(t *testing.T) {
+	s := newShop()
+	var urls []string
+	for i := range 30 {
+		urls = append(urls, fmt.Sprintf("%s/produto/%d/outro", base, 100+i))
+	}
+	s.files[base+"/produtos.xml.gz"] = gz(urlset(append(urls, viper)...))
+	st := open(t, s, t.TempDir())
+	if err := st.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	s.status[base+"/blog.xml"] = 500
+	st.cfg.Now = func() time.Time { return clock.Add(refreshEvery + time.Hour) }
+	err := st.Refresh(context.Background())
+	if age, _ := st.age(); err != nil || age > time.Hour {
+		t.Errorf("list is %v old, %v", age, err)
+	}
+	if d := st.pauseAfter(err); d < refreshEvery-time.Minute {
+		t.Errorf("asks again in %v", d)
 	}
 }

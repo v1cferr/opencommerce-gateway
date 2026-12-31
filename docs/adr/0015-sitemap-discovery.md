@@ -23,7 +23,9 @@ the list of pages that a store publishes for robots to read.
 - **The list of pages is kept on disk** (`OCG_DISCOVERY_DIR`), refreshed once a
   day, one file a second. A list that cannot be refreshed is used for up to 7
   days. A file that is broken or closed to robots is skipped, with a warning.
-  While the old list is good, one with a missing file does not replace it.
+  While the old list is good, one that lost more than a tenth of its pages to
+  failed files does not replace it, and the store is asked again a day later.
+  Five failed files end a refresh.
 - **The address picks the candidates, the page decides.** A search compares the
   query with the words of each address, and reads at most 4 pages per store
   through the same verifier as `verify_offer`. Nothing is recommended from an
