@@ -3,6 +3,7 @@ package lomadee
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -118,3 +119,44 @@ func TestLimitIsClamped(t *testing.T) {
 }
 
 func contains(s, sub string) bool { return strings.Contains(s, sub) }
+
+func TestKeyIsNotSentToRedirectTargets(t *testing.T) {
+	leaked := false
+	other := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { leaked = r.Header.Get("x-api-key") != "" }))
+	defer other.Close()
+	c := serve(t, func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, other.URL, http.StatusFound) })
+	if _, err := c.Search(context.Background(), provider.SearchQuery{Text: "x"}); err == nil {
+		t.Error("a redirect must be an error")
+	}
+	if leaked {
+		t.Error("the API key reached the redirect target")
+	}
+}
+
+func TestMissingAvailabilityIsUnknown(t *testing.T) {
+	const tmpl = `{"data":[{"id":"p","name":"Fone","url":"https://loja.example/p","updatedAt":"2026-12-17T11:00:00Z"%s,
+		"options":[{"id":"o","pricing":[{"price":100}]%s}]}]}`
+	const yes, no, null = `,"available":true`, `,"available":false`, `,"available":null`
+	cases := []struct {
+		product, option string
+		want            commerce.StockState // empty means unknown
+	}{
+		{yes, yes, commerce.StockInStock},
+		{yes, no, commerce.StockOutOfStock},
+		{no, "", commerce.StockOutOfStock},
+		{yes, "", ""},
+		{"", yes, ""},
+		{null, null, ""},
+	}
+	for _, tc := range cases {
+		c := serve(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprintf(w, tmpl, tc.product, tc.option) })
+		offers, err := c.Search(context.Background(), provider.SearchQuery{Text: "x"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := offers[0].Stock
+		if tc.want == "" && got.Status != commerce.StatusUnknown || tc.want != "" && (got.Value == nil || *got.Value != tc.want) {
+			t.Errorf("product %q option %q: stock = %+v, want %q", tc.product, tc.option, got, tc.want)
+		}
+	}
+}

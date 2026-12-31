@@ -221,10 +221,6 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 	return out, nil
 }
 
-func confirmed(s commerce.Status) bool {
-	return s == commerce.StatusVerified || s == commerce.StatusCorroborated
-}
-
 // bestConfirmedPrice is the lower of the confirmed Pix and list prices.
 func bestConfirmedPrice(o commerce.Offer) (commerce.Money, string, bool) {
 	var best commerce.Money

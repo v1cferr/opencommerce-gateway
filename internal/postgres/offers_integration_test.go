@@ -85,6 +85,18 @@ func TestOfferStore(t *testing.T) {
 	if err := s.RecordOffers(ctx, []commerce.Offer{again}); err != nil {
 		t.Fatal(err)
 	}
+	// The unchanged offer was confirmed again, so it is that recent...
+	got, err = s.LatestOffer(ctx, id)
+	if err != nil || !reflect.DeepEqual(got, again) {
+		t.Fatalf("latest = %+v, %v; want the second observation", got, err)
+	}
+	// ...and an older observation arriving late does not undo that.
+	if err := s.RecordOffers(ctx, []commerce.Offer{first}); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = s.LatestOffer(ctx, id); err != nil || !got.ObservedAt.Equal(again.ObservedAt) {
+		t.Fatalf("observed_at went back to %s, %v", got.ObservedAt, err)
+	}
 	if err := s.RecordOffers(ctx, []commerce.Offer{cheaper}); err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +105,7 @@ func TestOfferStore(t *testing.T) {
 		t.Fatal(err)
 	}
 	if rows != 2 {
-		t.Errorf("rows = %d, want 2 (unchanged observation skipped)", rows)
+		t.Errorf("rows = %d, want 2 (one per distinct price)", rows)
 	}
 	got, err = s.LatestOffer(ctx, id)
 	if err != nil || got.PixPrice.Value.AmountMinor != 32990 {

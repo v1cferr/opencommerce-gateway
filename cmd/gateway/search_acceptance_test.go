@@ -50,7 +50,7 @@ func TestBrazilianSearchCarriesProvenance(t *testing.T) {
 	h := httpapi.NewRouter(logger, pingOK{}, &service.Service{Searcher: router})
 
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/search?q=fone+de+ouvido+bluetooth", nil))
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://localhost/v1/search?q=fone+de+ouvido+bluetooth", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
@@ -119,7 +119,7 @@ func TestRecommendationEndToEnd(t *testing.T) {
 	h := httpapi.NewRouter(logger, pingOK{}, &service.Service{Searcher: router, Now: func() time.Time { return now }})
 
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/recommend?q=fone+bluetooth", nil))
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://localhost/v1/recommend?q=fone+bluetooth", nil))
 	var out service.RecommendOutput
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil || rec.Code != http.StatusOK {
 		t.Fatalf("%d %s", rec.Code, rec.Body)

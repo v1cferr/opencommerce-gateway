@@ -96,7 +96,10 @@ Errors are `{"error": "..."}` with fixed messages:
 
 - 400: invalid input;
 - 401: token required;
+- 403: request from another site's page, or to a host name that is not
+  `localhost`, an IP address or in `OCG_ALLOWED_HOSTS`;
 - 404: not found;
+- 415: the body is not declared as `application/json`;
 - 422: refused by the allowlist, robots.txt or the carrier;
 - 429: provider rate limit;
 - 501: capability not configured;

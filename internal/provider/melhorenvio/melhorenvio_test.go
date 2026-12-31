@@ -137,3 +137,18 @@ func TestDecimal(t *testing.T) {
 		}
 	}
 }
+
+func TestRedirectsAreNotFollowed(t *testing.T) {
+	reached := false
+	other := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { reached = true }))
+	defer other.Close()
+	c := serve(t, func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL, http.StatusTemporaryRedirect) // 307 repeats the body
+	})
+	if _, _, err := c.QuoteShipping(context.Background(), request()); err == nil {
+		t.Error("a redirect must be an error")
+	}
+	if reached {
+		t.Error("the request, with its CEPs, was repeated to the redirect target")
+	}
+}

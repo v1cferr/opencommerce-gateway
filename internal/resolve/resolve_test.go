@@ -286,3 +286,94 @@ func TestMergeKeepsOneTitle(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// --- marketplaces ---
+
+func soldBy(name string, o commerce.Offer, minor int64) commerce.Offer {
+	o.Merchant.Name = name
+	o.ListPrice = price(commerce.StatusVerified, minor)
+	return o
+}
+
+func TestMarketplaceSellersStayApart(t *testing.T) {
+	const item = "gtin:7891234567895"
+	a := soldBy("Vendedor A", offer("lomadee", item, now), 10000)
+	b := soldBy("Vendedor B", offer("lomadee", item, now), 12000)
+	page := soldBy("loja.example", offer("jsonld-verifier", item, now), 10000) // names no seller
+
+	got := Merge([]commerce.Offer{a, b, page})
+	if len(got) != 3 {
+		t.Fatalf("got %d offers, want both sellers and the unattributed page: %+v", len(got), got)
+	}
+	for _, o := range got {
+		if o.ListPrice.Status != commerce.StatusVerified {
+			t.Errorf("%s: sellers' prices were mixed: %+v", o.Merchant.Name, o.ListPrice)
+		}
+	}
+
+	// With one named seller there is nothing to confuse it with.
+	m := one(t, page, a)
+	if m.ListPrice.Status != commerce.StatusCorroborated || m.Merchant.Name != "Vendedor A" {
+		t.Errorf("merchant %q price %+v", m.Merchant.Name, m.ListPrice)
+	}
+	// The same seller written differently is one seller, with a stable ID.
+	again := one(t, page, soldBy(" vendedor  a ", offer("lomadee", item, now), 10000))
+	if again.ID != m.ID {
+		t.Errorf("ID changed from %s to %s", m.ID, again.ID)
+	}
+}
+
+// --- age of merged and conflicting values ---
+
+func TestOldConflictIsNotCurrent(t *testing.T) {
+	old := offer("lomadee", "gtin:7891234567895", now.Add(-10*24*time.Hour))
+	old.ListPrice = commerce.Field[commerce.Money]{Status: commerce.StatusConflicting, Candidates: []commerce.Candidate[commerce.Money]{
+		{Value: brl(100), Evidence: []string{"e1"}}, {Value: brl(120), Evidence: []string{"e1"}},
+	}}
+	recent := Freshen(old, now.Add(-10*24*time.Hour), DefaultTTL)
+	if recent.ListPrice.Status != commerce.StatusConflicting {
+		t.Fatalf("a current conflict must be kept: %+v", recent.ListPrice)
+	}
+	old = Freshen(old, now, DefaultTTL)
+	valid(t, old)
+	limit := brl(35000)
+	if v := Check(old, Constraints{MaxPrice: &limit}).Verdict; v != Unverified {
+		t.Errorf("verdict on a 10 day old conflict = %s, want unverified", v)
+	}
+	low := brl(50)
+	if v := Check(old, Constraints{MaxPrice: &low}).Verdict; v != Unverified {
+		t.Errorf("verdict on a 10 day old conflict = %s, want unverified", v)
+	}
+	fresh := offer("jsonld-verifier", "gtin:7891234567895", now)
+	fresh.ListPrice = price(commerce.StatusVerified, 34990)
+	if m := one(t, old, fresh); m.ListPrice.Status != commerce.StatusVerified {
+		t.Errorf("an old conflict spoiled a fresh price: %+v", m.ListPrice)
+	}
+}
+
+func TestMergedOfferIsAsOldAsItsOldestCurrentValue(t *testing.T) {
+	fiveHours := now.Add(-5 * time.Hour)
+	a := offer("lomadee", "gtin:7891234567895", now)
+	a.ListPrice = price(commerce.StatusVerified, 34990)
+	b := offer("jsonld-verifier", "gtin:7891234567895", fiveHours)
+	b.Stock = commerce.Known(commerce.StatusVerified, commerce.StockInStock, "e1")
+	m := one(t, a, b)
+	if !m.ObservedAt.Equal(fiveHours) {
+		t.Fatalf("observed_at = %s, want the stock's %s", m.ObservedAt, fiveHours)
+	}
+	if later := Freshen(m, now.Add(5*time.Hour), DefaultTTL); later.Stock.Status != commerce.StatusStale {
+		t.Errorf("stock seen 10h ago is still %s", later.Stock.Status)
+	}
+
+	// A member that contributes nothing current does not age the offer.
+	b.Stock.Status = commerce.StatusStale
+	if m := one(t, a, b); !m.ObservedAt.Equal(now) {
+		t.Errorf("observed_at = %s, want %s", m.ObservedAt, now)
+	}
+	// Neither does an outdated price that lost to a current one.
+	b.Stock = commerce.Unknown[commerce.StockState]()
+	b.ListPrice = price(commerce.StatusInferred, 39990)
+	if m := one(t, a, b); !m.ObservedAt.Equal(now) {
+		t.Errorf("observed_at = %s, want %s", m.ObservedAt, now)
+	}
+}
