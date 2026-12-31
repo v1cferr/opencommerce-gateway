@@ -401,12 +401,12 @@ func toOffer(p ldProduct, resp egress.Response, method commerce.Method) commerce
 	// Prices: one distinct value is verified; several distinct values on
 	// the same page are reported as a conflict, never silently picked.
 	// A price that cannot be read may differ from the ones that can, so it
-	// leaves the price unknown.
+	// leaves the price unknown. The same goes for stock.
 	// With several sellers (one that is not named counts) the offer belongs
 	// to none of them, and it states only what all of them state: the price
 	// of one next to the stock of another is an offer nobody makes.
 	var prices []commerce.Money
-	unreadable := false
+	unreadable, unreadableStock := false, false
 	var stock []commerce.StockState
 	sellers, priced, stocked := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, of := range p.offers {
@@ -431,6 +431,8 @@ func toOffer(p ldProduct, resp egress.Response, method commerce.Method) commerce
 		if s, ok := availability(of.availability); ok {
 			stock = append(stock, s)
 			stocked[seller] = true
+		} else if of.availability != "" {
+			unreadableStock = true
 		}
 	}
 	switch {
@@ -447,7 +449,7 @@ func toOffer(p ldProduct, resp egress.Response, method commerce.Method) commerce
 	if len(sellers) > 1 {
 		o.Merchant.Name = host
 	}
-	if len(stock) > 0 && allSame(stock) && len(stocked) == len(sellers) {
+	if !unreadableStock && len(stock) > 0 && allSame(stock) && len(stocked) == len(sellers) {
 		o.Stock = commerce.Known(commerce.StatusVerified, stock[0], evidenceID)
 	}
 	return o
@@ -515,24 +517,25 @@ func choose(ps []ldProduct, page *url.URL) (ldProduct, error) {
 			return ldProduct{}, ErrAmbiguous
 		}
 		if len(found) > 0 {
-			return combine(found[0], ps, match)
+			return combine(found[0], ps, page, match)
 		}
 	}
 	return ldProduct{}, ErrAmbiguous
 }
 
 // combine joins the blocks that describe the chosen product: those with its
-// SKU that match the page like it does or name no page at all. Themes and SEO plugins often
-// describe one product twice. Every offer counts, so blocks that disagree on
-// the price become a conflict. Blocks with different GTINs are not one item.
-func combine(chosen ldProduct, ps []ldProduct, match func(ldProduct) bool) (ldProduct, error) {
-	if chosen.sku == "" {
+// SKU or GTIN that match the page like it does or name no other page. Themes
+// and SEO plugins often describe one product twice. Every offer counts, so
+// blocks that disagree on the price become a conflict. Blocks with different
+// GTINs are not one item.
+func combine(chosen ldProduct, ps []ldProduct, page *url.URL, match func(ldProduct) bool) (ldProduct, error) {
+	if chosen.sku == "" && !commerce.ValidGTIN(chosen.gtin) {
 		return chosen, nil
 	}
 	p := chosen
 	p.offers, p.gtin = nil, ""
 	for _, x := range ps {
-		if x.sku != chosen.sku || !match(x) && x.namesPage() {
+		if !chosen.sameItem(x) || !match(x) && x.namesOtherPage(page) {
 			continue
 		}
 		p.offers = append(p.offers, x.offers...)
@@ -552,8 +555,19 @@ func combine(chosen ldProduct, ps []ldProduct, match func(ldProduct) bool) (ldPr
 
 func gtin14(g string) string { return strings.Repeat("0", 14-len(g)) + g }
 
-func (p ldProduct) namesPage() bool {
-	return p.url != "" || slices.ContainsFunc(p.offers, func(o ldOffer) bool { return o.url != "" })
+func (p ldProduct) sameItem(x ldProduct) bool {
+	return p.sku != "" && p.sku == x.sku ||
+		commerce.ValidGTIN(p.gtin) && commerce.ValidGTIN(x.gtin) && gtin14(p.gtin) == gtin14(x.gtin)
+}
+
+// namesOtherPage reports whether p is about another page. The url of an offer
+// often only adds a parameter to the page's own, so there only another path
+// counts.
+func (p ldProduct) namesOtherPage(page *url.URL) bool {
+	return p.url != "" && !sameURL(p.url, page) || slices.ContainsFunc(p.offers, func(o ldOffer) bool {
+		u, err := page.Parse(o.url)
+		return o.url != "" && (err != nil || pagePath(u) != pagePath(page))
+	})
 }
 
 func (p ldProduct) pointsTo(page *url.URL) bool {
@@ -573,10 +587,11 @@ func sameURL(raw string, page *url.URL) bool {
 	if raw == "" || err != nil {
 		return false
 	}
-	norm := func(u *url.URL) string {
-		return strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.") + strings.TrimSuffix(u.EscapedPath(), "/") + "?" + u.RawQuery
-	}
-	return norm(u) == norm(page)
+	return pagePath(u) == pagePath(page) && u.RawQuery == page.RawQuery
+}
+
+func pagePath(u *url.URL) string {
+	return strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.") + strings.TrimSuffix(u.EscapedPath(), "/")
 }
 
 // skuInPath reports whether sku appears in path right after a
