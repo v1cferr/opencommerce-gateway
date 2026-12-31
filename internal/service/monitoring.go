@@ -30,7 +30,7 @@ var ErrTooManyWatches = errors.New("too many active watches")
 
 // ErrItemChanged means a watched page no longer shows the product it was
 // watched for.
-var ErrItemChanged = errors.New("the page now leads to another address or product; if it is the right one, watch the new address instead")
+var ErrItemChanged = errors.New("the page now leads to another address or product; if that is what you want to follow, stop this watch and create one for the current address")
 
 // PastOffer is an offer as it was from Since until its ObservedAt, the last
 // time the same values were seen.
@@ -115,34 +115,14 @@ func (s *Service) WatchProduct(ctx context.Context, in WatchInput) (WatchOutput,
 		}
 		w.TargetPrice = &m
 	}
-	n, err := st.CountActiveWatches(ctx)
-	if err != nil {
-		return WatchOutput{}, err
+	got, err := st.CreateWatch(ctx, w, s.maxWatches())
+	if errors.Is(err, monitor.ErrLimit) {
+		return WatchOutput{}, fmt.Errorf("%w: limit is %d", ErrTooManyWatches, s.maxWatches())
 	}
-	if n >= s.maxWatches() {
-		existing, _ := findWatch(ctx, st, w.Kind, w.Target)
-		if existing == nil {
-			return WatchOutput{}, fmt.Errorf("%w: limit is %d", ErrTooManyWatches, s.maxWatches())
-		}
-	}
-	got, err := st.CreateWatch(ctx, w)
 	if err != nil {
 		return WatchOutput{}, err
 	}
 	return WatchOutput{Watch: got}, nil
-}
-
-func findWatch(ctx context.Context, st monitor.Store, kind monitor.Kind, target string) (*monitor.Watch, error) {
-	ws, err := st.ListWatches(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, w := range ws {
-		if w.Kind == kind && w.Target == target {
-			return &w, nil
-		}
-	}
-	return nil, nil
 }
 
 // --- list_watches ---
@@ -335,7 +315,7 @@ func (s *Service) CheckWatch(ctx context.Context, w monitor.Watch) (monitor.Resu
 		}
 		// A shop that drops a product often redirects its page to another
 		// one, whose price is not news about this product.
-		moved := resolve.CanonicalURL(o.URL) != resolve.CanonicalURL(w.Target)
+		moved := !samePage(w.Target, o.URL)
 		known := w.Last.Item != "" && item != ""
 		if known && item != w.Last.Item || moved && !known {
 			return monitor.Result{}, ErrItemChanged
@@ -357,8 +337,11 @@ func (s *Service) CheckWatch(ctx context.Context, w monitor.Watch) (monitor.Resu
 		if out.Pick == nil {
 			if len(out.Sources) == 0 || allFailed(out.Sources) {
 				// Watches share the providers' limits with each other and
-				// with the person's own searches.
-				if slices.ContainsFunc(out.Sources, func(r federation.SourceReport) bool { return r.Outcome == federation.OutcomeRateLimited }) {
+				// with the person's own searches, and one watch's failures
+				// pause a provider for all of them.
+				if slices.ContainsFunc(out.Sources, func(r federation.SourceReport) bool {
+					return r.Outcome == federation.OutcomeRateLimited || r.Outcome == federation.OutcomeCircuitOpen
+				}) {
 					return monitor.Result{}, monitor.ErrBusy
 				}
 				return monitor.Result{}, fmt.Errorf("%w: no provider answered", provider.ErrUnavailable)
@@ -371,3 +354,33 @@ func (s *Service) CheckWatch(ctx context.Context, w monitor.Watch) (monitor.Resu
 	}
 	return monitor.Result{}, fmt.Errorf("unknown watch kind %q", w.Kind)
 }
+
+// samePage reports whether a page still shows what it did at its watched
+// address: the same path and no query parameter with another value, as in
+// ?id=1 and ?id=2. A name may be added to the path if no parameter is lost,
+// since ?id=1 may be what identified the product. Case does not count, nor do
+// parameters that only track visits.
+func samePage(watched, now string) bool {
+	a, b := strings.ToLower(resolve.CanonicalURL(watched)), strings.ToLower(resolve.CanonicalURL(now))
+	x, errA := url.Parse(watched)
+	y, errB := url.Parse(now)
+	if errA != nil || errB != nil {
+		return false
+	}
+	named := strings.Trim(x.Path, "/") != "" && strings.HasPrefix(b, a+"/")
+	if a != b && !named {
+		return false
+	}
+	other := y.Query()
+	for k, v := range x.Query() {
+		if strings.HasPrefix(k, "utm_") || slices.Contains(tracking, k) {
+			continue
+		}
+		if w, ok := other[k]; ok && !slices.Equal(v, w) || !ok && named {
+			return false
+		}
+	}
+	return true
+}
+
+var tracking = []string{"gclid", "fbclid", "srsltid", "msclkid", "gad_source"}

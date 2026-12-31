@@ -35,8 +35,11 @@ const (
 var (
 	// ErrNotFound is returned for an unknown watch.
 	ErrNotFound = errors.New("monitor: watch not found")
-	// ErrBusy means a check could not run because of a rate limit. The watch
-	// is tried again shortly, and it does not count as a failure.
+	// ErrLimit means there are already as many active watches as allowed.
+	ErrLimit = errors.New("monitor: too many active watches")
+	// ErrBusy means a check did not run, because of a rate limit or a pause
+	// after a provider's failures. The watch is tried again shortly, and it
+	// does not count as a failure.
 	ErrBusy = errors.New("monitor: source is busy")
 	// ErrLeaseLost means the watch changed hands during a check: its lease
 	// expired, or someone stopped it or changed its target price. The
@@ -116,13 +119,14 @@ type Alert struct {
 type Store interface {
 	// CreateWatch inserts w, or returns the active watch with the same
 	// kind and target. A different target price replaces that watch's own,
-	// makes it due at w.NextRunAt and drops a check in progress.
-	CreateWatch(ctx context.Context, w Watch) (Watch, error)
+	// makes it due at w.NextRunAt and drops a check in progress. A new
+	// watch beyond limit active ones is refused with ErrLimit; 0 is no limit.
+	CreateWatch(ctx context.Context, w Watch, limit int) (Watch, error)
 	ListWatches(ctx context.Context) ([]Watch, error)
-	CountActiveWatches(ctx context.Context) (int, error)
 	// DeactivateWatch stops a watch; its alerts are kept.
 	DeactivateWatch(ctx context.Context, id int64) error
-	// Claim leases up to n active watches due at now.
+	// Claim leases up to n active watches due at now, those checked longest
+	// ago first: a deferred watch keeps its place.
 	Claim(ctx context.Context, now time.Time, lease time.Duration, n int) ([]Watch, error)
 	// Complete stores the outcome of a check and its alerts atomically,
 	// and releases the lease. Alerts whose dedup key exists are skipped.
@@ -136,7 +140,8 @@ type Store interface {
 // Evaluate compares a check with the last confirmed state. It returns the
 // alerts to raise and the new state. Unconfirmed values never raise an
 // alert and never erase what was confirmed before. A price is no news while
-// the offer cannot be bought: price alerts wait until it is back in stock.
+// the offer cannot be bought: price alerts wait until it is back in stock,
+// and compare with the last price it could be bought at.
 func Evaluate(w Watch, r Result) ([]Alert, State) {
 	prev, next := w.Last, w.Last
 	var alerts []Alert
@@ -169,8 +174,10 @@ func Evaluate(w Watch, r Result) ([]Alert, State) {
 				next.TargetMet = true
 			}
 		}
-		p := *r.Price
-		next.Price, next.OfferID = &p, r.OfferID
+		if buyable {
+			p := *r.Price
+			next.Price, next.OfferID = &p, r.OfferID
+		}
 	}
 	if r.Available != nil {
 		if *r.Available && prev.Available != nil && !*prev.Available {

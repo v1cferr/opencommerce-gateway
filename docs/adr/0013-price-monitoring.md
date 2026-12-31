@@ -28,8 +28,9 @@ old. The roadmap names Temporal as an option once it is justified.
     `back_in_stock`;
   - an unconfirmed value never raises an alert and never erases the last
     confirmed state;
-  - price alerts wait while the offer is out of stock, and the target is
-    judged again when it is back;
+  - price alerts wait while the offer is out of stock. When it is back, its
+    price is compared with the last one it could be bought at, and the
+    target is judged again;
   - a page that now leads to another address or GTIN fails its check: the
     price of another product is not news about this one;
   - a unique dedup key (watch, kind, offer, price, observation time)
@@ -40,8 +41,11 @@ old. The roadmap names Temporal as an option once it is justified.
   - no change doubles it, up to 8 times the base;
   - failures back off exponentially, up to 24 h;
   - two page checks on the same host are at least 30 s apart;
-  - a query watch that meets a provider's rate limit waits a minute, which
-    is not a failure;
+  - a query watch that meets a provider's rate limit, or its pause after
+    failures, waits about a minute with the other query watches, which is not a
+    failure;
+  - due watches run in the order of their last check, so a crowded host
+    starves neither its own watches nor other hosts;
   - active watches are capped (`OCG_MAX_WATCHES`, default 100).
 - **Freshness is measured, not promised.**
   - Each tick logs how late checks ran (`max_lag`).

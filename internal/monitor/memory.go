@@ -22,9 +22,10 @@ func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{watches: map[int64]*Watch{}, keys: map[string]bool{}}
 }
 
-func (m *MemoryStore) CreateWatch(_ context.Context, w Watch) (Watch, error) {
+func (m *MemoryStore) CreateWatch(_ context.Context, w Watch, limit int) (Watch, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	active := 0
 	for _, x := range m.watches {
 		if x.Active && x.Kind == w.Kind && x.Target == w.Target {
 			if w.TargetPrice != nil && (x.TargetPrice == nil || *x.TargetPrice != *w.TargetPrice) {
@@ -33,6 +34,12 @@ func (m *MemoryStore) CreateWatch(_ context.Context, w Watch) (Watch, error) {
 			}
 			return *x, nil
 		}
+		if x.Active {
+			active++
+		}
+	}
+	if limit > 0 && active >= limit {
+		return Watch{}, ErrLimit
 	}
 	m.nextID++
 	w.ID, w.Active = m.nextID, true
@@ -51,11 +58,6 @@ func (m *MemoryStore) ListWatches(context.Context) ([]Watch, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil
-}
-
-func (m *MemoryStore) CountActiveWatches(ctx context.Context) (int, error) {
-	ws, _ := m.ListWatches(ctx)
-	return len(ws), nil
 }
 
 func (m *MemoryStore) DeactivateWatch(_ context.Context, id int64) error {
@@ -77,11 +79,16 @@ func (m *MemoryStore) Claim(_ context.Context, now time.Time, lease time.Duratio
 	for id := range m.watches {
 		ids = append(ids, id)
 	}
-	// Due order, ties by id, as the Postgres store.
+	// Checked longest ago first, ties by id, as the Postgres store.
 	sort.Slice(ids, func(i, j int) bool {
 		a, b := m.watches[ids[i]], m.watches[ids[j]]
-		if !a.NextRunAt.Equal(b.NextRunAt) {
-			return a.NextRunAt.Before(b.NextRunAt)
+		switch {
+		case a.LastRunAt == nil && b.LastRunAt == nil:
+			return a.ID < b.ID
+		case a.LastRunAt == nil || b.LastRunAt == nil:
+			return a.LastRunAt == nil
+		case !a.LastRunAt.Equal(*b.LastRunAt):
+			return a.LastRunAt.Before(*b.LastRunAt)
 		}
 		return a.ID < b.ID
 	})

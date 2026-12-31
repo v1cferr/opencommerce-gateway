@@ -136,9 +136,9 @@ func discardLogger() *slog.Logger { return slog.New(slog.DiscardHandler) }
 
 // startGateway runs the real entry point and returns its address and a
 // stop function that waits for a clean shutdown.
-func startGateway(t *testing.T, logs *safeBuffer) (string, func()) {
+func startGateway(t *testing.T, dsn string, logs *safeBuffer) (string, func()) {
 	t.Helper()
-	env := map[string]string{"OCG_DATABASE_URL": pgtest.URL(t), "OCG_HTTP_ADDR": "127.0.0.1:0", "OCG_LOG_LEVEL": "debug"}
+	env := map[string]string{"OCG_DATABASE_URL": dsn, "OCG_HTTP_ADDR": "127.0.0.1:0", "OCG_LOG_LEVEL": "debug"}
 	ctx, cancel := context.WithCancel(context.Background())
 	ready := make(chan string, 1)
 	done := make(chan error, 1)
@@ -171,7 +171,8 @@ func startGateway(t *testing.T, logs *safeBuffer) (string, func()) {
 func TestWatchSurvivesRestart(t *testing.T) {
 	query := fmt.Sprintf("itest restart %d", time.Now().UnixNano())
 	var logs safeBuffer
-	addr, stop := startGateway(t, &logs)
+	dsn := pgtest.URL(t)
+	addr, stop := startGateway(t, dsn, &logs)
 	resp, err := http.Post("http://"+addr+"/v1/watches", "application/json", strings.NewReader(`{"query":"`+query+`"}`))
 	if err != nil {
 		t.Fatal(err)
@@ -189,7 +190,7 @@ func TestWatchSurvivesRestart(t *testing.T) {
 	stop()
 
 	var logs2 safeBuffer
-	addr, stop = startGateway(t, &logs2)
+	addr, stop = startGateway(t, dsn, &logs2)
 	defer stop()
 	defer func() {
 		req, _ := http.NewRequest(http.MethodDelete, fmt.Sprintf("http://%s/v1/watches/%d", addr, created.Watch.ID), nil)
