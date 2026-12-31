@@ -1,0 +1,15 @@
+{
+  "schema_version": "v1",
+  "id": "offer-0002",
+  "variant_id": "variant-0001",
+  "merchant": { "id": "merchant-0002", "name": "Outra Loja", "domain": "outra.example" },
+  "url": "https://outra.example/p/2",
+  "observed_at": "2026-12-17T12:00:00Z",
+  "list_price": { "status": "stale", "value": { "amount_minor": 104900, "currency": "BRL" }, "evidence": ["ev-1"] },
+  "pix_price": { "status": "unknown" },
+  "installments": { "status": "unknown" },
+  "stock": { "status": "inferred", "value": "in_stock", "evidence": ["ev-1"] },
+  "evidence": [
+    { "id": "ev-1", "provider_id": "merchant-site", "source_url": "https://outra.example/p/2", "retrieved_at": "2026-12-10T08:00:00Z", "method": "llm_extraction" }
+  ]
+}

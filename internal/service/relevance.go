@@ -1,0 +1,294 @@
+package service
+
+import (
+	"regexp"
+	"slices"
+	"strconv"
+	"strings"
+	"unicode"
+
+	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
+)
+
+// relevance says how well an offer's title answers the query. Providers
+// return loose matches, and accessories are the cheapest of them: without
+// this check a phone case would be the "best phone".
+type relevance int
+
+const (
+	// relevanceUnknown: the source gives no title to compare.
+	relevanceUnknown relevance = iota
+	// relevanceOther: a term is missing, or the title names something for
+	// the product instead of the product.
+	relevanceOther
+	// relevanceMatch: the title has every term of the query.
+	relevanceMatch
+)
+
+// fillers are query words that describe the wish, not the product.
+var fillers = wordSet(`a o as os e ou de do da dos das em no na nos nas com sem por para pra um uma
+	the an of for with and or to
+	quero queria preciso procuro comprar ate abaixo menos acima entre novo nova new
+	melhor melhores barato barata baratos baratas bom boa preco oferta promocao best cheap buy price`)
+
+// accessories come before the product's name in the title of something made
+// for it: "Capa para iPhone 15", "Forro Air Fryer".
+var accessories = wordSet(`para pra p compativel compatible for
+	capa capinha case cover pelicula protetor cabo adaptador adapter
+	suporte base dock bateria battery tela display lcd peca pecas kit bolsa mochila
+	pulseira almofada espuma refil cartucho toner antena parafuso tampa carcaca dobradica
+	vidro estojo cesto forro papel grade filtro flex conector botao
+	alto skin adesivo strap correia ventoinha gabinete painel prateleira
+	carregador charger fonte cartao cooler lente resistencia helice borracha mangueira`)
+
+// goods are products of their own, "Teclado Logitech MX Keys", but parts or
+// extras next to a device's name: "Teclado ThinkPad T480", "Jogo FC 25 PS5".
+var (
+	goods   = wordSet(`teclado mouse camera controle memoria placa ssd hd jogo game`)
+	devices = wordSet(`notebook laptop computador pc desktop celular smartphone tablet tv
+	iphone ipad macbook galaxy moto motorola redmi xiaomi echo kindle airpod
+	condicionado maquina lavadora geladeira impressora drone cama
+	ventilador climatizador microonda micro lava freezer refrigerador soundbar projetor portao berco
+	thinkpad ideapad inspiron vostro latitude vivobook aspire nitro
+	playstation ps4 ps5 xbox nintendo switch`)
+)
+
+// components are sold alone and inside computers. Someone who starts a query
+// with one is not asking for the computer.
+var (
+	components = wordSet(`placa processador rtx gtx rx geforce radeon ryzen ssd hd nvme memoria ram ddr3 ddr4 ddr5`)
+	computers  = wordSet(`notebook laptop computador pc desktop`)
+)
+
+// Games have the console's name in their titles, mostly without "jogo".
+// Someone who asks only for the console, in these words and numbers, gets
+// titles that say "console" or start with its name.
+var (
+	consoles     = wordSet(`playstation ps4 ps5 xbox switch`)
+	consoleWords = wordSet(`playstation ps4 ps5 xbox switch nintendo sony microsoft serie one x s slim pro oled lite digital edition`)
+)
+
+// Versions of a model are other products, and their titles have every word of
+// the base model's: "Galaxy S24" is in "Galaxy S24 FE". Those in lineVersions
+// also follow a name without a number, as in "Switch Lite"; a "MacBook Pro" is
+// still what someone asking for a MacBook wants.
+var (
+	modelVersions = wordSet(`fe lite pro max plus ultra mini ti super`)
+	lineVersions  = wordSet(`lite mini`)
+)
+
+// used words contradict a query that asks for a new product.
+var usedWords = wordSet(`usado usada seminovo seminova recondicionado recondicionada refurbished vitrine`)
+
+// units follow a number that is a size, not part of a model's name.
+var units = wordSet(`gb tb mb l lt litro ml kg g w v hz mah cm mm m pol polegada btu peca un boca porta lugare velocidade`)
+
+// queryPrice is a price limit written in the query. The last group is the
+// word after a number that has no currency: "até 12 litros" is no price.
+var queryPrice = regexp.MustCompile(`(?:\b(?:ate|abaixo de|menos de|no maximo|entre (?:r\$ ?)?\d[\d.,]*(?: ?mil| ?k)? e) )?(?:r\$ ?\d[\d.,]*(?: ?mil\b| ?k\b)?(?: ?reais\b)?|\d[\d.,]*(?: ?mil| ?k)? ?(?:reais|contos?)\b)|\b(?:ate|abaixo de|menos de|no maximo) \d[\d.,]*(?: ?mil\b| ?k\b)?( ?[a-z"”]+)?`)
+
+// withoutPrice removes price limits from a folded query.
+func withoutPrice(q string) (rest string, found bool) {
+	rest = queryPrice.ReplaceAllStringFunc(q, func(m string) string {
+		next := queryPrice.FindStringSubmatch(m)[1]
+		if w := strings.TrimSpace(next); units[w] || units[strings.TrimSuffix(w, "s")] || strings.ContainsAny(w, `"”`) {
+			return m
+		}
+		found = true
+		return " " + next + " "
+	})
+	return rest, found
+}
+
+// wordSet lists words as words() returns them: no accents, no plural "s".
+func wordSet(s string) map[string]bool {
+	m := map[string]bool{}
+	for _, w := range strings.Fields(s) {
+		m[w] = true
+	}
+	return m
+}
+
+// terms returns the words of query that a title must have, whether it asks
+// for a new product, and whether it names a price limit.
+func terms(query string) (ts []string, isNew, hasPrice bool) {
+	q := fold(query)
+	q, hasPrice = withoutPrice(q)
+	all := words(q)
+	for _, w := range all {
+		isNew = isNew || w == "novo" || w == "nova" || w == "new"
+		if !fillers[w] {
+			ts = append(ts, w)
+		}
+	}
+	if len(ts) == 0 {
+		ts = all
+	}
+	return ts, isNew, hasPrice
+}
+
+// titleRelevance compares words, not meaning. It errs towards "other": a
+// product left out is a gap, an accessory recommended is a wrong answer.
+func titleRelevance(query string, title *commerce.Field[string]) relevance {
+	if title == nil || title.Value == nil {
+		return relevanceUnknown
+	}
+	ts, isNew, _ := terms(query)
+	in := words(*title.Value)
+	if len(ts) == 0 || len(in) == 0 {
+		return relevanceUnknown
+	}
+	first := len(in)
+	for i, term := range ts {
+		at := find(in, ts, i)
+		if at < 0 && term == "polegada" && i > 0 && hasDigit(ts[i-1]) {
+			continue // "TV 50" is a size without its unit
+		}
+		if at < 0 {
+			return relevanceOther
+		}
+		first = min(first, at)
+		next := at + 1
+		for next < len(in) && (in[next] == "5g" || in[next] == "4g") {
+			next++
+		}
+		ultraHD := next+1 < len(in) && in[next+1] == "hd" // a resolution
+		if next < len(in) && !ultraHD && !slices.Contains(ts, in[next]) &&
+			(lineVersions[in[next]] || (hasDigit(term) || modelVersions[term]) && modelVersions[in[next]]) {
+			return relevanceOther
+		}
+	}
+	forDevice := slices.ContainsFunc(ts, func(t string) bool { return devices[t] })
+	for i, w := range in {
+		if i < first && (accessories[w] || goods[w] && forDevice || components[ts[0]] && computers[w]) || isNew && usedWords[w] {
+			return relevanceOther
+		}
+	}
+	if onlyConsole(ts) && !slices.Contains(in, "console") && slices.ContainsFunc(in[:first], func(w string) bool { return !consoleWords[w] }) {
+		return relevanceOther
+	}
+	return relevanceMatch
+}
+
+func onlyConsole(ts []string) bool {
+	named := false
+	for _, t := range ts {
+		if _, err := strconv.Atoi(t); err != nil && !consoleWords[t] {
+			return false
+		}
+		named = named || consoles[t]
+	}
+	return named
+}
+
+// find is where ts[i] is in the title, or -1. "16 GB" and "16GB" are the same
+// term. A number with a unit needs that unit in the title too. Any other
+// small number is part of the name before it, or a generation: the 4 of
+// "Go 4" is not the 4 of "Go 3 4W".
+func find(in, ts []string, i int) int {
+	term := ts[i]
+	if n, err := strconv.Atoi(term); err == nil && i > 0 {
+		unit := ""
+		if i+1 < len(ts) && units[ts[i+1]] && ts[i+1] != "polegada" {
+			unit = ts[i+1]
+		}
+		inches := i+1 < len(ts) && ts[i+1] == "polegada"
+		if unit != "" || n < 20 && !inches {
+			for j, w := range in {
+				next := ""
+				if j+1 < len(in) {
+					next = in[j+1]
+				}
+				switch {
+				case unit != "":
+					if w == term && next == unit || w == term+unit {
+						return j
+					}
+				case w == term && i+1 < len(ts) && next == ts[i+1], w == ts[i-1]+term, w == term && (next == "geracao" || j > 0 && in[j-1] == ts[i-1]):
+					return j
+				}
+			}
+			return -1
+		}
+	}
+	at := position(in, term)
+	if at < 0 && i+1 < len(ts) && ts[i+1] == "polegada" { // 15 inches are also 15.6
+		at = slices.IndexFunc(in, func(w string) bool { return strings.HasPrefix(w, term+"d") })
+	}
+	if at < 0 && i > 0 {
+		at = position(in, ts[i-1]+term)
+	}
+	if at < 0 && i+1 < len(ts) {
+		at = position(in, term+ts[i+1])
+	}
+	return at
+}
+
+// position is the index of term in ws, as one word or as two joined, or -1.
+func position(ws []string, term string) int {
+	for i, w := range ws {
+		if w == term || i+1 < len(ws) && w+ws[i+1] == term {
+			return i
+		}
+	}
+	return -1
+}
+
+func hasDigit(s string) bool { return strings.ContainsFunc(s, unicode.IsDigit) }
+
+var foldAccents = strings.NewReplacer(
+	"á", "a", "à", "a", "â", "a", "ã", "a", "ä", "a", "é", "e", "è", "e", "ê", "e", "ë", "e",
+	"í", "i", "î", "i", "ï", "i", "ó", "o", "ô", "o", "õ", "o", "ö", "o", "ú", "u", "ü", "u", "ç", "c", "ñ", "n",
+)
+
+// fold lowercases s and drops accents, also those written as separate
+// characters.
+func fold(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.Is(unicode.Mn, r) {
+			return -1
+		}
+		return r
+	}, foldAccents.Replace(strings.ToLower(s)))
+}
+
+// ordinal is a generation, as in "Echo Dot 5ª Geração".
+var ordinal = regexp.MustCompile(`(\d)[ªº°]`)
+
+// spellings are ways to write the same thing, made equal in queries and
+// titles: "sem fio" as one word, so that a mouse "com fio" is not one, "50\""
+// and "50 polegadas", "375L" and "375 litros", "12.000" and "12000".
+var spellings = []struct {
+	re *regexp.Regexp
+	to string
+}{
+	{regexp.MustCompile(`\b(?:sem fios?|wireless)\b`), "semfio"},
+	{regexp.MustCompile(`\bcom fios?\b`), "comfio"},
+	{regexp.MustCompile(`(\d)(?: ?["”]| ?''| ?pol(?:egadas?)?\b)`), "$1 polegada "},
+	{regexp.MustCompile(`(\d) ?(?:litros?|lts?|l)\b`), "$1 l "},
+	{regexp.MustCompile(`(\d) ?(?:metros?|mts?|m)\b`), "$1 m "},
+	{regexp.MustCompile(`\b(\d{1,3})\.(\d{3})(\D|$)`), "$1$2$3"},
+	// A decimal stays one word: an iPad 10.2 is not an iPad 10.
+	{regexp.MustCompile(`(\d)[.,](\d)`), "${1}d$2"},
+	{regexp.MustCompile(`\bmouse pads?\b`), "mousepad"},
+	{regexp.MustCompile(`\b(?:capinhas?|cases?)\b`), "capa"},
+	{regexp.MustCompile(`\bfonte carregador\b`), "carregador"},
+	// A "+" that ends a model's name, as in "Galaxy S24+".
+	{regexp.MustCompile(`([a-z0-9])\+([^a-z0-9]|$)`), "$1 plus $2"},
+}
+
+// words splits s into lowercase words without accents. The plural "s" is
+// dropped only from words without digits: a T480s is not a T480.
+func words(s string) []string {
+	s = ordinal.ReplaceAllString(fold(s), "$1 ")
+	for _, x := range spellings {
+		s = x.re.ReplaceAllString(s, x.to)
+	}
+	ws := strings.FieldsFunc(s, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) })
+	for i, w := range ws {
+		if len(w) > 3 && w != "plus" && !hasDigit(w) {
+			ws[i] = strings.TrimSuffix(w, "s")
+		}
+	}
+	return ws
+}

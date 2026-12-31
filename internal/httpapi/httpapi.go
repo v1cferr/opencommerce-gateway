@@ -4,13 +4,17 @@ package httpapi
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
+
+	"github.com/v1cferr/opencommerce-gateway/internal/service"
 )
 
 // Pinger reports whether a dependency the gateway needs to serve traffic is
@@ -25,8 +29,34 @@ const (
 	maxBodyBytes     = 1 << 20 // 1 MiB; no endpoint accepts large uploads.
 )
 
+// Option customizes the router.
+type Option func(*routerOptions)
+
+type routerOptions struct {
+	apiToken     string
+	allowedHosts []string
+	mcp          http.Handler
+}
+
+// WithAllowedHosts adds host names, besides localhost and IP addresses,
+// that the API answers to when no token is set.
+func WithAllowedHosts(hosts []string) Option {
+	return func(o *routerOptions) { o.allowedHosts = hosts }
+}
+
+// WithAPIToken requires "Authorization: Bearer <token>" on /v1 and /mcp.
+// Health probes stay open so orchestrators can reach them.
+func WithAPIToken(token string) Option { return func(o *routerOptions) { o.apiToken = token } }
+
+// WithMCP mounts the MCP streamable HTTP handler at /mcp.
+func WithMCP(h http.Handler) Option { return func(o *routerOptions) { o.mcp = h } }
+
 // NewRouter builds the HTTP handler. db is checked by the readiness probe.
-func NewRouter(logger *slog.Logger, db Pinger) http.Handler {
+func NewRouter(logger *slog.Logger, db Pinger, svc *service.Service, opts ...Option) http.Handler {
+	var o routerOptions
+	for _, opt := range opts {
+		opt(&o)
+	}
 	r := chi.NewRouter()
 	// RealIP is deliberately absent: X-Forwarded-For is client-controlled
 	// until a trusted proxy is configured.
@@ -50,8 +80,164 @@ func NewRouter(logger *slog.Logger, db Pinger) http.Handler {
 		}
 		writeJSON(w, http.StatusOK, status{Status: "ok", Checks: map[string]string{"database": "up"}})
 	})
+	r.Group(func(r chi.Router) {
+		r.Use(refuseCrossSite)
+		if o.apiToken != "" {
+			// A page cannot know the token, so any Host is fine.
+			r.Use(requireBearer(o.apiToken))
+		} else {
+			r.Use(refuseRebinding(o.allowedHosts))
+		}
+		r.Get("/v1/search", searchHandler(logger, svc))
+		r.Get("/v1/compare", compareHandler(logger, svc))
+		r.Get("/v1/recommend", recommendHandler(logger, svc))
+		r.Get("/v1/offers", func(w http.ResponseWriter, req *http.Request) {
+			// The id goes in the query string: offer ids embed URLs.
+			out, err := svc.GetOffer(req.Context(), service.GetOfferInput{ID: req.URL.Query().Get("id")})
+			respond(w, req, logger, out, err)
+		})
+		r.Get("/v1/offers/history", func(w http.ResponseWriter, req *http.Request) {
+			v := req.URL.Query()
+			in := service.PriceHistoryInput{ID: v.Get("id")}
+			if !intParam(w, v.Get("limit"), &in.Limit) {
+				return
+			}
+			out, err := svc.PriceHistory(req.Context(), in)
+			respond(w, req, logger, out, err)
+		})
+		r.Post("/v1/offers/verify", jsonHandler(logger, svc.VerifyOffer))
+		r.Post("/v1/watches", jsonHandler(logger, svc.WatchProduct))
+		r.Get("/v1/watches", func(w http.ResponseWriter, req *http.Request) {
+			out, err := svc.ListWatches(req.Context(), service.ListWatchesInput{})
+			respond(w, req, logger, out, err)
+		})
+		r.Delete("/v1/watches/{id}", func(w http.ResponseWriter, req *http.Request) {
+			id, err := strconv.ParseInt(chi.URLParam(req, "id"), 10, 64)
+			if err != nil || id <= 0 {
+				writeJSON(w, http.StatusBadRequest, apiError{"id must be a positive watch id"})
+				return
+			}
+			out, err := svc.Unwatch(req.Context(), service.UnwatchInput{ID: id})
+			respond(w, req, logger, out, err)
+		})
+		r.Get("/v1/alerts", func(w http.ResponseWriter, req *http.Request) {
+			v := req.URL.Query()
+			var in service.ListAlertsInput
+			if raw := v.Get("after"); raw != "" {
+				n, err := strconv.ParseInt(raw, 10, 64)
+				if err != nil || n < 0 {
+					writeJSON(w, http.StatusBadRequest, apiError{"after must be a non-negative alert id"})
+					return
+				}
+				in.After = n
+			}
+			if !intParam(w, v.Get("limit"), &in.Limit) {
+				return
+			}
+			out, err := svc.ListAlerts(req.Context(), in)
+			respond(w, req, logger, out, err)
+		})
+		r.Post("/v1/shipping/quote", jsonHandler(logger, svc.QuoteShipping))
+		if o.mcp != nil {
+			r.Handle("/mcp", o.mcp)
+		}
+	})
 	return r
 }
+
+type apiError struct {
+	Error string `json:"error"`
+}
+
+// searchHandler serves GET /v1/search?q=&cep=&limit=&max_price=&in_stock=&gtin=.
+// The query string is never logged: the CEP is personal data.
+func searchHandler(logger *slog.Logger, svc *service.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		v := req.URL.Query()
+		in := service.SearchInput{Query: v.Get("q"), CEP: v.Get("cep"), MaxPrice: v.Get("max_price"), GTIN: v.Get("gtin")}
+		if raw := v.Get("limit"); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil || n < 1 {
+				writeJSON(w, http.StatusBadRequest, apiError{"limit must be 1 to 100"})
+				return
+			}
+			in.Limit = n
+		}
+		if raw := v.Get("in_stock"); raw != "" {
+			b, err := strconv.ParseBool(raw)
+			if err != nil {
+				writeJSON(w, http.StatusBadRequest, apiError{"in_stock must be true or false"})
+				return
+			}
+			in.InStock = b
+		}
+		out, err := svc.SearchProducts(req.Context(), in)
+		respond(w, req, logger, out, err)
+	}
+}
+
+// recommendHandler serves GET /v1/recommend?q=&cep=&max_price=&gtin=&alternatives=.
+// The query string is never logged: the CEP is personal data.
+func recommendHandler(logger *slog.Logger, svc *service.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		v := req.URL.Query()
+		in := service.RecommendInput{Query: v.Get("q"), CEP: v.Get("cep"), MaxPrice: v.Get("max_price"), GTIN: v.Get("gtin")}
+		if raw := v.Get("alternatives"); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil || n < 1 {
+				writeJSON(w, http.StatusBadRequest, apiError{"alternatives must be 1 to 20"})
+				return
+			}
+			in.Alternatives = n
+		}
+		out, err := svc.RecommendProducts(req.Context(), in)
+		respond(w, req, logger, out, err)
+	}
+}
+
+// compareHandler serves GET /v1/compare?q=&gtin=&cep=.
+func compareHandler(logger *slog.Logger, svc *service.Service) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		v := req.URL.Query()
+		out, err := svc.CompareOffers(req.Context(), service.CompareInput{Query: v.Get("q"), GTIN: v.Get("gtin"), CEP: v.Get("cep")})
+		respond(w, req, logger, out, err)
+	}
+}
+
+// jsonHandler serves a POST whose body is the operation's input. Unknown
+// fields are rejected so typos do not silently drop a constraint.
+func jsonHandler[In, Out any](logger *slog.Logger, op func(context.Context, In) (Out, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, req *http.Request) {
+		if !isJSON(req) {
+			writeJSON(w, http.StatusUnsupportedMediaType, apiError{"Content-Type must be application/json"})
+			return
+		}
+		var in In
+		dec := json.NewDecoder(req.Body)
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&in); err != nil {
+			writeJSON(w, http.StatusBadRequest, apiError{"body must be a JSON object with the documented fields"})
+			return
+		}
+		out, err := op(req.Context(), in)
+		respond(w, req, logger, out, err)
+	}
+}
+
+func respond(w http.ResponseWriter, req *http.Request, logger *slog.Logger, out any, err error) {
+	if err == nil {
+		writeJSON(w, http.StatusOK, out)
+		return
+	}
+	code, msg := ErrorStatus(err)
+	if code >= 500 {
+		logger.WarnContext(req.Context(), "operation failed", "path", req.URL.Path, "error", err)
+	}
+	writeJSON(w, code, apiError{msg})
+}
+
+// ErrorStatus maps an operation error to an HTTP status and a safe message.
+func ErrorStatus(err error) (int, string) { return service.Describe(err) }
 
 // NewServer wraps the handler with timeouts that bound slow clients.
 func NewServer(addr string, h http.Handler, logger *slog.Logger) *http.Server {
@@ -110,4 +296,35 @@ func requestLogger(logger *slog.Logger) func(http.Handler) http.Handler {
 			)
 		})
 	}
+}
+
+// requireBearer compares in constant time and answers 401 without saying
+// whether a token was missing or wrong.
+func requireBearer(token string) func(http.Handler) http.Handler {
+	want := []byte("Bearer " + token)
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			if subtle.ConstantTimeCompare([]byte(req.Header.Get("Authorization")), want) != 1 {
+				w.Header().Set("WWW-Authenticate", `Bearer realm="opencommerce-gateway"`)
+				writeJSON(w, http.StatusUnauthorized, apiError{"authentication required"})
+				return
+			}
+			next.ServeHTTP(w, req)
+		})
+	}
+}
+
+// intParam parses an optional positive integer query parameter. It writes
+// a 400 and returns false when the value is not a positive integer.
+func intParam(w http.ResponseWriter, raw string, dst *int) bool {
+	if raw == "" {
+		return true
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 {
+		writeJSON(w, http.StatusBadRequest, apiError{"limit must be a positive integer"})
+		return false
+	}
+	*dst = n
+	return true
 }

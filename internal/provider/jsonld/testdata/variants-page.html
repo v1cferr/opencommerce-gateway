@@ -1,0 +1,20 @@
+<!doctype html>
+<!-- Synthetic fixture modeled on a real refurbished-electronics page
+     structure (BuyAction plus ProductGroup with variants). Fictional
+     store, items and prices. -->
+<html><head>
+<script type="application/ld+json">
+{ "@context": "https://schema.org", "@type": "BuyAction",
+  "object": { "@type": "Product", "sku": 1471, "name": "Notebook Exemplo T48",
+    "offers": { "@type": "Offer", "url": "https://loja.example/p/notebook-t48/main/", "price": 1899.90, "priceCurrency": "BRL", "availability": "https://schema.org/InStock" } } }
+</script>
+<script type="application/ld+json">
+[ { "@context": "https://schema.org", "@type": "ProductGroup", "name": "Notebook Exemplo T48",
+    "hasVariant": [
+      { "@type": "Product", "sku": 135891, "name": "Notebook Exemplo T48 - 512 GB",
+        "offers": { "@type": "Offer", "url": "https://loja.example/p/notebook-t48/135891aa/?offer=0", "price": 0, "priceCurrency": "BRL", "availability": "https://schema.org/OutOfStock" } },
+      { "@type": "Product", "sku": 45199, "name": "Notebook Exemplo T48 - 256 GB",
+        "offers": { "@type": "Offer", "price": 1799.90, "priceCurrency": "BRL", "availability": "https://schema.org/InStock" } }
+    ] } ]
+</script>
+</head><body></body></html>

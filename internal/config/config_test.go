@@ -28,6 +28,9 @@ func TestLoadDefaults(t *testing.T) {
 	if cfg.ShutdownTimeout != 15*time.Second {
 		t.Errorf("ShutdownTimeout = %s", cfg.ShutdownTimeout)
 	}
+	if cfg.Country != "BR" || cfg.Locale != "pt-BR" {
+		t.Errorf("region defaults = %s/%s", cfg.Country, cfg.Locale)
+	}
 	if cfg.LogLevel != slog.LevelInfo || !cfg.MigrateOnStart || cfg.PaymentsEnabled || cfg.InferenceMode != "mock" {
 		t.Errorf("unexpected defaults: %+v", cfg)
 	}
@@ -53,6 +56,12 @@ func TestLoadRejects(t *testing.T) {
 		{"live inference", map[string]string{"OCG_INFERENCE_MODE": "anthropic"}, "only \"mock\""},
 		{"bad bool", map[string]string{"OCG_MIGRATE_ON_START": "yes please"}, "not a boolean"},
 		{"bad level", map[string]string{"OCG_LOG_LEVEL": "loud"}, "OCG_LOG_LEVEL"},
+		{"other country", map[string]string{"OCG_COUNTRY": "AR"}, "only \"BR\""},
+		{"bad locale", map[string]string{"OCG_LOCALE": "pt_BR"}, "OCG_LOCALE"},
+		{"egress ip", map[string]string{"OCG_EGRESS_ALLOWED_DOMAINS": "loja.example,127.0.0.1"}, "127.0.0.1"},
+		{"egress localhost", map[string]string{"OCG_EGRESS_ALLOWED_DOMAINS": "localhost"}, "localhost"},
+		{"allowed host with port", map[string]string{"OCG_ALLOWED_HOSTS": "gateway:8080"}, "OCG_ALLOWED_HOSTS"},
+		{"allowed host wildcard", map[string]string{"OCG_ALLOWED_HOSTS": "*.example"}, "OCG_ALLOWED_HOSTS"},
 		{"bad timeout", map[string]string{"OCG_SHUTDOWN_TIMEOUT": "soon"}, "not a duration"},
 		{"zero timeout", map[string]string{"OCG_SHUTDOWN_TIMEOUT": "0s"}, "outside (0, 5m]"},
 	}
@@ -136,6 +145,18 @@ func TestDatabasePasswordFile(t *testing.T) {
 		t.Errorf("trailing newline not trimmed or value wrong")
 	}
 
+	keyPath := filepath.Join(dir, "lomadee")
+	if err := os.WriteFile(keyPath, []byte("lomadee-key\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err = Load(env(map[string]string{"OCG_DATABASE_URL": testDSN, "OCG_LOMADEE_API_KEY_FILE": keyPath}))
+	if err != nil || cfg.LomadeeAPIKey.Reveal() != "lomadee-key" {
+		t.Errorf("lomadee key: %v", err)
+	}
+	if _, err := Load(env(map[string]string{"OCG_DATABASE_URL": testDSN, "OCG_LOMADEE_API_KEY_FILE": filepath.Join(dir, "nope")})); err == nil {
+		t.Error("missing key file accepted")
+	}
+
 	empty := filepath.Join(dir, "empty")
 	if err := os.WriteFile(empty, []byte("\n"), 0o600); err != nil {
 		t.Fatal(err)
@@ -145,5 +166,74 @@ func TestDatabasePasswordFile(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "OCG_DATABASE_PASSWORD_FILE") {
 			t.Errorf("%s: got %v", p, err)
 		}
+	}
+}
+
+func TestOptionalCapabilities(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, v string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(v+"\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+	token := write("api", strings.Repeat("a", 32))
+	me := write("me", "me-token")
+	cfg, err := Load(env(map[string]string{
+		"OCG_DATABASE_URL":           testDSN,
+		"OCG_EGRESS_ALLOWED_DOMAINS": " Loja.example, outra.example.com ,",
+		"OCG_MELHORENVIO_TOKEN_FILE": me,
+		"OCG_MELHORENVIO_USER_AGENT": "ocg (ops@example.invalid)",
+		"OCG_API_TOKEN_FILE":         token,
+		"OCG_ALLOWED_HOSTS":          " Gateway, ocg.lan. ,",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(cfg.EgressAllowedDomains, ",") != "loja.example,outra.example.com" ||
+		strings.Join(cfg.AllowedHosts, ",") != "gateway,ocg.lan" ||
+		cfg.MelhorEnvioToken.Reveal() != "me-token" || !cfg.MelhorEnvioSandbox || len(cfg.APIToken.Reveal()) != 32 {
+		t.Fatalf("cfg = %+v", cfg)
+	}
+
+	for name, vars := range map[string]map[string]string{
+		"token without user agent": {"OCG_MELHORENVIO_TOKEN_FILE": me},
+		"short api token":          {"OCG_API_TOKEN_FILE": write("short", "abc")},
+	} {
+		vars["OCG_DATABASE_URL"] = testDSN
+		if _, err := Load(env(vars)); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+
+	if _, err := Load(env(map[string]string{})); err == nil {
+		t.Error("Load must require the database")
+	}
+	if _, err := LoadTools(env(map[string]string{})); err != nil {
+		t.Errorf("LoadTools must not require the database: %v", err)
+	}
+}
+
+func TestMonitoringSettings(t *testing.T) {
+	env := map[string]string{"OCG_DATABASE_URL": "postgres://u@h/db"}
+	get := func(k string) string { return env[k] }
+	cfg, err := Load(get)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.WatchInterval != 6*time.Hour || cfg.MaxWatches != 100 || cfg.ObservationRetention != 180*24*time.Hour {
+		t.Errorf("defaults: %v %d %v", cfg.WatchInterval, cfg.MaxWatches, cfg.ObservationRetention)
+	}
+	for k, v := range map[string]string{
+		"OCG_WATCH_INTERVAL":        "1m", // too aggressive for third-party sites
+		"OCG_MAX_WATCHES":           "0",
+		"OCG_OBSERVATION_RETENTION": "1h",
+	} {
+		env[k] = v
+		if _, err := Load(get); err == nil || !strings.Contains(err.Error(), k) {
+			t.Errorf("%s=%s accepted: %v", k, v, err)
+		}
+		delete(env, k)
 	}
 }

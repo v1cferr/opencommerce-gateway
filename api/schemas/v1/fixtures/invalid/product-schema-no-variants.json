@@ -1,0 +1,22 @@
+{
+  "schema_version": "v1",
+  "id": "product-0001",
+  "title": "Fone de ouvido Bluetooth Exemplo",
+  "brand": {
+    "status": "verified",
+    "value": "Exemplo",
+    "evidence": [
+      "ev-site"
+    ]
+  },
+  "variants": [],
+  "evidence": [
+    {
+      "id": "ev-site",
+      "provider_id": "merchant-site",
+      "source_url": "https://loja.example/produto/fone-exemplo",
+      "retrieved_at": "2026-12-17T12:00:00Z",
+      "method": "json_ld"
+    }
+  ]
+}

@@ -1,0 +1,84 @@
+{
+  "data": [
+    {
+      "organizationId": "00000000-0000-4000-8000-000000000001",
+      "id": "prod-1",
+      "available": true,
+      "createdAt": "2026-12-01T10:00:00.000Z",
+      "updatedAt": "2026-12-17T09:30:00.000Z",
+      "name": "Fone de ouvido Bluetooth Exemplo",
+      "description": "<p>Synthetic fixture: fictional product.</p>",
+      "url": "https://www.loja.example/p/fone-exemplo",
+      "images": [{ "url": "https://img.loja.example/fone.jpg" }],
+      "options": [
+        {
+          "id": "opt-1",
+          "ean": "7891234567895",
+          "name": "Preto",
+          "available": true,
+          "seller": "Loja Exemplo",
+          "images": [],
+          "categories": [],
+          "brands": [],
+          "pricing": [{ "listPrice": 39990, "price": 34990, "metadata": [] }],
+          "stocks": [{ "value": 12, "metadata": [] }],
+          "metadata": []
+        },
+        {
+          "id": "opt-2",
+          "ean": "123",
+          "name": "Branco",
+          "available": false,
+          "seller": "",
+          "images": [],
+          "categories": [],
+          "brands": [],
+          "pricing": [{ "listPrice": 39990, "price": 36990, "metadata": [] }],
+          "stocks": [{ "value": 0, "metadata": [] }],
+          "metadata": []
+        }
+      ],
+      "metadata": []
+    },
+    {
+      "organizationId": "00000000-0000-4000-8000-000000000002",
+      "id": "prod-2",
+      "available": true,
+      "createdAt": "2026-10-01T10:00:00.000Z",
+      "updatedAt": "2026-11-01T10:00:00.000Z",
+      "name": "Caixa de som Exemplo",
+      "description": "",
+      "url": "https://outra.example/produto/caixa",
+      "images": [],
+      "options": [
+        {
+          "id": "opt-3",
+          "ean": "",
+          "name": "Única",
+          "available": true,
+          "seller": "Outra Loja",
+          "images": [],
+          "categories": [],
+          "brands": [],
+          "pricing": [{ "listPrice": 19990, "price": 19990, "metadata": [] }, { "listPrice": 19990, "price": 17990, "metadata": [] }],
+          "stocks": [],
+          "metadata": []
+        }
+      ],
+      "metadata": []
+    },
+    {
+      "organizationId": "00000000-0000-4000-8000-000000000003",
+      "id": "prod-3",
+      "available": true,
+      "createdAt": "2026-12-01T10:00:00.000Z",
+      "updatedAt": "2026-12-17T09:30:00.000Z",
+      "name": "No source URL",
+      "description": "",
+      "url": "",
+      "images": [],
+      "options": [{ "id": "opt-4", "ean": "", "name": "x", "available": true, "seller": "x", "images": [], "categories": [], "brands": [], "pricing": [{ "listPrice": 100, "price": 100, "metadata": [] }], "stocks": [], "metadata": [] }],
+      "metadata": []
+    }
+  ]
+}

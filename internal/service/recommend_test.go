@@ -1,0 +1,327 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+
+	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
+	"github.com/v1cferr/opencommerce-gateway/internal/federation"
+)
+
+// market is a synthetic search result shaped like a refurbished-laptop
+// search: one item at two merchants, a cheaper Pix price elsewhere, and
+// cheap offers whose stock or price is not confirmed.
+func market() []commerce.Offer {
+	x1 := offer("lomadee", "gtin:7891234567895", "a.example", 219900, commerce.StatusVerified)
+	x2 := offer("lomadee", "gtin:7891234567895", "b.example", 209900, commerce.StatusVerified)
+	noStock := offer("lomadee", "gtin:7891234567888", "c.example", 189900, commerce.StatusVerified)
+	noStock.Stock = commerce.Unknown[commerce.StockState]()
+	noGTIN := offer("lomadee", "lomadee:opt-7", "d.example", 239900, commerce.StatusVerified)
+	inferred := offer("lomadee", "gtin:7896543210982", "e.example", 150000, commerce.StatusInferred)
+	pix := offer("lomadee", "gtin:7890000000013", "f.example", 229900, commerce.StatusVerified)
+	pix.PixPrice = commerce.Known(commerce.StatusVerified, brl(199900), "e1")
+	offers := []commerce.Offer{x1, x2, noStock, noGTIN, inferred, pix}
+	for i := range offers {
+		offers[i] = titled(offers[i], "Notebook Lenovo ThinkPad T480 i5")
+	}
+	return offers
+}
+
+func titled(o commerce.Offer, title string) commerce.Offer {
+	t := commerce.Known(commerce.StatusVerified, title, "e1")
+	o.Title = &t
+	return o
+}
+
+func soldOut(o commerce.Offer) commerce.Offer {
+	o.Stock = commerce.Known(commerce.StatusVerified, commerce.StockOutOfStock, "e1")
+	return o
+}
+
+func TestRecommendListsOnlyWhatIsWorthChecking(t *testing.T) {
+	add := func(domain string, minor int64, status commerce.Status) commerce.Offer {
+		return titled(offer("lomadee", "lomadee:"+domain, domain, minor, status), "ThinkPad T480")
+	}
+	noPrice := add("noprice.example", 1, commerce.StatusVerified)
+	noPrice.ListPrice = commerce.Unknown[commerce.Money]()
+	// Its value is dearer than the pick, but one of the prices is not.
+	conflict := add("conflict.example", 1, commerce.StatusVerified)
+	conflict.ListPrice = commerce.Field[commerce.Money]{Status: commerce.StatusConflicting, Candidates: []commerce.Candidate[commerce.Money]{
+		{Value: brl(500000), Evidence: []string{"e1"}}, {Value: brl(170000), Evidence: []string{"e1"}}}}
+	offers := append(market(),
+		soldOut(add("gone1.example", 1000, commerce.StatusVerified)),
+		soldOut(add("gone2.example", 2000, commerce.StatusVerified)),
+		add("dearer.example", 900000, commerce.StatusInferred), conflict, noPrice)
+	s, _ := svc(offers...)
+	out, err := s.RecommendProducts(context.Background(), RecommendInput{Query: "thinkpad t480", Alternatives: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var check []string
+	for _, c := range out.ToCheck {
+		check = append(check, c.Offer.Merchant.Domain)
+	}
+	if !slices.Equal(check, []string{"e.example", "conflict.example", "c.example", "noprice.example"}) {
+		t.Errorf("to_check = %v", check)
+	}
+	if out.Unavailable != 2 {
+		t.Errorf("unavailable = %d, want 2", out.Unavailable)
+	}
+}
+
+func TestRecommendNeverPicksAnAccessory(t *testing.T) {
+	phone := titled(offer("lomadee", "lomadee:1", "phone.example", 500000, commerce.StatusVerified), "Apple iPhone 15 128 GB Preto")
+	cover := titled(offer("lomadee", "gtin:7891234567895", "case.example", 2990, commerce.StatusVerified), "Capa de silicone para iPhone 15")
+	other := titled(offer("lomadee", "lomadee:3", "other.example", 250000, commerce.StatusVerified), "Apple iPhone 13 128GB")
+	untitled := offer("lomadee", "lomadee:4", "untitled.example", 1990, commerce.StatusVerified)
+
+	s, _ := svc(cover, other, untitled, phone)
+	out, err := s.RecommendProducts(context.Background(), RecommendInput{Query: "iphone 15"})
+	if err != nil || out.Pick == nil || out.Pick.Offer.Merchant.Domain != "phone.example" || len(out.Alternatives) != 0 {
+		t.Fatalf("pick = %+v, alternatives = %v, err = %v", out.Pick, ids(out.Alternatives), err)
+	}
+	if out.OtherProducts != 2 || !slices.Contains(out.Caveats, CaveatOther) || !slices.Contains(out.Caveats, CaveatRelevance) {
+		t.Errorf("other_products = %d, caveats = %v", out.OtherProducts, out.Caveats)
+	}
+	if len(out.ToCheck) != 1 || out.ToCheck[0].Offer.Merchant.Domain != "untitled.example" {
+		t.Errorf("to_check = %+v, want the offer without a title", out.ToCheck)
+	}
+
+	// Asked for by GTIN, the case is what the person wants.
+	out, _ = s.RecommendProducts(context.Background(), RecommendInput{Query: "iphone 15", GTIN: "7891234567895"})
+	if out.Pick == nil || out.Pick.Offer.Merchant.Domain != "case.example" || slices.Contains(out.Caveats, CaveatRelevance) {
+		t.Errorf("by GTIN: pick = %+v, caveats = %v", out.Pick, out.Caveats)
+	}
+	// Offers without a GTIN may still be the item, if their title says so.
+	noGTIN := cover
+	noGTIN.VariantID, noGTIN.ID, noGTIN.Merchant.Domain = "lomadee:9", "lomadee:9", "case2.example"
+	s, _ = svc(noGTIN, phone)
+	out, _ = s.RecommendProducts(context.Background(), RecommendInput{Query: "iphone 15", GTIN: "7891234567888"})
+	if out.OtherProducts != 1 || len(out.ToCheck) != 1 || out.ToCheck[0].Offer.Merchant.Domain != "phone.example" {
+		t.Errorf("without GTIN: other_products = %d, to_check = %+v", out.OtherProducts, out.ToCheck)
+	}
+	// A price in the text is not a limit, and the answer says so.
+	out, _ = s.RecommendProducts(context.Background(), RecommendInput{Query: "iphone 15 até 3000 reais"})
+	if out.Pick == nil || !slices.Contains(out.Caveats, CaveatQueryPrice) {
+		t.Errorf("price in the query: pick = %+v, caveats = %v", out.Pick, out.Caveats)
+	}
+}
+
+func TestTitleRelevance(t *testing.T) {
+	for _, tc := range []struct {
+		query, title string
+		want         relevance
+	}{
+		{"thinkpad t480", "Notebook Lenovo ThinkPad T480 i5", relevanceMatch},
+		{"thinkpad t480", "Notebook Lenovo ThinkPad T480s i5", relevanceOther},
+		{"thinkpad t480", "Bateria ThinkPad T480 01AV489", relevanceOther},
+		{"thinkpad t480", "Notebook ThinkPad T480 com carregador", relevanceMatch},
+		{"bateria thinkpad t480", "Bateria para ThinkPad T480", relevanceMatch},
+		{"suporte para notebook", "Suporte de alumínio para notebook", relevanceMatch},
+		{"notebook", "Suporte de alumínio para notebook", relevanceOther},
+		{"melhor chaleira elétrica", "Chaleira Eletrica 1,8 L", relevanceMatch},
+		{"chaleira ele\u0301trica", "Chaleira elétrica", relevanceMatch},
+		{"fones de ouvido", "Fone de Ouvido Bluetooth", relevanceMatch},
+		{"iphone 15 128gb", "iPhone 15 (128 GB)", relevanceMatch},
+		{"iphone 15 128 gb", "iPhone 15 128GB", relevanceMatch},
+		{"iphone 15", "iPhone 13 com 15% de desconto", relevanceOther},
+		{"jbl go 4", "Caixa JBL Go 3 Bluetooth 4 W", relevanceOther},
+		{"jbl go 4", "Caixa de Som JBL Go 4 Azul", relevanceMatch},
+		{"playstation 5", "Console PlayStation 5 Slim", relevanceMatch},
+		{"playstation 5", "Jogo EA Sports FC 25 - PlayStation 5", relevanceOther},
+		{"nintendo switch", "Console Nintendo Switch Lite", relevanceOther},
+		{"nintendo switch lite", "Console Nintendo Switch Lite", relevanceMatch},
+		{"galaxy s24", "Samsung Galaxy S24 5G 256GB", relevanceMatch},
+		{"galaxy s24", "Samsung Galaxy S24 FE", relevanceOther},
+		{"galaxy s24", "Samsung Galaxy S24 5G Ultra", relevanceOther},
+		{"galaxy s24", "Samsung Galaxy S24+ 256GB", relevanceOther},
+		{"galaxy s24+", "Samsung Galaxy S24 Plus 256GB", relevanceMatch},
+		{"macbook", "Apple MacBook Pro 14", relevanceMatch},
+		{"thinkpad t480", "ThinkPad T480 i5 Windows 11 Pro", relevanceMatch},
+		{"notebook dell", "Memória RAM 8GB Notebook Dell", relevanceOther},
+		{"air fryer", "Forro Papel Air Fryer 100 un", relevanceOther},
+		{"air fryer 12 litros", "Air Fryer Mondial 12 Litros", relevanceMatch},
+		{"tv 55", "Smart TV Samsung 55 polegadas", relevanceMatch},
+		{"notebook até 3000 reais", "Notebook Dell Inspiron", relevanceMatch},
+		{"notebook até R$ 3.000,00", "Notebook Dell Inspiron", relevanceMatch},
+		{"notebook ate 3000", "Notebook Dell Inspiron", relevanceMatch},
+		{"quero comprar um iphone 15", "Apple iPhone 15 128GB", relevanceMatch},
+		{"iphone 15 novo", "Apple iPhone 15 128GB", relevanceMatch},
+		{"iphone 15 novo", "Apple iPhone 15 128GB Seminovo", relevanceOther},
+		{"iphone 15 usado", "Apple iPhone 15 128GB", relevanceOther},
+		{"mouse sem fio", "Mouse com Fio USB Preto", relevanceOther},
+		{"mouse sem fio", "Mouse Logitech Wireless M170", relevanceMatch},
+		{"mouse com fio", "Mouse sem Fio Logitech", relevanceOther},
+		{"iphone 15 pro", "Apple iPhone 15 Pro Max 256GB", relevanceOther},
+		{"iphone 15 pro", "Apple iPhone 15 Pro 256GB", relevanceMatch},
+		{"ps5", "Marvel's Spider-Man 2 - PS5", relevanceOther},
+		{"ps5", "Controle DualSense PS5", relevanceOther},
+		{"ps5", "Sony PS5 Slim Digital", relevanceMatch},
+		{"playstation 5", "PlayStation 5 Slim 1TB", relevanceMatch},
+		{"xbox series x", "Console Microsoft Xbox Series X 1TB", relevanceMatch},
+		{"xbox series x", "Halo Infinite Xbox Series X", relevanceOther},
+		{"spider-man 2 ps5", "Marvel's Spider-Man 2 - PS5", relevanceMatch},
+		{"elden ring", "Jogo Elden Ring", relevanceMatch},
+		{"dualsense", "Controle DualSense Branco", relevanceMatch},
+		{"rtx 4060", "Placa de Vídeo RTX 4060 8GB", relevanceMatch},
+		{"rtx 4060", "Notebook Gamer Acer Nitro RTX 4060", relevanceOther},
+		{"notebook rtx 4060", "Notebook Gamer Acer Nitro RTX 4060", relevanceMatch},
+		{"logitech mx keys", "Teclado Logitech MX Keys", relevanceMatch},
+		{"kingston nv2", "SSD Kingston NV2 1TB", relevanceMatch},
+		{"canon t7", "Câmera Canon T7", relevanceMatch},
+		{"thinkpad t480", "Teclado ThinkPad T480 ABNT2", relevanceOther},
+		{"iphone 15", "Câmera Traseira iPhone 15", relevanceOther},
+		{"tv 50 polegadas", "Smart TV Samsung 50\" 4K", relevanceMatch},
+		{"tv 50 polegadas", "Smart TV Samsung 50 4K", relevanceMatch},
+		{"notebook 14 polegadas", "Notebook Dell 14\" i5", relevanceMatch},
+		{"tv 50 polegadas", "Smart TV Samsung 43\" 4K", relevanceOther},
+		{"geladeira 375 litros", "Geladeira Consul 375L", relevanceMatch},
+		{"echo dot 5", "Echo Dot 5ª Geração", relevanceMatch},
+		{"ipad 10", "iPad Apple (10ª geração) 64GB", relevanceMatch},
+		{"ipad 10", "iPad Apple (9ª geração) 64GB", relevanceOther},
+		{"fogão 4 bocas", "Fogão Atlas 4 Bocas", relevanceMatch},
+		{"fogão 4 bocas", "Fogão Atlas 5 Bocas 4 Prateleiras", relevanceOther},
+		{"ar condicionado 12.000 btus", "Ar Condicionado LG 12000 BTUs", relevanceMatch},
+		{"notebook até 3 mil", "Notebook Dell Inspiron", relevanceMatch},
+		{"notebook entre 2000 e 3000 reais", "Notebook Dell Inspiron", relevanceMatch},
+		{"camisa 10 real madrid", "Camisa Atlético de Madrid 10", relevanceOther},
+		{"ar condicionado lg", "Controle Remoto Ar Condicionado LG", relevanceOther},
+		{"maquina de lavar electrolux", "Placa Máquina de Lavar Electrolux", relevanceOther},
+		{"parafusadeira dewalt", "Carregador Parafusadeira DeWalt", relevanceOther},
+		{"impressora hp", "Fonte Impressora HP", relevanceOther},
+		{"canon t7", "Lente 50mm Canon T7", relevanceOther},
+		{"cama casal", "Jogo de Cama Casal", relevanceOther},
+		{"ventilador de teto", "Controle Ventilador de Teto Universal", relevanceOther},
+		{"microondas electrolux", "Placa Microondas Electrolux", relevanceOther},
+		{"power bank 10000mah", "Power Bank Baseus 10.000mAh", relevanceMatch},
+		{"ipad 10", "iPad 10.2\" 9ª Geração", relevanceOther},
+		{"ipad 10.2", "Apple iPad 10,2 64GB", relevanceMatch},
+		{"mouse gamer", "Mouse Pad Gamer", relevanceOther},
+		{"pc gamer", "Gabinete PC Gamer", relevanceOther},
+		{"notebook gamer", "Mouse Gamer Notebook", relevanceOther},
+		{"chuveiro lorenzetti", "Resistência Chuveiro Lorenzetti", relevanceOther},
+		{"rtx 4060", "Placa de Vídeo RTX 4060 Ti", relevanceOther},
+		{"processador ryzen 5", "PC Gamer Processador Ryzen 5", relevanceOther},
+		{"tv samsung 55", "Smart TV Samsung 55 Ultra HD", relevanceMatch},
+		{"notebook 15 polegadas", "Notebook Dell 15.6\" i5", relevanceMatch},
+		{"garrafa termica 1,5 litros", "Garrafa Térmica Stanley 1.5L", relevanceMatch},
+		{"ventilador 6 pas", "Ventilador Mondial 6 Pás", relevanceMatch},
+		{"cabo hdmi 2 metros", "Cabo HDMI 2.1 2m", relevanceMatch},
+		{"capinha iphone 15", "Capa Capinha Case iPhone 15", relevanceMatch},
+		{"carregador notebook dell", "Fonte Carregador Notebook Dell", relevanceMatch},
+		{"notebook abaixo de 3000", "Notebook Dell Inspiron", relevanceMatch},
+		{"mouse até 50", "Mouse Logitech M90", relevanceMatch},
+		{"air fryer até 12 litros", "Air Fryer Mondial 5 Litros", relevanceOther},
+		{"air fryer até 12 litros", "Air Fryer Mondial 12 Litros", relevanceMatch},
+		{"melhor", "O melhor produto", relevanceMatch},
+		{"!!!", "Produto", relevanceUnknown},
+	} {
+		title := commerce.Known(commerce.StatusVerified, tc.title, "e1")
+		if got := titleRelevance(tc.query, &title); got != tc.want {
+			t.Errorf("%q in %q = %v, want %v", tc.query, tc.title, got, tc.want)
+		}
+	}
+	if got := titleRelevance("fone", nil); got != relevanceUnknown {
+		t.Errorf("no title = %v", got)
+	}
+}
+
+func ids(cs []Choice) []string {
+	var out []string
+	for _, c := range cs {
+		out = append(out, c.Offer.Merchant.Domain)
+	}
+	return out
+}
+
+func TestRecommendPicksLowestConfirmedPrice(t *testing.T) {
+	s, _ := svc(market()...)
+	out, err := s.RecommendProducts(context.Background(), RecommendInput{Query: "thinkpad t480"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The Pix price (R$1999) beats every confirmed list price.
+	if out.Pick == nil || out.Pick.Offer.Merchant.Domain != "f.example" || out.Pick.PriceKind != "pix" || out.Pick.Price != brl(199900) {
+		t.Fatalf("pick = %+v", out.Pick)
+	}
+	// Same item at two merchants is one choice, represented by the cheaper.
+	if got := ids(out.Alternatives); !slices.Equal(got, []string{"b.example", "d.example"}) {
+		t.Fatalf("alternatives = %v", got)
+	}
+	x := out.Alternatives[0]
+	if x.Product != "gtin:07891234567895" || x.OtherMerchants != 1 || *x.NextPrice != brl(219900) {
+		t.Errorf("grouped choice = %+v", x)
+	}
+	// Cheaper but unconfirmed offers are only to check, cheapest first.
+	var check []string
+	for _, c := range out.ToCheck {
+		check = append(check, c.Offer.Merchant.Domain)
+	}
+	if !slices.Equal(check, []string{"e.example", "c.example"}) {
+		t.Errorf("to_check = %v", check)
+	}
+	if out.Method != RecommendMethod || !slices.Contains(out.Caveats, CaveatPriceOnly) || out.Notice == "" {
+		t.Errorf("method/caveats = %s %v", out.Method, out.Caveats)
+	}
+}
+
+func TestRecommendIsDeterministic(t *testing.T) {
+	offers := market()
+	s, _ := svc(offers...)
+	first, _ := s.RecommendProducts(context.Background(), RecommendInput{Query: "thinkpad t480"})
+	slices.Reverse(offers)
+	s, _ = svc(offers...)
+	second, _ := s.RecommendProducts(context.Background(), RecommendInput{Query: "thinkpad t480"})
+	if first.Pick.Offer.ID != second.Pick.Offer.ID || !slices.Equal(ids(first.Alternatives), ids(second.Alternatives)) {
+		t.Errorf("order of provider results changed the answer: %v vs %v", ids(first.Alternatives), ids(second.Alternatives))
+	}
+}
+
+func TestRecommendBudgetAndLimits(t *testing.T) {
+	s, _ := svc(market()...)
+	out, err := s.RecommendProducts(context.Background(), RecommendInput{Query: "thinkpad t480", MaxPrice: "2100.00", Alternatives: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Over budget: the R$2199 and R$2399 offers; the Pix offer's list
+	// price (R$2299) is over budget too, so it is ruled out.
+	if out.Pick == nil || out.Pick.Offer.Merchant.Domain != "b.example" || len(out.Alternatives) != 0 || out.Rejected == 0 {
+		t.Fatalf("pick %+v alternatives %v rejected %d", out.Pick, ids(out.Alternatives), out.Rejected)
+	}
+	if len(out.ToCheck) > 1 {
+		t.Errorf("to_check not limited: %d", len(out.ToCheck))
+	}
+	for _, n := range []int{-1, MaxAlternatives + 1} {
+		if _, err := s.RecommendProducts(context.Background(), RecommendInput{Query: "thinkpad t480", Alternatives: n}); !errors.Is(err, ErrInvalidInput) {
+			t.Errorf("alternatives %d: %v", n, err)
+		}
+	}
+}
+
+func TestRecommendWithNothingConfirmed(t *testing.T) {
+	s, _ := svc()
+	out, err := s.RecommendProducts(context.Background(), RecommendInput{Query: "thinkpad t480"})
+	if err != nil || out.Pick != nil || !slices.Contains(out.Caveats, CaveatNoSources) {
+		t.Fatalf("no sources: %+v %v", out, err)
+	}
+	only := titled(offer("lomadee", "gtin:7891234567895", "a.example", 100, commerce.StatusInferred), "ThinkPad T480")
+	s, f := svc(only)
+	f.res.Sources = []federation.SourceReport{{ProviderID: "lomadee", Outcome: federation.OutcomeOK}}
+	out, _ = s.RecommendProducts(context.Background(), RecommendInput{Query: "thinkpad t480"})
+	if out.Pick != nil || !slices.Contains(out.Caveats, CaveatNoConfirmed) || len(out.ToCheck) != 1 {
+		t.Fatalf("nothing confirmed: %+v", out)
+	}
+}
+
+func TestRecommendCleansTitles(t *testing.T) {
+	o := offer("lomadee", "gtin:7891234567895", "a.example", 100, commerce.StatusVerified)
+	title := commerce.Known(commerce.StatusVerified, "ThinkPad\u202e T480\x07", "e1")
+	o.Title = &title
+	s, _ := svc(o)
+	out, _ := s.RecommendProducts(context.Background(), RecommendInput{Query: "thinkpad t480"})
+	if got := *out.Pick.Offer.Title.Value; got != "ThinkPad T480" {
+		t.Errorf("title = %q", got)
+	}
+}

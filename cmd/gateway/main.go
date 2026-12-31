@@ -1,4 +1,8 @@
-// Command gateway runs the OpenCommerce Gateway HTTP server.
+// Command gateway runs the OpenCommerce Gateway.
+//
+//	gateway              HTTP server: REST under /v1 and MCP at /mcp
+//	gateway mcp          MCP over stdio, for local agents (no database, no port)
+//	gateway healthcheck  probe used by the container healthcheck
 package main
 
 import (
@@ -13,12 +17,24 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/v1cferr/opencommerce-gateway/internal/config"
+	"github.com/v1cferr/opencommerce-gateway/internal/egress"
+	"github.com/v1cferr/opencommerce-gateway/internal/federation"
 	"github.com/v1cferr/opencommerce-gateway/internal/httpapi"
+	"github.com/v1cferr/opencommerce-gateway/internal/mcpserver"
+	"github.com/v1cferr/opencommerce-gateway/internal/monitor"
 	"github.com/v1cferr/opencommerce-gateway/internal/postgres"
+	"github.com/v1cferr/opencommerce-gateway/internal/provider"
+	"github.com/v1cferr/opencommerce-gateway/internal/provider/jsonld"
+	"github.com/v1cferr/opencommerce-gateway/internal/provider/lomadee"
+	"github.com/v1cferr/opencommerce-gateway/internal/provider/melhorenvio"
+	"github.com/v1cferr/opencommerce-gateway/internal/service"
 )
 
 // version is set at build time with -ldflags "-X main.version=...".
@@ -35,6 +51,14 @@ func main() {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if len(os.Args) > 1 && os.Args[1] == "mcp" {
+		// stdout carries the protocol; logs go to stderr.
+		if err := runMCPStdio(ctx, os.Getenv, os.Stderr, &mcp.StdioTransport{}); err != nil {
+			fmt.Fprintln(os.Stderr, "gateway mcp:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if err := run(ctx, os.Getenv, os.Stdout, nil); err != nil {
 		fmt.Fprintln(os.Stderr, "gateway:", err)
 		os.Exit(1)
@@ -72,7 +96,23 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer, read
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
-	srv := httpapi.NewServer(cfg.HTTPAddr, httpapi.NewRouter(logger, pool), logger)
+	svc, err := newService(cfg, logger)
+	if err != nil {
+		return err
+	}
+	offers := postgres.NewOfferStore(pool)
+	svc.Store = offers
+	svc.OnStoreError = func(err error) { logger.Warn("offer observations not recorded", "error", err) }
+	svc.Monitor, svc.WatchInterval, svc.MaxWatches = postgres.NewMonitorStore(pool), cfg.WatchInterval, cfg.MaxWatches
+	stopBackground := startBackground(ctx, svc, offers, cfg, logger)
+	defer stopBackground()
+	opts := []httpapi.Option{httpapi.WithAllowedHosts(cfg.AllowedHosts), httpapi.WithMCP(mcpserver.HTTPHandler(mcpserver.New(svc, version), logger))}
+	if tok := cfg.APIToken.Reveal(); tok != "" {
+		opts = append(opts, httpapi.WithAPIToken(tok))
+	} else if cfg.AllowNonLoopback {
+		logger.Warn("API and MCP have no token while listening beyond loopback; safe only if the port is published on 127.0.0.1 (as in compose.yaml). Set OCG_API_TOKEN_FILE otherwise.")
+	}
+	srv := httpapi.NewServer(cfg.HTTPAddr, httpapi.NewRouter(logger, pool, svc, opts...), logger)
 
 	serveErr := make(chan error, 1)
 	go func() { serveErr <- srv.Serve(ln) }()
@@ -130,4 +170,111 @@ func healthcheck(rawURL string) error {
 		return fmt.Errorf("%s returned %d", u, resp.StatusCode)
 	}
 	return nil
+}
+
+// newSearchRouter registers every provider whose credentials are
+// configured. With none, searches succeed with no sources: the gateway
+// never falls back to an unconfigured or paid source on its own.
+func newSearchRouter(cfg config.Config, logger *slog.Logger) (*federation.Router, error) {
+	reg := provider.NewRegistry()
+	var opts []federation.Option
+	if key := cfg.LomadeeAPIKey.Reveal(); key != "" {
+		if err := reg.Register(lomadee.New(key)); err != nil {
+			return nil, err
+		}
+		// Documented limit: 10 requests per minute. Burst 1 plus 9 per
+		// minute can never exceed 10 in any 60-second window.
+		pol := federation.DefaultPolicy
+		pol.RatePerSecond, pol.Burst = float64(lomadee.RatePerMinute-1)/60, 1
+		opts = append(opts, federation.WithPolicy(lomadee.ID, pol))
+	}
+	var ids []string
+	for _, p := range reg.Searchers() {
+		ids = append(ids, p.Info().ID)
+	}
+	logger.Info("search providers", "enabled", ids)
+	return federation.NewRouter(reg, provider.Region{Country: cfg.Country, Locale: cfg.Locale}, logger, opts...), nil
+}
+
+// newService wires every capability whose configuration is present.
+func newService(cfg config.Config, logger *slog.Logger) (*service.Service, error) {
+	router, err := newSearchRouter(cfg, logger)
+	if err != nil {
+		return nil, err
+	}
+	svc := &service.Service{Searcher: router}
+	if len(cfg.EgressAllowedDomains) > 0 {
+		svc.Verifier = jsonld.New(egress.New(egress.Config{AllowedDomains: cfg.EgressAllowedDomains}))
+	}
+	if tok := cfg.MelhorEnvioToken.Reveal(); tok != "" {
+		base := melhorenvio.SandboxURL
+		if !cfg.MelhorEnvioSandbox {
+			base = melhorenvio.ProductionURL
+		}
+		svc.Quoter = melhorenvio.New(base, tok, cfg.MelhorEnvioUserAgent)
+	}
+	logger.Info("capabilities", "verify_offer", svc.Verifier != nil, "egress_domains", cfg.EgressAllowedDomains,
+		"quote_shipping", svc.Quoter != nil, "melhorenvio_sandbox", cfg.MelhorEnvioSandbox)
+	return svc, nil
+}
+
+// runMCPStdio serves MCP on t until the client disconnects or ctx ends.
+// It needs no database and opens no port.
+func runMCPStdio(ctx context.Context, getenv func(string) string, stderr io.Writer, t mcp.Transport) error {
+	cfg, err := config.LoadTools(getenv)
+	if err != nil {
+		return err
+	}
+	logger := slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: cfg.LogLevel}))
+	svc, err := newService(cfg, logger)
+	if err != nil {
+		return err
+	}
+	logger.Info("mcp stdio server starting", "version", version)
+	return mcpserver.New(svc, version).Run(ctx, t)
+}
+
+// monitorTick is how often the scheduler looks for due watches.
+const monitorTick = time.Minute
+
+// purger is the part of the offer store that retention needs.
+type purger interface {
+	PurgeObservations(ctx context.Context, cutoff time.Time) (int64, error)
+}
+
+// startBackground runs the watch scheduler and the daily observation
+// purge until ctx ends or the returned function is called, which also waits
+// for them: the gateway may stop for a reason other than ctx. Jobs live in the database: stopping mid-check
+// loses nothing, because the lease expires and the next start resumes.
+func startBackground(ctx context.Context, svc *service.Service, offers purger, cfg config.Config, logger *slog.Logger) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	var wg sync.WaitGroup
+	sched := &monitor.Scheduler{
+		Store: svc.Monitor, Check: svc.CheckWatch, Logger: logger.With("component", "monitor"),
+		HostGap:  monitor.DefaultHostGap,
+		Describe: func(err error) string { _, msg := service.Describe(err); return msg },
+	}
+	wg.Go(func() { sched.Run(ctx, monitorTick) })
+	wg.Go(func() {
+		t := time.NewTicker(24 * time.Hour)
+		defer t.Stop()
+		for {
+			n, err := offers.PurgeObservations(ctx, time.Now().Add(-cfg.ObservationRetention))
+			switch {
+			case err != nil && ctx.Err() == nil:
+				logger.Warn("observation purge failed", "error", err)
+			case n > 0:
+				logger.Info("observations purged", "deleted", n, "retention", cfg.ObservationRetention)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-t.C:
+			}
+		}
+	})
+	return func() {
+		cancel()
+		wg.Wait()
+	}
 }

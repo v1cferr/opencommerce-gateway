@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -42,8 +43,41 @@ type Config struct {
 	DatabasePassword Secret
 	MigrateOnStart   bool
 
+	// LomadeeAPIKey enables the Lomadee search provider when set. It is
+	// read from OCG_LOMADEE_API_KEY_FILE only, never from a plain variable.
+	LomadeeAPIKey Secret
+
+	// EgressAllowedDomains enables verify_offer for these registrable
+	// domains (subdomains included). Empty disables page reads entirely.
+	EgressAllowedDomains []string
+
+	// MelhorEnvioToken enables quote_shipping. The API requires a
+	// User-Agent naming the application and a contact e-mail.
+	MelhorEnvioToken     Secret
+	MelhorEnvioUserAgent string
+	MelhorEnvioSandbox   bool
+
+	// APIToken, when set, is required as a Bearer token on /v1 and /mcp.
+	APIToken Secret
+	// AllowedHosts are names, besides localhost and IP addresses, that the
+	// API answers to without a token (protection against DNS rebinding).
+	AllowedHosts []string
+
+	// Country (ISO 3166-1 alpha-2) and Locale (BCP 47) scope searches.
+	// Brazil is the only supported market for now.
+	Country string
+	Locale  string
+
 	LogLevel        slog.Level
 	ShutdownTimeout time.Duration
+
+	// Monitoring (V1C-144). WatchInterval is the base interval between
+	// checks of a watch; MaxWatches bounds active watches; observations
+	// older than ObservationRetention are deleted, except each offer's
+	// latest.
+	WatchInterval        time.Duration
+	MaxWatches           int
+	ObservationRetention time.Duration
 
 	// InferenceMode is "mock" only in this milestone; live inference arrives
 	// with V1C-141 behind a budget guard.
@@ -54,7 +88,13 @@ type Config struct {
 
 // Load reads the configuration through getenv (os.Getenv in production) and
 // validates it. All problems are reported together.
-func Load(getenv func(string) string) (Config, error) {
+func Load(getenv func(string) string) (Config, error) { return load(getenv, true) }
+
+// LoadTools loads the configuration for the stdio MCP server, which does
+// not use the database.
+func LoadTools(getenv func(string) string) (Config, error) { return load(getenv, false) }
+
+func load(getenv func(string) string, needDB bool) (Config, error) {
 	var errs []error
 	get := func(key, def string) string {
 		if v := strings.TrimSpace(getenv(key)); v != "" {
@@ -77,6 +117,8 @@ func Load(getenv func(string) string) (Config, error) {
 		DatabaseURL:      Secret(getenv("OCG_DATABASE_URL")),
 		MigrateOnStart:   boolean("OCG_MIGRATE_ON_START", true),
 		InferenceMode:    get("OCG_INFERENCE_MODE", "mock"),
+		Country:          get("OCG_COUNTRY", "BR"),
+		Locale:           get("OCG_LOCALE", "pt-BR"),
 		PaymentsEnabled:  boolean("OCG_PAYMENTS_ENABLED", false),
 	}
 
@@ -86,6 +128,40 @@ func Load(getenv func(string) string) (Config, error) {
 			errs = append(errs, fmt.Errorf("OCG_DATABASE_PASSWORD_FILE: %w", err))
 		}
 		cfg.DatabasePassword = pw
+	}
+
+	if path := get("OCG_LOMADEE_API_KEY_FILE", ""); path != "" {
+		key, err := readSecretFile(path)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("OCG_LOMADEE_API_KEY_FILE: %w", err))
+		}
+		cfg.LomadeeAPIKey = key
+	}
+
+	cfg.MelhorEnvioUserAgent = get("OCG_MELHORENVIO_USER_AGENT", "")
+	cfg.MelhorEnvioSandbox = boolean("OCG_MELHORENVIO_SANDBOX", true)
+	for key, dst := range map[string]*Secret{
+		"OCG_MELHORENVIO_TOKEN_FILE": &cfg.MelhorEnvioToken,
+		"OCG_API_TOKEN_FILE":         &cfg.APIToken,
+	} {
+		if path := get(key, ""); path != "" {
+			v, err := readSecretFile(path)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s: %w", key, err))
+			}
+			*dst = v
+		}
+	}
+	for _, d := range strings.Split(get("OCG_EGRESS_ALLOWED_DOMAINS", ""), ",") {
+		if d = strings.ToLower(strings.TrimSpace(d)); d != "" {
+			cfg.EgressAllowedDomains = append(cfg.EgressAllowedDomains, d)
+		}
+	}
+
+	for _, h := range strings.Split(get("OCG_ALLOWED_HOSTS", ""), ",") {
+		if h = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(h)), "."); h != "" {
+			cfg.AllowedHosts = append(cfg.AllowedHosts, h)
+		}
 	}
 
 	if err := cfg.LogLevel.UnmarshalText([]byte(get("OCG_LOG_LEVEL", "info"))); err != nil {
@@ -102,7 +178,27 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	cfg.ShutdownTimeout = timeout
 
-	errs = append(errs, cfg.validate()...)
+	duration := func(key, def string, lo, hi time.Duration) time.Duration {
+		raw := get(key, def)
+		d, err := time.ParseDuration(raw)
+		switch {
+		case err != nil:
+			errs = append(errs, fmt.Errorf("%s: %q is not a duration", key, raw))
+		case d < lo || d > hi:
+			errs = append(errs, fmt.Errorf("%s: %s is outside [%s, %s]", key, d, lo, hi))
+		}
+		return d
+	}
+	cfg.WatchInterval = duration("OCG_WATCH_INTERVAL", "6h", 15*time.Minute, 7*24*time.Hour)
+	cfg.ObservationRetention = duration("OCG_OBSERVATION_RETENTION", "4320h", 24*time.Hour, 10*365*24*time.Hour)
+	rawMax := get("OCG_MAX_WATCHES", "100")
+	if n, err := strconv.Atoi(rawMax); err != nil || n < 1 || n > 10000 {
+		errs = append(errs, fmt.Errorf("OCG_MAX_WATCHES: %q is not 1 to 10000", rawMax))
+	} else {
+		cfg.MaxWatches = n
+	}
+
+	errs = append(errs, cfg.validate(needDB)...)
 	if len(errs) > 0 {
 		return Config{}, fmt.Errorf("invalid configuration: %w", errors.Join(errs...))
 	}
@@ -123,18 +219,45 @@ func readSecretFile(path string) (Secret, error) {
 	return Secret(v), nil
 }
 
-func (c Config) validate() []error {
+var domainRe = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
+
+func (c Config) validate(needDB bool) []error {
 	var errs []error
 
 	if err := checkListenAddr(c.HTTPAddr, c.AllowNonLoopback); err != nil {
 		errs = append(errs, fmt.Errorf("OCG_HTTP_ADDR: %w", err))
 	}
 
-	if c.DatabaseURL == "" {
+	for _, d := range c.EgressAllowedDomains {
+		if !domainRe.MatchString(d) {
+			errs = append(errs, fmt.Errorf("OCG_EGRESS_ALLOWED_DOMAINS: %q is not a public domain name", d))
+		}
+	}
+	for _, h := range c.AllowedHosts {
+		if strings.ContainsAny(h, "/:*@ ") {
+			errs = append(errs, fmt.Errorf("OCG_ALLOWED_HOSTS: %q must be a host name without scheme, port or wildcard", h))
+		}
+	}
+	if c.MelhorEnvioToken != "" && !strings.Contains(c.MelhorEnvioUserAgent, "@") {
+		errs = append(errs, errors.New("OCG_MELHORENVIO_USER_AGENT: required with a token; Melhor Envio asks for an application name and contact e-mail"))
+	}
+	if c.APIToken != "" && len(c.APIToken.Reveal()) < 32 {
+		errs = append(errs, errors.New("OCG_API_TOKEN_FILE: token must have at least 32 characters (e.g. openssl rand -hex 32)"))
+	}
+
+	// The stdio MCP server never connects to the database.
+	if needDB && c.DatabaseURL == "" {
 		errs = append(errs, errors.New("OCG_DATABASE_URL: required"))
-	} else if u := c.DatabaseURL.Reveal(); !strings.HasPrefix(u, "postgres://") && !strings.HasPrefix(u, "postgresql://") {
+	} else if u := c.DatabaseURL.Reveal(); needDB && !strings.HasPrefix(u, "postgres://") && !strings.HasPrefix(u, "postgresql://") {
 		// The value is a secret: report the problem, never the value.
 		errs = append(errs, errors.New("OCG_DATABASE_URL: must be a postgres:// or postgresql:// URL"))
+	}
+
+	if c.Country != "BR" {
+		errs = append(errs, fmt.Errorf("OCG_COUNTRY: %q is not supported yet; only \"BR\"", c.Country))
+	}
+	if c.Locale != "pt-BR" && c.Locale != "en-US" {
+		errs = append(errs, fmt.Errorf("OCG_LOCALE: %q is not supported; use \"pt-BR\" or \"en-US\"", c.Locale))
 	}
 
 	if c.InferenceMode != "mock" {

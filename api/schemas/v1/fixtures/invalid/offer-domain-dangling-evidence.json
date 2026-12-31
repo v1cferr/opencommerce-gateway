@@ -1,0 +1,109 @@
+{
+  "schema_version": "v1",
+  "id": "offer-0001",
+  "variant_id": "variant-0001",
+  "merchant": {
+    "id": "merchant-0001",
+    "name": "Loja Exemplo",
+    "domain": "loja.example"
+  },
+  "url": "https://loja.example/produto/fone-exemplo",
+  "observed_at": "2026-12-17T12:00:00Z",
+  "list_price": {
+    "status": "verified",
+    "value": {
+      "amount_minor": 99990,
+      "currency": "BRL"
+    },
+    "evidence": [
+      "ev-missing"
+    ]
+  },
+  "pix_price": {
+    "status": "corroborated",
+    "value": {
+      "amount_minor": 94990,
+      "currency": "BRL"
+    },
+    "evidence": [
+      "ev-site",
+      "ev-feed"
+    ]
+  },
+  "installments": {
+    "status": "verified",
+    "value": {
+      "count": 10,
+      "installment": {
+        "amount_minor": 9999,
+        "currency": "BRL"
+      },
+      "total": {
+        "amount_minor": 99990,
+        "currency": "BRL"
+      },
+      "interest_free": true
+    },
+    "evidence": [
+      "ev-site"
+    ]
+  },
+  "stock": {
+    "status": "unknown"
+  },
+  "shipping": [
+    {
+      "destination_cep": "01001000",
+      "service": "standard",
+      "cost": {
+        "status": "verified",
+        "value": {
+          "amount_minor": 0,
+          "currency": "BRL"
+        },
+        "evidence": [
+          "ev-site"
+        ]
+      },
+      "delivery_days": {
+        "status": "conflicting",
+        "candidates": [
+          {
+            "value": {
+              "min": 2,
+              "max": 4
+            },
+            "evidence": [
+              "ev-site"
+            ]
+          },
+          {
+            "value": {
+              "min": 5,
+              "max": 7
+            },
+            "evidence": [
+              "ev-feed"
+            ]
+          }
+        ]
+      }
+    }
+  ],
+  "evidence": [
+    {
+      "id": "ev-site",
+      "provider_id": "merchant-site",
+      "source_url": "https://loja.example/produto/fone-exemplo",
+      "retrieved_at": "2026-12-17T12:00:00Z",
+      "method": "json_ld"
+    },
+    {
+      "id": "ev-feed",
+      "provider_id": "price-feed",
+      "source_url": "https://feed.example/items/123",
+      "retrieved_at": "2026-12-17T11:58:30.5-03:00",
+      "method": "merchant_feed"
+    }
+  ]
+}
