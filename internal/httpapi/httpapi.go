@@ -33,8 +33,15 @@ const (
 type Option func(*routerOptions)
 
 type routerOptions struct {
-	apiToken string
-	mcp      http.Handler
+	apiToken     string
+	allowedHosts []string
+	mcp          http.Handler
+}
+
+// WithAllowedHosts adds host names, besides localhost and IP addresses,
+// that the API answers to when no token is set.
+func WithAllowedHosts(hosts []string) Option {
+	return func(o *routerOptions) { o.allowedHosts = hosts }
 }
 
 // WithAPIToken requires "Authorization: Bearer <token>" on /v1 and /mcp.
@@ -74,8 +81,12 @@ func NewRouter(logger *slog.Logger, db Pinger, svc *service.Service, opts ...Opt
 		writeJSON(w, http.StatusOK, status{Status: "ok", Checks: map[string]string{"database": "up"}})
 	})
 	r.Group(func(r chi.Router) {
+		r.Use(refuseCrossSite)
 		if o.apiToken != "" {
+			// A page cannot know the token, so any Host is fine.
 			r.Use(requireBearer(o.apiToken))
+		} else {
+			r.Use(refuseRebinding(o.allowedHosts))
 		}
 		r.Get("/v1/search", searchHandler(logger, svc))
 		r.Get("/v1/compare", compareHandler(logger, svc))
@@ -137,6 +148,10 @@ func compareHandler(logger *slog.Logger, svc *service.Service) http.HandlerFunc 
 // fields are rejected so typos do not silently drop a constraint.
 func jsonHandler[In, Out any](logger *slog.Logger, op func(context.Context, In) (Out, error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
+		if !isJSON(req) {
+			writeJSON(w, http.StatusUnsupportedMediaType, apiError{"Content-Type must be application/json"})
+			return
+		}
 		var in In
 		dec := json.NewDecoder(req.Body)
 		dec.DisallowUnknownFields()

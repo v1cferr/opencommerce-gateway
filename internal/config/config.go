@@ -59,6 +59,9 @@ type Config struct {
 
 	// APIToken, when set, is required as a Bearer token on /v1 and /mcp.
 	APIToken Secret
+	// AllowedHosts are names, besides localhost and IP addresses, that the
+	// API answers to without a token (protection against DNS rebinding).
+	AllowedHosts []string
 
 	// Country (ISO 3166-1 alpha-2) and Locale (BCP 47) scope searches.
 	// Brazil is the only supported market for now.
@@ -147,6 +150,12 @@ func load(getenv func(string) string, needDB bool) (Config, error) {
 		}
 	}
 
+	for _, h := range strings.Split(get("OCG_ALLOWED_HOSTS", ""), ",") {
+		if h = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(h)), "."); h != "" {
+			cfg.AllowedHosts = append(cfg.AllowedHosts, h)
+		}
+	}
+
 	if err := cfg.LogLevel.UnmarshalText([]byte(get("OCG_LOG_LEVEL", "info"))); err != nil {
 		errs = append(errs, fmt.Errorf("OCG_LOG_LEVEL: %w", err))
 	}
@@ -194,6 +203,11 @@ func (c Config) validate(needDB bool) []error {
 	for _, d := range c.EgressAllowedDomains {
 		if !domainRe.MatchString(d) {
 			errs = append(errs, fmt.Errorf("OCG_EGRESS_ALLOWED_DOMAINS: %q is not a public domain name", d))
+		}
+	}
+	for _, h := range c.AllowedHosts {
+		if strings.ContainsAny(h, "/:*@ ") {
+			errs = append(errs, fmt.Errorf("OCG_ALLOWED_HOSTS: %q must be a host name without scheme, port or wildcard", h))
 		}
 	}
 	if c.MelhorEnvioToken != "" && !strings.Contains(c.MelhorEnvioUserAgent, "@") {

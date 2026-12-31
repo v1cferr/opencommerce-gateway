@@ -132,6 +132,9 @@
           },
           "401": {
             "$ref": "#/components/responses/Err"
+          },
+          "403": {
+            "$ref": "#/components/responses/Err"
           }
         }
       }
@@ -189,6 +192,9 @@
           },
           "401": {
             "$ref": "#/components/responses/Err"
+          },
+          "403": {
+            "$ref": "#/components/responses/Err"
           }
         }
       }
@@ -226,6 +232,9 @@
             "$ref": "#/components/responses/Err"
           },
           "401": {
+            "$ref": "#/components/responses/Err"
+          },
+          "403": {
             "$ref": "#/components/responses/Err"
           },
           "404": {
@@ -282,7 +291,13 @@
           "401": {
             "$ref": "#/components/responses/Err"
           },
+          "403": {
+            "$ref": "#/components/responses/Err"
+          },
           "404": {
+            "$ref": "#/components/responses/Err"
+          },
+          "415": {
             "$ref": "#/components/responses/Err"
           },
           "422": {
@@ -331,7 +346,13 @@
           "401": {
             "$ref": "#/components/responses/Err"
           },
+          "403": {
+            "$ref": "#/components/responses/Err"
+          },
           "404": {
+            "$ref": "#/components/responses/Err"
+          },
+          "415": {
             "$ref": "#/components/responses/Err"
           },
           "422": {
@@ -358,6 +379,9 @@
             "description": "JSON-RPC response"
           },
           "401": {
+            "$ref": "#/components/responses/Err"
+          },
+          "403": {
             "$ref": "#/components/responses/Err"
           }
         }
@@ -527,7 +551,7 @@
           },
           "cheapest": {
             "type": "string",
-            "description": "Offer ID with the lowest verified or corroborated price; absent when none can be trusted"
+            "description": "Offer ID with the lowest verified or corroborated price among offers confirmed in stock; absent when there is none"
           }
         }
       },

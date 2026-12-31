@@ -42,7 +42,7 @@ func New(svc *service.Service, version string) *mcp.Server {
 	}, adapt(svc.SearchProducts))
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "compare_offers",
-		Description: "Compare merchants selling one exact item (GTIN). Offers with a verified or corroborated price come first, cheapest first; 'cheapest' is empty when no price can be trusted.",
+		Description: "Compare merchants selling one exact item (GTIN). Offers with a verified or corroborated price come first, cheapest first, whatever their stock. 'cheapest' names the lowest one also confirmed in stock, and is empty when there is none.",
 		Annotations: ro("Compare offers"),
 	}, adapt(svc.CompareOffers))
 	if svc.Verifier != nil {
@@ -88,8 +88,8 @@ func adapt[In, Out any](op func(context.Context, In) (Out, error)) mcp.ToolHandl
 
 // HTTPHandler serves the MCP streamable HTTP transport. It is stateless
 // (no session to hijack), answers with plain JSON, bounds request bodies,
-// keeps the SDK's DNS-rebinding protection for loopback and rejects
-// cross-origin browser requests.
+// and rejects cross-origin browser requests. The SDK's DNS-rebinding check
+// covers loopback connections only; httpapi checks Host for every request.
 func HTTPHandler(s *mcp.Server, logger *slog.Logger) http.Handler {
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{
 		Stateless:           true,

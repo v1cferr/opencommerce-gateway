@@ -49,7 +49,7 @@ func TestBrazilianSearchCarriesProvenance(t *testing.T) {
 	h := httpapi.NewRouter(logger, pingOK{}, &service.Service{Searcher: router})
 
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/v1/search?q=fone+de+ouvido+bluetooth", nil))
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://localhost/v1/search?q=fone+de+ouvido+bluetooth", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
