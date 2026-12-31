@@ -2,7 +2,7 @@
 
 Research question: does a regionalized multi-provider, evidence-grounded pipeline improve useful commercial search precision over generalist systems in Brazil?
 
-It is not answered yet. There are two product cases, no comparison with other systems and no human review. What exists shows that the path works from a person's words to an alert, and measures it. Why it is built like this: [ADR 0017](../adr/0017-commercebench.md) and [ADR 0018](../adr/0018-benchmark-cases.md).
+It is not answered yet. There are two product cases and two lists to buy, no comparison with other systems and no human review. What exists shows that the path works from a person's words to an alert, and measures it. Why it is built like this: [ADR 0017](../adr/0017-commercebench.md) and [ADR 0018](../adr/0018-benchmark-cases.md).
 
 ## Cases
 
@@ -13,6 +13,8 @@ A ready case has the ways to ask for the product, invented markets with a known 
 **OCB-BR-HW-001**, the first one: a Razer DeathAdder V3, the wired one, black, new, part number `RZ01-04640100`, delivered to São Carlos, SP, for less than R$ 300 in total. It uses a public CEP of the city, not anybody's address, and has 19 scenarios (22 days).
 
 **OCB-BR-HW-007** checks that the gateway did not learn the first one by heart: another product, brand and kind of name. It was written before the gateway ran on it, and found a mistake: "2000GB" is not read as "2TB".
+
+**OCB-BR-GROCERY-001** is a list: condensed milk, cream in a can, milk, eggs, sugar and Nescau, for a frozen dessert. The gateway plans in which market to buy all of it for the least money, with pack sizes, delivery, minimum orders and coupons. The person gave no amounts, so the case has some that were assumed, and says so. **OCB-BR-GROCERY-009** is another list, for validation, written before the gateway ran on it. Lists run in invented markets only: no real one tells us its fees yet ([ADR 0021](../adr/0021-baskets.md)).
 
 ### What each case may be used for
 
@@ -124,6 +126,7 @@ The folder is private to its owner and never goes to Git.
 - **Automatic, with a known truth:**
   - Search: P@1, P@5, recall@5 and nDCG@5 over questions that have an answer; abstention over those that have none; entity precision, recall and F1.
   - Task: a query is done when the first offer is the right item with its price, stock and, if asked for, delivery right, or when it rightly recommends nothing. Wrong and missed recommendations are counted apart, and so are suppliers that had an offer and were named.
+  - Lists: a plan is done when it has the right packs, how many of each and the total to the cent. Each line is also judged for being the item asked for and for its price.
   - Fields: accuracy of price, stock, delivery, delivered total and instalments. Alerts: right, false, missed and repeated.
 - **Automatic, always:** sources that answered, time per query (p50, p95), time to the first useful answer, requests, cost, cost of each task done, memory and CPU. In a live run the time includes the pauses between requests.
 - **Between two results:** money saved, on the delivered price or else on the item's, and minutes of a person saved.
