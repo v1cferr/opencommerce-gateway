@@ -382,6 +382,16 @@ func TestBlocksOfOneProductAreCombined(t *testing.T) {
 	if err != nil || o.ListPrice.Status != commerce.StatusConflicting {
 		t.Errorf("two SKUs for one GTIN: %+v %v", o.ListPrice, err)
 	}
+	// Blocks joined by a third one: SKU only, both, GTIN only.
+	o, err = lookupAt(t, pageURL, "", other+block("135891", `,"url":"`+pageURL+`"`, "100.00")+block("", gtin, "90.00")+block("135891", gtin, "100.00"))
+	if err != nil || o.ListPrice.Status != commerce.StatusConflicting {
+		t.Errorf("blocks joined by a third: %+v %v", o.ListPrice, err)
+	}
+	// A visit from an ad is a visit to the same page.
+	o, err = lookupAt(t, pageURL+"?utm_source=x", "", other+block("135891", gtin, "100.00")+block("fone-preto", gtin+`,"url":"`+pageURL+`"`, "90.00"))
+	if err != nil || o.ListPrice.Status != commerce.StatusConflicting {
+		t.Errorf("tracking parameter: %+v %v", o.ListPrice, err)
+	}
 	// A placeholder GTIN does not hide a valid one, and two valid ones that
 	// differ are two items.
 	const zero, valid, otherGTIN = `,"gtin":"0000000000000"`, `,"gtin":"7891234567895"`, `,"gtin":"7891234567888"`
@@ -661,5 +671,18 @@ func TestWhatCannotBeReadIsNotGuessed(t *testing.T) {
 	}
 	if p := price("1999<sup>.90</sup>"); p.Status != commerce.StatusVerified || p.Value.AmountMinor != 199990 {
 		t.Errorf("price in two elements: %+v", p)
+	}
+}
+
+// The page is untrusted: thousands of blocks must not cost quadratic time.
+func TestManyBlocksOfOneProductAreCheap(t *testing.T) {
+	const pageURL = "https://loja.example/p/fone/135891/"
+	body := strings.Repeat(`<script type="application/ld+json">{"@type":"Product","sku":"135891","gtin":"7891234567895"}</script>`, 15000)
+	start := time.Now()
+	if _, err := lookupAt(t, pageURL, "", body); err != nil {
+		t.Fatal(err)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("took %s", d)
 	}
 }

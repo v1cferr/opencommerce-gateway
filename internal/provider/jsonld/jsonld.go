@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -534,31 +535,48 @@ func combine(chosen ldProduct, ps []ldProduct, page *url.URL, match func(ldProdu
 	}
 	p := chosen
 	p.offers, p.gtin = nil, ""
-	for _, x := range ps {
-		if !chosen.sameItem(x) || !match(x) && x.namesOtherPage(page) {
-			continue
+	skus, gtin := map[string]bool{}, ""
+	if chosen.sku != "" {
+		skus[chosen.sku] = true
+	}
+	if commerce.ValidGTIN(chosen.gtin) {
+		gtin = gtin14(chosen.gtin)
+	}
+	// One block may have only the SKU, another the SKU and the GTIN, and a
+	// third only the GTIN: blocks join until none is left to add. There is
+	// one GTIN at most, so this takes a few passes however long the page is.
+	joined := make([]bool, len(ps))
+	for added := true; added; {
+		added = false
+		for i, x := range ps {
+			g := ""
+			if commerce.ValidGTIN(x.gtin) {
+				g = gtin14(x.gtin)
+			}
+			if joined[i] || !skus[x.sku] && (g == "" || g != gtin) || !match(x) && x.namesOtherPage(page) {
+				continue
+			}
+			joined[i], added = true, true
+			p.offers = append(p.offers, x.offers...)
+			if p.name == "" {
+				p.name = x.name
+			}
+			if x.sku != "" {
+				skus[x.sku] = true
+			}
+			if g == "" {
+				continue
+			}
+			if gtin != "" && g != gtin {
+				return ldProduct{}, ErrAmbiguous
+			}
+			p.gtin, gtin = x.gtin, g
 		}
-		p.offers = append(p.offers, x.offers...)
-		if p.name == "" {
-			p.name = x.name
-		}
-		if !commerce.ValidGTIN(x.gtin) {
-			continue
-		}
-		if p.gtin != "" && gtin14(p.gtin) != gtin14(x.gtin) {
-			return ldProduct{}, ErrAmbiguous
-		}
-		p.gtin = x.gtin
 	}
 	return p, nil
 }
 
 func gtin14(g string) string { return strings.Repeat("0", 14-len(g)) + g }
-
-func (p ldProduct) sameItem(x ldProduct) bool {
-	return p.sku != "" && p.sku == x.sku ||
-		commerce.ValidGTIN(p.gtin) && commerce.ValidGTIN(x.gtin) && gtin14(p.gtin) == gtin14(x.gtin)
-}
 
 // namesOtherPage reports whether p is about another page. The url of an offer
 // often only adds a parameter to the page's own, so there only another path
@@ -587,7 +605,16 @@ func sameURL(raw string, page *url.URL) bool {
 	if raw == "" || err != nil {
 		return false
 	}
-	return pagePath(u) == pagePath(page) && u.RawQuery == page.RawQuery
+	return pagePath(u) == pagePath(page) && pageQuery(u) == pageQuery(page)
+}
+
+// pageQuery is u's query without the parameters that only track visits.
+func pageQuery(u *url.URL) string {
+	q := u.Query()
+	maps.DeleteFunc(q, func(k string, _ []string) bool {
+		return strings.HasPrefix(k, "utm_") || slices.Contains([]string{"gclid", "fbclid", "srsltid", "msclkid", "gad_source"}, k)
+	})
+	return q.Encode()
 }
 
 func pagePath(u *url.URL) string {
