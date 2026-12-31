@@ -93,6 +93,31 @@ func TestRedirectAndSizeLimits(t *testing.T) {
 	}
 }
 
+// The jsonld verifier reads robots.txt from inside its redirect check. That
+// read must not run the check again.
+func TestRedirectCheckIsNotInherited(t *testing.T) {
+	mux := http.NewServeMux()
+	redirect := func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/login", http.StatusFound) }
+	mux.HandleFunc("/page", redirect)
+	mux.HandleFunc("/robots.txt", redirect)
+	mux.HandleFunc("/login", func(http.ResponseWriter, *http.Request) {})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	c := New(Config{AllowedDomains: []string{"127.0.0.1"}, allowPrivate: true})
+
+	checks := 0
+	check := func(ctx context.Context, _ *url.URL) error {
+		if checks++; checks > 5 {
+			return errors.New("the check called itself")
+		}
+		_, err := c.Get(ctx, srv.URL+"/robots.txt", nil)
+		return err
+	}
+	if _, err := c.Get(context.Background(), srv.URL+"/page", check); err != nil || checks != 1 {
+		t.Fatalf("checks = %d, err = %v; want one check", checks, err)
+	}
+}
+
 func TestRedirectCheckRunsBeforeFollowing(t *testing.T) {
 	reached := false
 	mux := http.NewServeMux()
