@@ -19,5 +19,6 @@ supersedes it.
 | [0010](0010-entity-resolution.md)      | Entity resolution and evidence merging                  | Accepted |
 | [0011](0011-mcp-and-rest-surface.md)   | MCP and REST surface                                    | Accepted |
 | [0012](0012-recommendation-ranking.md) | Recommendation ranking                                  | Accepted |
+| [0013](0013-price-monitoring.md)       | Price monitoring                                        | Accepted |
 
 Template: Context, Decision, Alternatives considered, Consequences.
