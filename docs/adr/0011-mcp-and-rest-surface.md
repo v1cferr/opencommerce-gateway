@@ -37,7 +37,8 @@ financial or state-changing capability.
   rebinding. The gateway checks this itself: the SDK's protection looks
   for a loopback connection, and in a container there is none. POST
   bodies must be `application/json`, which a page cannot send elsewhere
-  without permission.
+  without permission. Browsers do not name the calling site on plain HTTP
+  to a LAN address, so a gateway published on the network needs the token.
 - **`cheapest` can be bought.** `compare_offers` orders every offer by
   trusted price but names as cheapest only one confirmed in stock.
 - **Untrusted content stays data.**

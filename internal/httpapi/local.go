@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"slices"
 	"strings"
 )
@@ -38,8 +39,10 @@ func hostAllowed(host string, allowed []string) bool {
 	if host == "localhost" || slices.Contains(allowed, host) {
 		return true
 	}
-	_, err := netip.ParseAddr(host)
-	return err == nil
+	// 0.0.0.0 also reaches this machine, and browsers do not say which site
+	// a request to it comes from.
+	ip, err := netip.ParseAddr(host)
+	return err == nil && !ip.IsUnspecified()
 }
 
 // refuseCrossSite refuses requests that a browser makes for another site's
@@ -50,12 +53,23 @@ func refuseCrossSite(next http.Handler) http.Handler {
 	protected := http.NewCrossOriginProtection()
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		site := r.Header.Get("Sec-Fetch-Site")
-		if site == "cross-site" || site == "same-site" || protected.Check(r) != nil {
+		if site == "cross-site" || site == "same-site" || foreignOrigin(r) || protected.Check(r) != nil {
 			writeJSON(w, http.StatusForbidden, apiError{"cross-origin browser requests are refused"})
 			return
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// foreignOrigin covers reads by browsers that do not send Sec-Fetch-Site;
+// the standard library looks at Origin only for writes.
+func foreignOrigin(r *http.Request) bool {
+	origin := r.Header.Get("Origin")
+	if origin == "" {
+		return false
+	}
+	u, err := url.Parse(origin)
+	return err != nil || !strings.EqualFold(u.Host, r.Host)
 }
 
 // isJSON reports whether the body is declared as JSON. A page can send

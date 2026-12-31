@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -113,5 +114,67 @@ func TestOfferStore(t *testing.T) {
 	}
 	if _, err := s.pool.Exec(ctx, `DELETE FROM commerce.offer_observations WHERE offer_id = $1`, id); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestOverlappingRecordings(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	prefix := fmt.Sprintf("overlap:%d:", time.Now().UnixNano())
+	t0 := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Hour)
+	t.Cleanup(func() {
+		_, _ = s.pool.Exec(ctx, `DELETE FROM commerce.offer_observations WHERE offer_id LIKE $1`, prefix+"%")
+	})
+	rows := func(id string) (n int) {
+		t.Helper()
+		if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM commerce.offer_observations WHERE offer_id = $1`, id).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	// Searches that overlap record the same offers, in any order.
+	const rounds, size = 10, 20
+	for round := range rounds {
+		at := t0.Add(time.Duration(round) * time.Minute)
+		var batch []commerce.Offer
+		for i := range size {
+			batch = append(batch, observed(fmt.Sprintf("%s%02d", prefix, i), at, 34990, commerce.StockInStock))
+		}
+		reversed := slices.Clone(batch)
+		slices.Reverse(reversed)
+		errs := make(chan error, 2)
+		for _, b := range [][]commerce.Offer{batch, reversed} {
+			go func() { errs <- s.RecordOffers(ctx, b) }()
+		}
+		if err := errors.Join(<-errs, <-errs); err != nil {
+			t.Fatalf("round %d: %v", round, err)
+		}
+	}
+	for i := range size {
+		if n := rows(fmt.Sprintf("%s%02d", prefix, i)); n != 1 {
+			t.Errorf("offer %d has %d rows, want 1", i, n)
+		}
+	}
+
+	// A late, different observation is history, once.
+	id := prefix + "00"
+	late := observed(id, t0.Add(-time.Hour), 39990, commerce.StockInStock)
+	for range 3 {
+		if err := s.RecordOffers(ctx, []commerce.Offer{late}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// One offer twice in a batch: the newest counts.
+	newer := observed(id, t0.Add(2*time.Hour), 34990, commerce.StockInStock)
+	older := observed(id, t0.Add(time.Hour), 31990, commerce.StockInStock)
+	if err := s.RecordOffers(ctx, []commerce.Offer{older, newer}); err != nil {
+		t.Fatal(err)
+	}
+	if n := rows(id); n != 2 {
+		t.Errorf("%d rows, want the current price and the late one", n)
+	}
+	if got, err := s.LatestOffer(ctx, id); err != nil || !got.ObservedAt.Equal(newer.ObservedAt) {
+		t.Errorf("latest = %s %v", got.ObservedAt, err)
 	}
 }
