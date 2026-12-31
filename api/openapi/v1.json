@@ -810,7 +810,9 @@
           "caveats",
           "sources",
           "partial",
-          "rejected_by_constraints"
+          "rejected_by_constraints",
+          "unavailable",
+          "other_products"
         ],
         "properties": {
           "notice": {
@@ -834,7 +836,8 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/ToCheck"
-            }
+            },
+            "description": "Offers that may be cheaper than the pick but are not confirmed; never recommended"
           },
           "caveats": {
             "type": "array",
@@ -855,6 +858,16 @@
           "rejected_by_constraints": {
             "type": "integer",
             "minimum": 0
+          },
+          "unavailable": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Offers confirmed as not purchasable now; counted, not listed"
+          },
+          "other_products": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Offers whose title does not clearly name the product; counted, not listed"
           }
         }
       }

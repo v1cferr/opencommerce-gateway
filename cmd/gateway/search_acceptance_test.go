@@ -128,10 +128,10 @@ func TestRecommendationEndToEnd(t *testing.T) {
 		*out.Pick.Offer.Title.Value != "Fone de ouvido Bluetooth Exemplo" {
 		t.Fatalf("pick = %+v", out.Pick)
 	}
-	// Out of stock (white option) and two different prices on one page
-	// (speaker): both only to check.
-	if len(out.ToCheck) != 2 || !slices.Contains(out.Caveats, service.CaveatPartial) {
-		t.Errorf("to_check = %d, caveats = %v", len(out.ToCheck), out.Caveats)
+	// The white option is out of stock and the speaker is not what was
+	// asked for: both are counted, not listed.
+	if len(out.ToCheck) != 0 || out.Unavailable != 1 || out.OtherProducts != 1 || !slices.Contains(out.Caveats, service.CaveatPartial) {
+		t.Errorf("to_check = %d, unavailable = %d, other_products = %d, caveats = %v", len(out.ToCheck), out.Unavailable, out.OtherProducts, out.Caveats)
 	}
 	if err := out.Pick.Offer.Validate(); err != nil {
 		t.Error(err)

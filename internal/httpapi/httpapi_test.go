@@ -374,14 +374,18 @@ func TestRecommendEndpoint(t *testing.T) {
 		searchOffer("lomadee", "gtin:7891234567895", 219900, commerce.StockInStock),
 		searchOffer("lomadee", "gtin:7891234567888", 209900, commerce.StockOutOfStock),
 	}}
+	title := commerce.Known(commerce.StatusVerified, "ThinkPad T480", "e1")
+	for i := range res.Offers {
+		res.Offers[i].Title = &title
+	}
 	h := NewRouter(slog.New(slog.DiscardHandler), fakePinger{}, svcFor(fakeSearch{res: res}))
 	rec, body := getRaw(h, "/v1/recommend?q=thinkpad+t480&alternatives=3")
 	var out service.RecommendOutput
 	if err := json.Unmarshal([]byte(body), &out); err != nil || rec.Code != http.StatusOK {
 		t.Fatalf("%d %s", rec.Code, body)
 	}
-	// The cheaper offer is out of stock: it is only to check.
-	if out.Pick == nil || out.Pick.Price.AmountMinor != 219900 || len(out.ToCheck) != 1 {
+	// The cheaper offer is out of stock: it is only counted.
+	if out.Pick == nil || out.Pick.Price.AmountMinor != 219900 || len(out.ToCheck) != 0 || out.Unavailable != 1 {
 		t.Errorf("out = %s", body)
 	}
 	for _, q := range []string{"/v1/recommend?q=t480&alternatives=0", "/v1/recommend?q=t480&alternatives=x", "/v1/recommend?q=t480&alternatives=21", "/v1/recommend"} {

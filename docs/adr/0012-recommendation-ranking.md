@@ -19,6 +19,10 @@ deterministic rules, named `confirmed_price_v1`:
    (Pix or list) and its stock (`in_stock` or `limited`) are both
    `verified` or `corroborated`. With a budget or GTIN, it must also
    satisfy every constraint for certain.
+   Without a GTIN, its title must have every word of the query, except
+   filler such as "melhor", with no accessory word before them: "Capa para
+   iPhone 15" is not an iPhone 15. An offer without a title is only to
+   check.
 2. **Grouping.** Offers of the same item, the same GTIN, form one choice.
    The choice is represented by its cheapest merchant and reports how many
    other merchants confirm it and the next price. Offers without a GTIN
@@ -30,12 +34,16 @@ deterministic rules, named `confirmed_price_v1`:
 4. **Output.**
    - The first choice is the `pick`, and the next ones (5 by default, up
      to 20) are `alternatives`.
-   - Offers that may be cheaper but lack confirmation are listed under
-     `to_check`, cheapest first, each with the reason. They are never
-     recommended.
+   - Offers that may be cheaper than the pick but lack confirmation are
+     listed under `to_check`, cheapest first, each with the reason. They
+     are never recommended.
+   - Offers confirmed as out of stock (`unavailable`) and offers of
+     something else (`other_products`) are only counted, so they do not
+     crowd out the ones worth checking.
 5. **Caveats travel with every answer.**
    - The ranking weighs confirmed price only.
    - Shipping is not included.
+   - The product was matched by title words, unless a GTIN was given.
    - The answer may be partial, or there may be no source at all.
 
 ## Alternatives considered
@@ -51,6 +59,10 @@ deterministic rules, named `confirmed_price_v1`:
 
 ## Consequences
 
+- Matching words is not understanding: a title that omits a word of the
+  query leaves a good offer out, and an accessory named in an unusual way
+  can still pass. The first is preferred to the second, the count shows
+  it, and a GTIN avoids both.
 - With few confirmed offers, the answer is often "nothing to recommend,
   check these". That is the honest result until more official sources
   are configured.

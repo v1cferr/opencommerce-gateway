@@ -512,6 +512,9 @@ func choose(ps []ldProduct, page *url.URL) (ldProduct, error) {
 				if p.gtin == "" {
 					p.gtin = f.gtin
 				}
+				if p.name == "" {
+					p.name = f.name
+				}
 			}
 			return p, nil
 		case len(found) > 1:

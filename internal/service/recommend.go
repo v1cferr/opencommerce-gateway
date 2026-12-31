@@ -27,6 +27,8 @@ const (
 	CaveatPartial      = "Some providers did not answer; cheaper offers may exist."
 	CaveatNoSources    = "No provider is configured or none answered: there is nothing to recommend."
 	CaveatNoConfirmed  = "No offer has both a confirmed price and confirmed stock; see to_check."
+	CaveatRelevance    = "The product is matched by the words in the offer's title. Check that the pick is the product itself and not an accessory, a part or another model."
+	CaveatOther        = "Offers whose title does not clearly name this product were left out (other_products); search_products lists them, and a GTIN identifies the item exactly."
 	reasonCheapest     = "lowest confirmed price for this item among the offers found"
 	reasonCorroborated = "price confirmed by more than one source"
 	reasonPix          = "price is the Pix price"
@@ -58,8 +60,8 @@ type Choice struct {
 	Reasons        []string        `json:"reasons"`
 }
 
-// ToCheck is an offer that may be cheaper but whose price or stock is not
-// confirmed. It is never recommended.
+// ToCheck is an offer that may be cheaper than the pick but whose price,
+// stock or product is not confirmed. It is never recommended.
 type ToCheck struct {
 	Offer  commerce.Offer `json:"offer"`
 	Reason string         `json:"reason"`
@@ -76,13 +78,19 @@ type RecommendOutput struct {
 	Sources      []federation.SourceReport `json:"sources"`
 	Partial      bool                      `json:"partial"`
 	Rejected     int                       `json:"rejected_by_constraints"`
+	// Unavailable counts offers confirmed as not purchasable now, and
+	// OtherProducts those whose title names something else. Neither is
+	// worth checking, so they are not listed.
+	Unavailable   int `json:"unavailable"`
+	OtherProducts int `json:"other_products"`
 }
 
 // RecommendProducts searches every configured provider and recommends the
 // item with the lowest confirmed price, then the next distinct items.
 //
-// Only offers whose price and stock are both verified or corroborated can
-// be recommended. Offers of the same item (same GTIN) form one choice,
+// Only offers whose price and stock are both verified or corroborated, and
+// whose title or requested GTIN says they are the product, can be
+// recommended. Offers of the same item (same GTIN) form one choice,
 // represented by its cheapest merchant. Cheaper offers that lack
 // confirmation are listed under to_check, never recommended. No inference
 // is used: the same offers always give the same answer.
@@ -103,6 +111,11 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 		Sources: res.Sources, Partial: res.Partial, Rejected: res.Rejected,
 		Caveats: []string{CaveatPriceOnly, CaveatNoShipping},
 	}
+	// A requested GTIN identifies the item; otherwise the title has to.
+	byTitle := strings.TrimSpace(in.GTIN) == ""
+	if byTitle {
+		out.Caveats = append(out.Caveats, CaveatRelevance)
+	}
 
 	type cand struct {
 		offer commerce.Offer
@@ -112,20 +125,33 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 	groups := map[string][]cand{}
 	var order []string
 	for _, o := range res.Offers {
+		match := relevanceMatch
+		if byTitle {
+			match = titleRelevance(in.Query, o.Title)
+		}
+		switch {
+		case match == relevanceOther:
+			out.OtherProducts++
+			continue
+		case confirmed(o.Stock.Status) && o.Stock.Value != nil && !inStock(o):
+			out.Unavailable++
+			continue
+		}
 		// With constraints, only offers that satisfy them for certain.
 		if a, ok := res.Assessments[o.ID]; ok && a.Verdict != resolve.Match {
 			out.ToCheck = append(out.ToCheck, ToCheck{o, "does not confirm every constraint: " + strings.Join(a.Reasons, "; ")})
 			continue
 		}
 		p, kind, okPrice := bestConfirmedPrice(o)
-		okStock := confirmed(o.Stock.Status) && o.Stock.Value != nil &&
-			(*o.Stock.Value == commerce.StockInStock || *o.Stock.Value == commerce.StockLimited)
 		switch {
 		case !okPrice:
 			out.ToCheck = append(out.ToCheck, ToCheck{o, "price not confirmed (" + string(o.ListPrice.Status) + ")"})
 			continue
-		case !okStock:
+		case !inStock(o):
 			out.ToCheck = append(out.ToCheck, ToCheck{o, "stock not confirmed as available (" + string(o.Stock.Status) + ")"})
+			continue
+		case match == relevanceUnknown:
+			out.ToCheck = append(out.ToCheck, ToCheck{o, "the source gives no title, so the product is not confirmed"})
 			continue
 		}
 		key := o.ID
@@ -190,10 +216,21 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 		}
 	}
 
-	// Cheapest unconfirmed first: those are the ones worth checking.
+	// Only offers that could beat the pick are worth checking, cheapest
+	// first. One without a price could.
+	if out.Pick != nil {
+		out.ToCheck = slices.DeleteFunc(out.ToCheck, func(c ToCheck) bool {
+			p, ok := lowestStated(c.Offer)
+			if !ok {
+				return false
+			}
+			cmp, err := p.Cmp(out.Pick.Price)
+			return err == nil && cmp >= 0
+		})
+	}
 	slices.SortStableFunc(out.ToCheck, func(a, b ToCheck) int {
-		pa, oka := anyPrice(a.Offer)
-		pb, okb := anyPrice(b.Offer)
+		pa, oka := lowestStated(a.Offer)
+		pb, okb := lowestStated(b.Offer)
 		switch {
 		case oka && okb:
 			c, _ := pa.Cmp(pb)
@@ -214,6 +251,9 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 		out.Caveats = append(out.Caveats, CaveatNoSources)
 	case out.Pick == nil:
 		out.Caveats = append(out.Caveats, CaveatNoConfirmed)
+	}
+	if out.OtherProducts > 0 {
+		out.Caveats = append(out.Caveats, CaveatOther)
 	}
 	if out.Partial {
 		out.Caveats = append(out.Caveats, CaveatPartial)
@@ -239,16 +279,25 @@ func bestConfirmedPrice(o commerce.Offer) (commerce.Money, string, bool) {
 	return best, kind, kind != ""
 }
 
-// anyPrice is any single price an offer states, confirmed or not, used
-// only to order offers to check.
-func anyPrice(o commerce.Offer) (commerce.Money, bool) {
-	if o.ListPrice.Value != nil {
-		return *o.ListPrice.Value, true
+// lowestStated is the lowest price an offer states, confirmed or not and
+// conflicting ones included. It only orders and filters offers to check.
+func lowestStated(o commerce.Offer) (commerce.Money, bool) {
+	var best commerce.Money
+	found := false
+	consider := func(m commerce.Money) {
+		if cmp, err := m.Cmp(best); !found || err == nil && cmp < 0 {
+			best, found = m, true
+		}
 	}
-	if o.PixPrice.Value != nil {
-		return *o.PixPrice.Value, true
+	for _, f := range []commerce.Field[commerce.Money]{o.ListPrice, o.PixPrice} {
+		if f.Value != nil {
+			consider(*f.Value)
+		}
+		for _, c := range f.Candidates {
+			consider(c.Value)
+		}
 	}
-	return commerce.Money{}, false
+	return best, found
 }
 
 func allFailed(rs []federation.SourceReport) bool {

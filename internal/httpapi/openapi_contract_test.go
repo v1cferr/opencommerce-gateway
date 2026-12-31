@@ -109,6 +109,8 @@ func TestOpenAPIReferencesResolve(t *testing.T) {
 func TestResponsesHonorContract(t *testing.T) {
 	spec := loadSpec(t)
 	offer := searchOffer("lomadee", "gtin:7891234567895", 34990, commerce.StockInStock)
+	title := commerce.Known(commerce.StatusVerified, "Fone Exemplo", "e1")
+	offer.Title = &title
 	svc := &service.Service{Searcher: fakeSearch{res: federation.Result{Offers: []commerce.Offer{offer}}}, Verifier: stubVerifier{}, Store: memStore{offer.ID: offer}}
 	h := NewRouter(slog.New(slog.DiscardHandler), fakePinger{}, svc)
 	offerSchema, err := api.CompileV1(api.Offer)
