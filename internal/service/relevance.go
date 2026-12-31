@@ -305,9 +305,9 @@ var thousands = regexp.MustCompile(`\b(\d{1,3})\.(\d{3})(\D|$)`)
 
 // sizes are amounts that one title writes in one unit and another in the next:
 // 4TB and 4000GB. What follows tells a speed from a size, and what is before a
-// part number, as in SNV3S/2000G, from grams.
+// part number, as in SNV3S/2000G or SNV3S 2000G, from grams.
 var (
-	sizes  = regexp.MustCompile(`([a-z0-9]*)([/-]?)\b(\d+(?:[.,]\d+)?) ?(tb|gb|mb|kg|quilos?|kilos?|gramas?|g|ml|litros?|lts?|l)\b(/s)?`)
+	sizes  = regexp.MustCompile(`([a-z0-9]*)([/ -]?)\b(\d+(?:[.,]\d+)?) ?(tb|gb|mb|kg|quilos?|kilos?|gramas?|g|ml|litros?|lts?|l)\b(/s)?`)
 	scales = [][]string{{"mb", "gb", "tb"}, {"g", "kg"}, {"ml", "l"}}
 )
 

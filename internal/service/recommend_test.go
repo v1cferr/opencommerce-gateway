@@ -248,6 +248,9 @@ func TestTitleRelevance(t *testing.T) {
 		{"ssd kingston snv3s2000g", "SSD Kingston NV3 SNV3S/2000G", relevanceMatch},
 		{"ssd kingston snv3s/2000g", "SSD Kingston NV3 SNV3S2000G", relevanceMatch},
 		{"ssd kingston snv3s/2000g", "SSD Kingston SNV3S 2kg", relevanceOther},
+		{"ssd kingston snv3s 2000g", "SSD Kingston NV3 SNV3S/2000G", relevanceMatch},
+		{"ssd kingston snv3s/2000g", "SSD Kingston NV3 SNV3S 2000G", relevanceMatch},
+		{"ssd kingston nv3 2000g", "SSD Kingston NV3 SNV3S/2000G", relevanceMatch},
 		{"ssd kingston nv3 2tb", "SSD Kingston NV3 SNV3S/2000G 2000GB", relevanceMatch},
 		// The size is one word, which is not the number of a model.
 		{"galaxy s24 1tb", "Galaxy S24 1000GB Ultra", relevanceOther},
