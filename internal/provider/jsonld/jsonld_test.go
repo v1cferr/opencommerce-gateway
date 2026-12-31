@@ -323,6 +323,24 @@ func TestVariantChosenByURL(t *testing.T) {
 	}
 }
 
+// Themes and SEO plugins often describe the same product twice.
+func TestBlocksOfOneProductAreCombined(t *testing.T) {
+	const pageURL = "https://loja.example/p/fone/135891/"
+	block := func(sku, extra, price string) string {
+		return `<script type="application/ld+json">{"@type":"Product","sku":"` + sku + `"` + extra + `,
+			"offers":{"@type":"Offer","price":"` + price + `","priceCurrency":"BRL"}}</script>`
+	}
+	other := block("99999", "", "5.00")
+	o, err := lookupAt(t, pageURL, "", other+block("135891", "", "199.90")+block("135891", "", "249.90"))
+	if err != nil || o.ListPrice.Status != commerce.StatusConflicting || len(o.ListPrice.Candidates) != 2 {
+		t.Errorf("blocks that disagree: %+v %v", o.ListPrice, err)
+	}
+	o, err = lookupAt(t, pageURL, "", other+block("135891", "", "199.90")+block("135891", `,"gtin":"7891234567895"`, "199.90"))
+	if err != nil || o.ListPrice.Status != commerce.StatusVerified || o.VariantID != "gtin:7891234567895" {
+		t.Errorf("blocks that agree: %s %+v %v", o.VariantID, o.ListPrice, err)
+	}
+}
+
 func TestSKUInPath(t *testing.T) {
 	for _, tc := range []struct {
 		sku, path string

@@ -495,8 +495,21 @@ func choose(ps []ldProduct, page *url.URL) (ldProduct, error) {
 			}
 		}
 		switch {
-		case len(found) == 1, len(found) > 1 && allSameSKU(found) && found[0].sku != "":
+		case len(found) == 1:
 			return found[0], nil
+		case len(found) > 1 && allSameSKU(found) && found[0].sku != "":
+			// One product described by several blocks, say by the theme and
+			// by an SEO plugin. Every offer counts, so blocks that disagree
+			// on the price become a conflict.
+			p := found[0]
+			p.offers = nil
+			for _, f := range found {
+				p.offers = append(p.offers, f.offers...)
+				if p.gtin == "" {
+					p.gtin = f.gtin
+				}
+			}
+			return p, nil
 		case len(found) > 1:
 			return ldProduct{}, ErrAmbiguous
 		}
