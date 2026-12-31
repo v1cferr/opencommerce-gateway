@@ -1,0 +1,247 @@
+// Package monitor runs durable price and stock watches. Jobs live in the
+// database, so a restart loses nothing: a job whose worker died is taken
+// again once its lease expires. Alerts fire only on confirmed values
+// (verified or corroborated) and are deduplicated by the store.
+package monitor
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
+)
+
+// Kind is what a watch follows.
+type Kind string
+
+const (
+	// KindPage re-reads one product page through the verifier.
+	KindPage Kind = "page"
+	// KindQuery follows the best confirmed price for a product query.
+	KindQuery Kind = "query"
+)
+
+// AlertKind is what changed.
+type AlertKind string
+
+const (
+	AlertPriceDrop   AlertKind = "price_drop"
+	AlertBelowTarget AlertKind = "below_target"
+	AlertBackInStock AlertKind = "back_in_stock"
+)
+
+var (
+	// ErrNotFound is returned for an unknown watch.
+	ErrNotFound = errors.New("monitor: watch not found")
+	// ErrLimit means there are already as many active watches as allowed.
+	ErrLimit = errors.New("monitor: too many active watches")
+	// ErrBusy means a check did not run, because of a rate limit or a pause
+	// after a provider's failures. The watch is tried again shortly, and it
+	// does not count as a failure.
+	ErrBusy = errors.New("monitor: source is busy")
+	// ErrLeaseLost means the watch changed hands during a check: its lease
+	// expired, or someone stopped it or changed its target price. The
+	// outcome is dropped.
+	ErrLeaseLost = errors.New("monitor: lease lost")
+)
+
+// State is the last confirmed state of a watch. Nil means never confirmed.
+type State struct {
+	OfferID string `json:"offer_id,omitempty"`
+	// Item identifies the product a page showed ("gtin:<GTIN-14>"), when the
+	// page says.
+	Item      string          `json:"item,omitempty"`
+	Price     *commerce.Money `json:"price,omitempty"`
+	Available *bool           `json:"available,omitempty"`
+	// TargetMet is true once below_target was raised, until the price goes
+	// above the target again or the target changes.
+	TargetMet bool `json:"-"`
+}
+
+// Watch is a durable monitoring job.
+type Watch struct {
+	ID          int64           `json:"id"`
+	Kind        Kind            `json:"kind"`
+	Target      string          `json:"target"`
+	TargetPrice *commerce.Money `json:"target_price,omitempty"`
+	Active      bool            `json:"active"`
+	CreatedAt   time.Time       `json:"created_at"`
+
+	BaseInterval    time.Duration `json:"-"`
+	CurrentInterval time.Duration `json:"-"`
+	NextRunAt       time.Time     `json:"next_run_at"`
+	LastRunAt       *time.Time    `json:"last_run_at,omitempty"`
+	LastSuccessAt   *time.Time    `json:"last_success_at,omitempty"`
+	// LastConfirmedAt is the last check that confirmed something about the
+	// offer: a price, or that it is out of stock. A check can succeed
+	// without it.
+	LastConfirmedAt *time.Time `json:"last_confirmed_at,omitempty"`
+	Failures        int        `json:"failures"`
+	LastError       string     `json:"last_error,omitempty"`
+	// LeaseUntil is set on a claimed watch and identifies the claim.
+	LeaseUntil *time.Time `json:"-"`
+
+	Last State `json:"last"`
+}
+
+// Result is what one check confirmed. Price and Available are nil when
+// the source did not confirm them.
+type Result struct {
+	OfferID    string
+	Item       string // see State.Item
+	Price      *commerce.Money
+	Available  *bool
+	ObservedAt time.Time
+}
+
+// confirmed reports whether the check says what a watch is for. Being in
+// stock without a price does not.
+func (r Result) confirmed() bool {
+	return r.Price != nil || r.Available != nil && !*r.Available
+}
+
+// Alert is one finding of a watch.
+type Alert struct {
+	ID            int64           `json:"id"`
+	WatchID       int64           `json:"watch_id"`
+	Kind          AlertKind       `json:"kind"`
+	OfferID       string          `json:"offer_id"`
+	Price         *commerce.Money `json:"price,omitempty"`
+	PreviousPrice *commerce.Money `json:"previous_price,omitempty"`
+	ObservedAt    time.Time       `json:"observed_at"`
+	CreatedAt     time.Time       `json:"created_at"`
+	DedupKey      string          `json:"-"`
+}
+
+// Store keeps watches and alerts.
+type Store interface {
+	// CreateWatch inserts w, or returns the active watch with the same
+	// kind and target. A different target price replaces that watch's own,
+	// makes it due at w.NextRunAt and drops a check in progress. A new
+	// watch beyond limit active ones is refused with ErrLimit; 0 is no limit.
+	CreateWatch(ctx context.Context, w Watch, limit int) (Watch, error)
+	ListWatches(ctx context.Context) ([]Watch, error)
+	// DeactivateWatch stops a watch; its alerts are kept.
+	DeactivateWatch(ctx context.Context, id int64) error
+	// Claim leases up to n active watches due at now, those checked longest
+	// ago first: a deferred watch keeps its place.
+	Claim(ctx context.Context, now time.Time, lease time.Duration, n int) ([]Watch, error)
+	// Complete stores the outcome of a check and its alerts atomically,
+	// and releases the lease. Alerts whose dedup key exists are skipped.
+	// Without the lease that w was claimed with, it stores nothing and
+	// returns ErrLeaseLost.
+	Complete(ctx context.Context, w Watch, alerts []Alert) error
+	// ListAlerts returns alerts newer than afterID, oldest first.
+	ListAlerts(ctx context.Context, afterID int64, limit int) ([]Alert, error)
+}
+
+// Evaluate compares a check with the last confirmed state. It returns the
+// alerts to raise and the new state. Unconfirmed values never raise an
+// alert and never erase what was confirmed before. A price is no news while
+// the offer cannot be bought: price alerts wait until it is back in stock,
+// and compare with the last price it could be bought at.
+func Evaluate(w Watch, r Result) ([]Alert, State) {
+	prev, next := w.Last, w.Last
+	var alerts []Alert
+	add := func(kind AlertKind) {
+		a := Alert{WatchID: w.ID, Kind: kind, OfferID: r.OfferID, Price: r.Price, PreviousPrice: prev.Price, ObservedAt: r.ObservedAt}
+		a.DedupKey = dedupKey(w, kind, r)
+		alerts = append(alerts, a)
+	}
+	available := r.Available
+	if available == nil {
+		available = prev.Available
+	}
+	buyable := available == nil || *available
+	if r.Item != "" {
+		next.Item = r.Item
+	}
+	if r.Price != nil {
+		if prev.Price != nil && buyable {
+			if c, err := r.Price.Cmp(*prev.Price); err == nil && c < 0 {
+				add(AlertPriceDrop)
+			}
+		}
+		if w.TargetPrice != nil {
+			switch c, err := r.Price.Cmp(*w.TargetPrice); {
+			case err != nil:
+			case c > 0:
+				next.TargetMet = false
+			case buyable && !prev.TargetMet:
+				add(AlertBelowTarget)
+				next.TargetMet = true
+			}
+		}
+		if buyable {
+			p := *r.Price
+			next.Price, next.OfferID = &p, r.OfferID
+		}
+	}
+	if r.Available != nil {
+		if *r.Available && prev.Available != nil && !*prev.Available {
+			add(AlertBackInStock)
+		}
+		v := *r.Available
+		next.Available = &v
+	}
+	return alerts, next
+}
+
+// dedupKey names one finding: the same observation of the same offer can
+// alert once per kind, and once per target price, however many times it is
+// checked.
+func dedupKey(w Watch, kind AlertKind, r Result) string {
+	price := "-"
+	if r.Price != nil {
+		price = fmt.Sprint(r.Price.AmountMinor)
+	}
+	key := fmt.Sprintf("%d|%s|%s|%s|%s", w.ID, kind, r.OfferID, price, r.ObservedAt.UTC().Format(time.RFC3339Nano))
+	if kind == AlertBelowTarget && w.TargetPrice != nil {
+		key += fmt.Sprintf("|%d", w.TargetPrice.AmountMinor)
+	}
+	return key
+}
+
+// Schedule bounds.
+const (
+	MaxBackoff = 24 * time.Hour
+	// MaxIntervalFactor caps how far an unchanged watch slows down.
+	MaxIntervalFactor = 8
+)
+
+// Reschedule sets the next run after a check at now. A change resets the
+// interval to the base; no change doubles it up to MaxIntervalFactor times
+// the base; a failure backs off exponentially up to MaxBackoff without
+// touching the interval.
+func Reschedule(w Watch, now time.Time, changed bool, checkErr error) Watch {
+	w.LastRunAt = &now
+	if checkErr != nil {
+		w.Failures++
+		w.LastError = checkErr.Error()
+		backoff := w.BaseInterval << min(w.Failures, 16)
+		if backoff <= 0 || backoff > MaxBackoff {
+			backoff = MaxBackoff
+		}
+		w.NextRunAt = now.Add(backoff)
+		return w
+	}
+	w.Failures, w.LastError = 0, ""
+	w.LastSuccessAt = &now
+	switch {
+	case changed || w.CurrentInterval <= 0:
+		w.CurrentInterval = w.BaseInterval
+	default:
+		w.CurrentInterval = min(w.CurrentInterval*2, w.BaseInterval*MaxIntervalFactor)
+	}
+	w.NextRunAt = now.Add(w.CurrentInterval)
+	return w
+}
+
+// changedState reports whether the confirmed state moved.
+func changedState(a, b State) bool {
+	eqMoney := func(x, y *commerce.Money) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
+	eqBool := func(x, y *bool) bool { return (x == nil) == (y == nil) && (x == nil || *x == *y) }
+	return a.OfferID != b.OfferID || !eqMoney(a.Price, b.Price) || !eqBool(a.Available, b.Available)
+}
