@@ -26,8 +26,8 @@ var (
 	pixBefore = regexp.MustCompile(`(?i)\b(?:no|via|com|pelo)\s+pix\s*(?::|\bpor)\s*$`)
 	// The label belongs to the price after it, or tells what Pix would give:
 	// "R$ 299,90 no Pix: R$ 284,90", "com Pix você ganha 5% de desconto".
-	pixOfNext = regexp.MustCompile(`(?i)^\s*(?::|por\b|[,.]?\s*(?:voc[eê]\s+)?ganh[ae]\b)`)
-	nextPrice = regexp.MustCompile(`(?i)^\s*R\$\s*(\d[\d.\s]*,\s*\d{2})`)
+	pixGives  = regexp.MustCompile(`(?i)^[\s,.]*(?:voc[eê]\s+)?ganh[ae]\s+(?:mais\s+|at[eé]\s+)?(?:\d+\s*%|R\$\s*[\d.,]+)\s*(?:de\s+desconto|off)\b`)
+	nextPrice = regexp.MustCompile(`(?i)^\s*(:|por\b)?\s*R\$\s*(\d[\d.\s]*,\s*\d{2})`)
 	// limit is an amount to spend, as in "frete grátis acima de R$ 199,00".
 	limit = regexp.MustCompile(`(?i)(?:\bacima de|\bcompras? (?:de|a partir de)|\bm[ií]nim[oa](?: de)?|\bfrete[^$]{0,20} a partir de)\s*:?\s*$`)
 	// other is what shops sell next to the product.
@@ -90,22 +90,29 @@ func addVisible(o *commerce.Offer, page []byte, sellerKnown bool) {
 }
 
 // labelledPix reports whether the text after price says that it is the Pix
-// price. A lower price right after the label is the one the label is for.
+// price. A lower price right after the label is the one the label is for, if
+// ":" or "por" says so, or if it is no instalment and has no label of its own.
+// In doubt the price is the Pix one: a buyer must not count on paying it with
+// a card.
 func labelledPix(after string, price commerce.Money) bool {
 	label := pixLabel.FindString(after)
 	if label == "" {
 		return false
 	}
 	rest := after[len(label):]
-	if pixOfNext.MatchString(rest) {
+	if pixGives.MatchString(rest) {
 		return false
 	}
-	if m := nextPrice.FindStringSubmatch(rest); m != nil {
-		if next, ok := parseBRL(m[1]); ok && next.AmountMinor < price.AmountMinor {
-			return false
-		}
+	m := nextPrice.FindStringSubmatch(rest)
+	if m == nil {
+		return true
 	}
-	return true
+	next, ok := parseBRL(m[2])
+	if !ok || next.AmountMinor >= price.AmountMinor {
+		return true
+	}
+	near := next.AmountMinor >= price.AmountMinor*7/10 // a discount, not an instalment
+	return m[1] == "" && (!near || pixLabel.MatchString(rest[len(m[0]):]))
 }
 
 // parseBRL reads "1.389,99", also with spaces between its parts.
