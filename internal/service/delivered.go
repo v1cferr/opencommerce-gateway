@@ -134,6 +134,10 @@ func (s *Service) checkQuery(ctx context.Context, w monitor.Watch) (monitor.Resu
 			break
 		}
 	}
+	if r.Undelivered == nil && out.lead != nil && w.TargetPrice != nil {
+		c, err := out.lead.Cmp(*w.TargetPrice)
+		r.LeadHidden = err == nil && c <= 0
+	}
 	if out.Pick == nil {
 		if r.Undelivered == nil && (len(out.Sources) == 0 || allFailed(out.Sources)) {
 			return monitor.Result{}, sourcesError(out.Sources)

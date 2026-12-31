@@ -580,6 +580,7 @@ func TestWhenTheItemAlertIsOver(t *testing.T) {
 	}{
 		"another offer has a total": {Result{OfferID: "b", Price: brl(35000), Available: yes(), ObservedAt: at}, true},
 		"its shop did not answer":   {Result{OfferID: "b", Price: brl(35000), Available: yes(), ObservedAt: at, LeadUnseen: true}, false},
+		"a cheaper total hides it":  {Result{OfferID: "b", Price: brl(27000), Available: yes(), ObservedAt: at, LeadHidden: true}, false},
 		"nothing was confirmed":     {Result{ObservedAt: at}, false},
 	} {
 		if _, next := Evaluate(w, c.r); next.ItemTargetMet == c.over || (next.ItemOffer == "") != c.over {

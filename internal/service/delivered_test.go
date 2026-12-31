@@ -310,6 +310,49 @@ func TestAStoreThatComesAndGoesAlertsOnce(t *testing.T) {
 	}
 }
 
+// A cheaper total in another shop hides an offer that does not state its
+// delivery. The offer is still there, so it is no news when it shows again. It
+// is after a rise above the target, hidden or not.
+func TestAHiddenOfferIsNotNews(t *testing.T) {
+	s, f := svc()
+	st, clock := monitor.NewMemoryStore(), now
+	s.Monitor, s.Now, s.WatchInterval = st, func() time.Time { return clock }, time.Hour
+	if _, err := s.WatchProduct(context.Background(), WatchInput{Query: "exemplo viper m3", TargetPrice: "299.99", PriceBasis: BasisDelivered, CEP: testCEP}); err != nil {
+		t.Fatal(err)
+	}
+	sched := &monitor.Scheduler{Store: st, Check: s.CheckWatch, Now: s.Now}
+	for i := range 12 {
+		clock = now.Add(time.Duration(i*24) * time.Hour)
+		price, total, want := int64(28000), 31000-int64(i%2)*3500, 1
+		switch i {
+		case 10:
+			price, total = 35000, 31000
+		case 11:
+			total, want = 31000, 2
+		}
+		f.res.Offers = nil
+		for _, o := range []commerce.Offer{
+			mouse("a.example", "Mouse Exemplo Viper M3", price), mouse("c.example", "Mouse Exemplo Viper M3", 36000),
+			ship(mouse("b.example", "Mouse Exemplo Viper M3", total-1000), "13560000", 1000, commerce.StatusVerified),
+		} {
+			o.ObservedAt, o.Evidence[0].RetrievedAt = clock, clock
+			f.res.Offers = append(f.res.Offers, o)
+		}
+		if _, err := sched.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, a := range st.Alerts() {
+			if a.Kind == monitor.AlertItemBelowTarget {
+				n++
+			}
+		}
+		if n != want {
+			t.Fatalf("day %d: %d alerts", i, n)
+		}
+	}
+}
+
 func TestDeliveryTextIsCleaned(t *testing.T) {
 	o := ship(mouse("a.example", "Mouse Exemplo Viper M3", 27000), "13560000", 0, commerce.StatusVerified)
 	o.Shipping[0].Service = "Sedex\u202e\a" + strings.Repeat("x", 5000)

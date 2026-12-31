@@ -122,6 +122,9 @@ type Result struct {
 	// a source failed. What is dearer than it is not news: it may still be
 	// there. LeadUnseen is the same for the last Undelivered.
 	Unseen, LeadUnseen bool
+	// LeadHidden: Undelivered is nil only because something cheaper was
+	// confirmed. An item within the target still lacks its delivery.
+	LeadHidden bool
 }
 
 // Lead is an offer whose item price is confirmed and whose total is not.
@@ -257,7 +260,7 @@ func Evaluate(w Watch, r Result) ([]Alert, State) {
 		default:
 			next.ItemOffer = l.OfferID
 		}
-	} else if r.Price != nil && !r.LeadUnseen {
+	} else if r.Price != nil && !r.LeadUnseen && !r.LeadHidden {
 		// A price was confirmed, and no item within the target lacks its
 		// delivery any more. The next one that does is news again.
 		next.ItemTargetMet, next.ItemOffer = false, ""

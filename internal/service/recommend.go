@@ -127,6 +127,9 @@ type RecommendOutput struct {
 
 	// seen has every offer that was looked at, listed or not.
 	seen map[string]bool
+	// lead is the lowest price of an offer that only lacks its delivery cost,
+	// listed or not.
+	lead *commerce.Money
 }
 
 // RecommendProducts searches every configured provider and recommends the
@@ -202,7 +205,6 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 	}
 	groups := map[string][]cand{}
 	var order []string
-	undelivered := false
 	for _, o := range res.Offers {
 		out.seen[o.ID] = true
 		match := relevanceMatch
@@ -281,7 +283,9 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 				if c.EstimatedTotal != nil {
 					c.Reason = "the delivery cost to this CEP is an estimate, not the shop's"
 				}
-				undelivered = true
+				if out.lead == nil || p.AmountMinor < out.lead.AmountMinor {
+					out.lead = &p
+				}
 				check(c)
 				continue
 			}
@@ -411,7 +415,7 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 	case out.Pick == nil:
 		out.Caveats = append(out.Caveats, CaveatNoConfirmed)
 	}
-	if undelivered {
+	if out.lead != nil {
 		out.Caveats = append(out.Caveats, CaveatNoDelivery)
 	}
 	if out.OtherProducts > 0 {
