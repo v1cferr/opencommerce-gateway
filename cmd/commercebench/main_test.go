@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"log/slog"
 	"net/url"
@@ -18,7 +19,10 @@ import (
 	"github.com/v1cferr/opencommerce-gateway/internal/provider/jsonld"
 )
 
-const referenceCase = "../../" + defaultCase
+const (
+	casesDir      = "../../" + defaultCases
+	referenceCase = casesDir + "/OCB-BR-HW-001.yaml"
+)
 
 func command(t *testing.T, args ...string) (string, error) {
 	t.Helper()
@@ -28,7 +32,7 @@ func command(t *testing.T, args ...string) (string, error) {
 }
 
 func TestDeterministicRun(t *testing.T) {
-	out, err := command(t, "run", "-case", referenceCase)
+	out, err := command(t, "run", "-cases", casesDir, "-case", "OCB-BR-HW-001")
 	if err != nil || strings.Contains(out, "FAIL") || !strings.Contains(out, "(paid: 0)") {
 		t.Errorf("%v\n%s", err, out)
 	}
@@ -44,7 +48,7 @@ func TestLiveIsNeverAnAccident(t *testing.T) {
 		{"-mode", "live", "-dir", dir, "-stores", "www.loja.example", "-max-requests", "5", "-gap", "1s"},
 		{"-mode", "other", "-dir", dir},
 	} {
-		if _, err := command(t, append([]string{"run", "-case", referenceCase}, args...)...); err == nil {
+		if _, err := command(t, append([]string{"run", "-cases", casesDir, "-case", "OCB-BR-HW-001"}, args...)...); err == nil {
 			t.Errorf("%v ran", args)
 		}
 	}
@@ -84,7 +88,7 @@ func TestReplayAndReview(t *testing.T) {
 	if err := save(dir, "truth.json", truth); err != nil {
 		t.Fatal(err)
 	}
-	out, err := command(t, "run", "-case", referenceCase, "-mode", "replay", "-dir", dir)
+	out, err := command(t, "run", "-cases", casesDir, "-case", "OCB-BR-HW-001", "-mode", "replay", "-dir", dir)
 	u, _ := url.Parse(c.Given[0])
 	if err != nil || !strings.Contains(out, "1. Mouse Gamer Razer") || !strings.Contains(out, u.Host) || !strings.Contains(out, "P@1 1.00") {
 		t.Fatalf("%v\n%s", err, out)
@@ -102,5 +106,122 @@ func TestReplayAndReview(t *testing.T) {
 		if i, err := os.Stat(filepath.Join(dir, f)); err != nil || i.Mode().Perm() != 0o600 {
 			t.Errorf("%s: %v %v", f, i, err)
 		}
+	}
+}
+
+func TestList(t *testing.T) {
+	out, err := command(t, "list", "-cases", casesDir)
+	if err != nil || !strings.Contains(out, "OCB-BR-HW-001 ") || !strings.Contains(out, "OCB-BR-GROCERY-008 ") {
+		t.Errorf("%v\n%s", err, out)
+	}
+	out, err = command(t, "list", "-cases", casesDir, "-status", "ready", "-domain", "goods", "-category", "peripherals")
+	if err != nil || strings.Count(out, "OCB-BR-") != 1 {
+		t.Errorf("%v\n%s", err, out)
+	}
+	if out, err = command(t, "list", "-cases", casesDir, "-category", "nothing"); err == nil {
+		t.Errorf("an empty list looks like an answer: %s", out)
+	}
+}
+
+// Without a choice every ready case runs, and a known failure is told without
+// stopping the run.
+func TestRunManyCases(t *testing.T) {
+	dir := t.TempDir()
+	out, err := command(t, "run", "-cases", casesDir, "-dir", dir)
+	if err != nil || !strings.Contains(out, "OCB-BR-HW-001") || !strings.Contains(out, "known to fail") {
+		t.Errorf("%v\n%s", err, out)
+	}
+	for _, id := range []string{"OCB-BR-HW-001", "OCB-BR-HW-007"} {
+		if _, err := os.Stat(filepath.Join(dir, id, "result-deterministic.json")); err != nil {
+			t.Error(err)
+		}
+	}
+	if _, err := command(t, "run", "-cases", casesDir, "-case", "OCB-BR-HW-002"); err == nil {
+		t.Error("a backlog case ran")
+	}
+	if _, err := command(t, "run", "-cases", casesDir, "-split", "validation", "-mode", "replay", "-dir", dir, "-case", "OCB-BR-HW-001"); err == nil {
+		t.Error("a case of another split ran")
+	}
+}
+
+func TestHeldOutIsUsedOnPurposeAndOnRecord(t *testing.T) {
+	top := t.TempDir()
+	cases := filepath.Join(top, "cases")
+	if err := os.Mkdir(cases, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(referenceCase)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b = bytes.Replace(b, []byte("split: development"), []byte("split: held_out"), 1)
+	if err := os.WriteFile(filepath.Join(cases, "OCB-BR-HW-001.yaml"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := command(t, "run", "-cases", cases); err == nil {
+		t.Error("a held-out case ran without being asked for")
+	}
+	if _, err := command(t, "run", "-cases", cases, "-split", "held_out"); err == nil {
+		t.Error("a held-out case ran without a reason")
+	}
+	dir := t.TempDir()
+	out, err := command(t, "run", "-cases", cases, "-split", "held_out", "-reason", "release 0.1", "-dir", dir)
+	if err != nil || strings.Contains(out, "279 + 15") || !strings.Contains(out, "scenario days") {
+		t.Errorf("%v\n%s", err, out)
+	}
+	kept, err := os.ReadFile(filepath.Join(dir, "result-deterministic.json"))
+	if err != nil || bytes.Contains(kept, []byte("279 + 15")) {
+		t.Errorf("the kept result has the details: %v", err)
+	}
+	log, err := os.ReadFile(filepath.Join(top, "held-out-log.jsonl"))
+	if err != nil || !bytes.Contains(log, []byte("release 0.1")) || bytes.Count(log, []byte("\n")) != 1 {
+		t.Errorf("%v\n%s", err, log)
+	}
+}
+
+// The same case by hand and by the gateway, side by side.
+func TestRecordCompareReport(t *testing.T) {
+	dir := t.TempDir()
+	args := []string{"record", "-cases", casesDir, "-case", "OCB-BR-HW-001", "-strategy", "G", "-dir", dir}
+	if out, err := command(t, args...); err != nil || !strings.Contains(out, "answers-G.yaml") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	path := filepath.Join(dir, "answers-G.yaml")
+	if _, err := command(t, args...); err == nil {
+		t.Error("an empty sheet became a result")
+	}
+	filled := "case: OCB-BR-HW-001\nstrategy: G\nsystem: somebody\nhuman_minutes: 20\noffers:\n  - {url: 'https://loja.example/p', item_price: '400.00', shipping: '10.00'}\n"
+	if err := os.WriteFile(path, []byte(filled), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := command(t, args...); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if _, err := command(t, "run", "-cases", casesDir, "-case", "OCB-BR-HW-001", "-dir", dir); err != nil {
+		t.Fatal(err)
+	}
+	g, a := filepath.Join(dir, "result-G.json"), filepath.Join(dir, "result-deterministic.json")
+	if out, err := command(t, "record", "-result", a, "-human-minutes", "3", "-interventions", "1"); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	out, err := command(t, "compare", g, a)
+	if err != nil || !strings.Contains(out, "Minutes of a person saved: 17") || strings.Contains(out, "Money saved") {
+		t.Errorf("%v\n%s", err, out)
+	}
+	out, err = command(t, "report", "-cases", casesDir, "-dir", dir)
+	if err != nil || !strings.Contains(out, "# OCB-BR-HW-001") || !strings.Contains(out, "a person searching") || !strings.Contains(out, "not judged by a person") {
+		t.Errorf("%v\n%s", err, out)
+	}
+}
+
+func TestCompareFailsWhenSomethingWasLost(t *testing.T) {
+	dir := t.TempDir()
+	old, fresh := bench.Result{Case: "A", Verdicts: []bench.Verdict{{Scenario: "s", Step: 1, Pass: true}}}, bench.Result{Case: "A", Verdicts: []bench.Verdict{{Scenario: "s", Step: 1}}}
+	if err := errors.Join(save(dir, "old.json", old), save(dir, "new.json", fresh)); err != nil {
+		t.Fatal(err)
+	}
+	out, err := command(t, "compare", filepath.Join(dir, "old.json"), filepath.Join(dir, "new.json"))
+	if err == nil || !strings.Contains(out, "Fails now: s, day 1") {
+		t.Errorf("%v\n%s", err, out)
 	}
 }
