@@ -52,13 +52,24 @@ func CanonicalURL(raw string) string {
 
 // identity is who sells what. Offers merge only when it is certain: the
 // same merchant domain and either the same valid GTIN, or the same page and
-// the same provider-assigned variant. A missed merge costs one duplicate
-// row; a wrong merge would fabricate corroboration.
+// the same provider-assigned variant; Merge then keeps sellers apart. A
+// missed merge costs one duplicate row; a wrong merge would fabricate
+// corroboration.
 func identity(o commerce.Offer) string {
 	if g, ok := variantGTIN(o); ok {
 		return o.Merchant.Domain + "|gtin:" + g
 	}
 	return o.Merchant.Domain + "|url:" + CanonicalURL(o.URL) + "|" + o.VariantID
+}
+
+// seller returns the normalized name of who sells on the merchant's site, or
+// "" when no source names one: providers repeat the domain in that case.
+func seller(o commerce.Offer) string {
+	name := strings.ToLower(strings.Join(strings.Fields(o.Merchant.Name), " "))
+	if name == strings.ToLower(o.Merchant.Domain) {
+		return ""
+	}
+	return name
 }
 
 // --- freshness ---
@@ -76,7 +87,8 @@ var DefaultTTL = TTL{Price: 24 * time.Hour, Stock: 6 * time.Hour, Shipping: 24 *
 
 // Freshen downgrades verified, corroborated and inferred values observed
 // longer ago than ttl to stale. Values are kept, so a client can still show
-// "R$ 349,90 as of 3 days ago"; only the claim of currency is withdrawn.
+// "R$ 349,90 as of 3 days ago"; only the claim of currency is withdrawn. An
+// old conflict has no single value to keep, so it becomes unknown.
 func Freshen(o commerce.Offer, now time.Time, ttl TTL) commerce.Offer {
 	age := now.Sub(o.ObservedAt)
 	if age > ttl.Price {
@@ -102,6 +114,8 @@ func staled[T any](f commerce.Field[T]) commerce.Field[T] {
 	switch f.Status {
 	case commerce.StatusVerified, commerce.StatusCorroborated, commerce.StatusInferred:
 		f.Status = commerce.StatusStale
+	case commerce.StatusConflicting:
+		return commerce.Unknown[T]()
 	}
 	return f
 }
@@ -111,11 +125,39 @@ func staled[T any](f commerce.Field[T]) commerce.Field[T] {
 // Merge groups offers by identity and merges each group into one offer.
 // Order follows each group's first appearance. Single offers pass through
 // unchanged.
+//
+// On a marketplace one domain carries several sellers, each with its own
+// price. Offers of different named sellers never merge. An offer that names
+// no seller joins the only named one; with several to choose from, it stays
+// on its own.
 func Merge(offers []commerce.Offer) []commerce.Offer {
+	named := map[string]map[string]bool{}
+	for _, o := range offers {
+		if s := seller(o); s != "" {
+			k := identity(o)
+			if named[k] == nil {
+				named[k] = map[string]bool{}
+			}
+			named[k][s] = true
+		}
+	}
+	key := func(o commerce.Offer) string {
+		k, s := identity(o), seller(o)
+		if s == "" && len(named[k]) == 1 {
+			for only := range named[k] {
+				s = only
+			}
+		}
+		if s == "" {
+			return k
+		}
+		return k + "|seller:" + s
+	}
+
 	var order []string
 	groups := map[string][]commerce.Offer{}
 	for _, o := range offers {
-		k := identity(o)
+		k := key(o)
 		if _, seen := groups[k]; !seen {
 			order = append(order, k)
 		}
@@ -142,6 +184,9 @@ func mergeGroup(key string, members []commerce.Offer) commerce.Offer {
 		Merchant:      members[0].Merchant,
 		URL:           members[0].URL,
 	}
+	if i := slices.IndexFunc(members, func(o commerce.Offer) bool { return seller(o) != "" }); i >= 0 {
+		out.Merchant = members[i].Merchant
+	}
 	// Evidence IDs are only unique per offer, so they are re-keyed.
 	remap := make([]map[string]string, len(members))
 	providerOf := map[string]string{}
@@ -161,18 +206,34 @@ func mergeGroup(key string, members []commerce.Offer) commerce.Offer {
 			out.VariantID = "gtin:" + g
 		}
 	}
-	out.ListPrice = mergeField(collect(members, func(o commerce.Offer) commerce.Field[commerce.Money] { return o.ListPrice }), remap, providerOf)
-	out.PixPrice = mergeField(collect(members, func(o commerce.Offer) commerce.Field[commerce.Money] { return o.PixPrice }), remap, providerOf)
-	out.Installments = mergeField(collect(members, func(o commerce.Offer) commerce.Field[commerce.InstallmentPlan] { return o.Installments }), remap, providerOf)
-	out.Stock = mergeField(collect(members, func(o commerce.Offer) commerce.Field[commerce.StockState] { return o.Stock }), remap, providerOf)
+	// used marks the members behind a current value.
+	used := make([]bool, len(members))
+	out.ListPrice = mergeField(collect(members, func(o commerce.Offer) commerce.Field[commerce.Money] { return o.ListPrice }), remap, providerOf, used)
+	out.PixPrice = mergeField(collect(members, func(o commerce.Offer) commerce.Field[commerce.Money] { return o.PixPrice }), remap, providerOf, used)
+	out.Installments = mergeField(collect(members, func(o commerce.Offer) commerce.Field[commerce.InstallmentPlan] { return o.Installments }), remap, providerOf, used)
+	out.Stock = mergeField(collect(members, func(o commerce.Offer) commerce.Field[commerce.StockState] { return o.Stock }), remap, providerOf, used)
 	for i, m := range members {
 		for _, q := range m.Shipping {
+			used[i] = used[i] || current(q.Cost.Status) || current(q.DeliveryDays.Status)
 			q.Cost = remapField(q.Cost, remap[i])
 			q.DeliveryDays = remapField(q.DeliveryDays, remap[i])
 			out.Shipping = append(out.Shipping, q)
 		}
 	}
+	// The offer is as old as the oldest observation behind a current value,
+	// so a later Freshen cannot take an old stock for a new one. Values that
+	// are already stale do not make the current ones look older.
+	for i, m := range members {
+		if used[i] && m.ObservedAt.Before(out.ObservedAt) {
+			out.ObservedAt = m.ObservedAt
+		}
+	}
 	return out
+}
+
+// current reports whether a value with this status can still go stale.
+func current(s commerce.Status) bool {
+	return s != commerce.StatusStale && s != commerce.StatusUnknown
 }
 
 func collect[T any](members []commerce.Offer, get func(commerce.Offer) commerce.Field[T]) []commerce.Field[T] {
@@ -195,6 +256,7 @@ func tier(s commerce.Status) int {
 }
 
 type claim[T comparable] struct {
+	member   int
 	tier     int
 	value    T
 	evidence []string
@@ -204,17 +266,18 @@ type claim[T comparable] struct {
 // tier count: a fresh price is not "in conflict" with last week's price.
 // Agreement between two or more providers is corroborated; disagreement is
 // conflicting with every candidate kept; nothing is averaged or picked.
-func mergeField[T comparable](fs []commerce.Field[T], remap []map[string]string, providerOf map[string]string) commerce.Field[T] {
+// Members whose claim is behind a current result are marked in used.
+func mergeField[T comparable](fs []commerce.Field[T], remap []map[string]string, providerOf map[string]string, used []bool) commerce.Field[T] {
 	var claims []claim[T]
 	for i, f := range fs {
 		switch {
 		case f.Status == commerce.StatusUnknown:
 		case f.Status == commerce.StatusConflicting:
 			for _, c := range f.Candidates {
-				claims = append(claims, claim[T]{2, c.Value, mapIDs(c.Evidence, remap[i])})
+				claims = append(claims, claim[T]{i, 2, c.Value, mapIDs(c.Evidence, remap[i])})
 			}
 		case f.Value != nil:
-			claims = append(claims, claim[T]{tier(f.Status), *f.Value, mapIDs(f.Evidence, remap[i])})
+			claims = append(claims, claim[T]{i, tier(f.Status), *f.Value, mapIDs(f.Evidence, remap[i])})
 		}
 	}
 	if len(claims) == 0 {
@@ -230,6 +293,7 @@ func mergeField[T comparable](fs []commerce.Field[T], remap []map[string]string,
 		if c.tier != best {
 			continue
 		}
+		used[c.member] = used[c.member] || best > 0
 		if _, seen := byValue[c.value]; !seen {
 			values = append(values, c.value)
 		}

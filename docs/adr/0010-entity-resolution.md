@@ -15,6 +15,9 @@ user's hard constraints without promoting weak data.
   valid GTIN (normalized to 14 digits), or the same page and the same
   provider variant. MPN and title similarity are not used yet: a wrong
   merge fabricates corroboration, a missed merge only duplicates a row.
+- **Marketplace sellers stay apart:** offers that name different sellers on
+  one domain never merge. An offer that names no seller joins the only
+  named one, and stays on its own when there are several.
 - **Per-field merge by tier:** only the most current claims count
   (verified, corroborated and conflicting first, then inferred, then
   stale). Agreement between two or more providers is `corroborated`;
@@ -22,7 +25,9 @@ user's hard constraints without promoting weak data.
   Nothing is averaged, and no candidate is picked.
 - **Freshness by kind:** price, Pix and installments go stale after 24h,
   stock after 6h, shipping after 24h. Values are kept and marked stale
-  instead of being deleted.
+  instead of being deleted. An expired conflict has no single value to keep,
+  so it becomes unknown. A merged offer is as old as the oldest observation
+  behind one of its current values.
 - **Constraints have three outcomes:** `match` needs verified or
   corroborated data, or a conflict whose candidates all satisfy the
   constraint. Unknown, inferred or stale data gives `unverified`, never
