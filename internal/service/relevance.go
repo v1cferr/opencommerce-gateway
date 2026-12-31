@@ -1,6 +1,7 @@
 package service
 
 import (
+	"math/big"
 	"regexp"
 	"slices"
 	"strconv"
@@ -279,7 +280,7 @@ var ordinal = regexp.MustCompile(`(\d)[ªº°]`)
 
 // spellings are ways to write the same thing, made equal in queries and
 // titles: "sem fio" as one word, so that a mouse "com fio" is not one, "50\""
-// and "50 polegadas", "375L" and "375 litros", "12.000" and "12000".
+// and "50 polegadas", "375L" and "375 litros".
 var spellings = []struct {
 	re *regexp.Regexp
 	to string
@@ -290,7 +291,6 @@ var spellings = []struct {
 	{regexp.MustCompile(`(\d)(?: ?["”]| ?''| ?pol(?:egadas?)?\b)`), "$1 polegada "},
 	{regexp.MustCompile(`(\d) ?(?:litros?|lts?|l)\b`), "$1 l "},
 	{regexp.MustCompile(`(\d) ?(?:metros?|mts?|m)\b`), "$1 m "},
-	{regexp.MustCompile(`\b(\d{1,3})\.(\d{3})(\D|$)`), "$1$2$3"},
 	// A decimal stays one word: an iPad 10.2 is not an iPad 10.
 	{regexp.MustCompile(`(\d)[.,](\d)`), "${1}d$2"},
 	{regexp.MustCompile(`\bmouse pads?\b`), "mousepad"},
@@ -300,10 +300,63 @@ var spellings = []struct {
 	{regexp.MustCompile(`([a-z0-9])\+([^a-z0-9]|$)`), "$1 plus $2"},
 }
 
+// thousands is how "12.000" is made "12000".
+var thousands = regexp.MustCompile(`\b(\d{1,3})\.(\d{3})(\D|$)`)
+
+// sizes are amounts that one title writes in one unit and another in the next:
+// 4TB and 4000GB. What follows tells a speed from a size.
+var (
+	sizes  = regexp.MustCompile(`\b(\d+(?:[.,]\d+)?) ?(tb|gb|mb|kg|quilos?|kilos?|gramas?|g|ml|litros?|lts?|l)\b(/s)?`)
+	scales = [][]string{{"mb", "gb", "tb"}, {"g", "kg"}, {"ml", "l"}}
+)
+
+// sameSize writes a size in the largest unit that leaves one or more of it.
+// Storage is counted in thousands on the box and in 1024 by computers.
+func sameSize(s string) string {
+	m := sizes.FindStringSubmatch(s)
+	n, ok := new(big.Rat).SetString(strings.Replace(m[1], ",", ".", 1))
+	if !ok || m[3] != "" {
+		return s
+	}
+	unit := m[2]
+	switch {
+	case strings.HasPrefix(unit, "l"):
+		unit = "l"
+	case strings.HasPrefix(unit, "gr"):
+		unit = "g"
+	case strings.HasPrefix(unit, "q"), strings.HasPrefix(unit, "ki"):
+		unit = "kg"
+	}
+	was, thousand, one := m[2], big.NewRat(1000, 1), big.NewRat(1, 1)
+	for _, scale := range scales {
+		at := slices.Index(scale, unit)
+		if at < 0 {
+			continue
+		}
+		for ; at+1 < len(scale) && n.Cmp(thousand) >= 0; at++ {
+			by := thousand
+			if binary := big.NewRat(1024, 1); scale[0] == "mb" && new(big.Rat).Quo(n, binary).IsInt() {
+				by = binary
+			}
+			n.Quo(n, by)
+		}
+		for ; at > 0 && n.Cmp(one) < 0; at-- {
+			n.Mul(n, thousand)
+		}
+		unit = scale[at]
+	}
+	if unit == was {
+		return s // also the 5G of a phone
+	}
+	v := n.FloatString(6)
+	return strings.TrimRight(strings.TrimRight(v, "0"), ".") + " " + unit
+}
+
 // words splits s into lowercase words without accents. The plural "s" is
 // dropped only from words without digits: a T480s is not a T480.
 func words(s string) []string {
 	s = ordinal.ReplaceAllString(fold(s), "$1 ")
+	s = sizes.ReplaceAllStringFunc(thousands.ReplaceAllString(s, "$1$2$3"), sameSize)
 	for _, x := range spellings {
 		s = x.re.ReplaceAllString(s, x.to)
 	}

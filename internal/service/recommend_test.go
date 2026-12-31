@@ -216,6 +216,27 @@ func TestTitleRelevance(t *testing.T) {
 		{"air fryer até 12 litros", "Air Fryer Mondial 5 Litros", relevanceOther},
 		{"air fryer até 12 litros", "Air Fryer Mondial 12 Litros", relevanceMatch},
 		{"melhor", "O melhor produto", relevanceMatch},
+		// One size in other units is the same size.
+		{"hd externo 4tb", "HD Externo Seagate 4000GB", relevanceMatch},
+		{"hd externo 4000 gb", "HD Externo Seagate 4 TB", relevanceMatch},
+		{"hd externo 4tb", "HD Externo Seagate 4.096 GB", relevanceMatch},
+		{"hd externo 4tb", "HD Externo Seagate 4500GB", relevanceOther},
+		{"hd externo 4tb", "HD Externo Seagate 400GB", relevanceOther},
+		{"ssd 500gb", "SSD Aurora 0,5TB", relevanceMatch},
+		{"ssd 512gb", "SSD Aurora 0,5TB", relevanceOther},
+		{"memoria 16gb", "Memória Aurora 16384 MB", relevanceMatch},
+		{"arroz 5kg", "Arroz Aurora 5000 g", relevanceMatch},
+		{"arroz 1,5 kg", "Arroz Aurora 1500g", relevanceMatch},
+		{"refrigerante 1,5 l", "Refrigerante Aurora 1500ml", relevanceMatch},
+		{"refrigerante 1.5 litros", "Refrigerante Aurora 1.500 ml", relevanceMatch},
+		{"leite 1l", "Leite Aurora 1000ml", relevanceMatch},
+		{"leite 1l", "Leite Aurora 200ml", relevanceOther},
+		{"cafe 500g", "Café Aurora 0,5 kg", relevanceMatch},
+		{"ssd 1gb", "SSD Aurora 480 GB 1000MB/s", relevanceOther}, // a speed
+		{"cafe 500g", "Café Aurora 500 gramas", relevanceMatch},
+		{"arroz 5 quilos", "Arroz Aurora 5kg", relevanceMatch},
+		{"caixa d'agua 1000 l", "Caixa d'Água Aurora 1000 litros", relevanceMatch},
+		{"iphone 5g", "iPhone 5G 0g", relevanceMatch},
 		{"!!!", "Produto", relevanceUnknown},
 	} {
 		title := commerce.Known(commerce.StatusVerified, tc.title, "e1")
