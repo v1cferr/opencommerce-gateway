@@ -192,3 +192,22 @@ func TestOverlappingRecordings(t *testing.T) {
 		t.Errorf("latest = %s %v", got.ObservedAt, err)
 	}
 }
+
+// A provider may state a new value without a new time. The last one said wins.
+func TestChangeWithTheSameObservationTime(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	id := fmt.Sprintf("sametime:%d", time.Now().UnixNano())
+	at := time.Now().UTC().Truncate(time.Microsecond)
+	t.Cleanup(func() {
+		_, _ = s.pool.Exec(ctx, `DELETE FROM commerce.offer_observations WHERE offer_id = $1`, id)
+	})
+	for _, minor := range []int64{10000, 20000, 10000} {
+		if err := s.RecordOffers(ctx, []commerce.Offer{observed(id, at, minor, commerce.StockInStock)}); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := s.LatestOffer(ctx, id); err != nil || got.PixPrice.Value.AmountMinor != minor {
+			t.Fatalf("latest = %+v %v, want %d", got.PixPrice.Value, err, minor)
+		}
+	}
+}

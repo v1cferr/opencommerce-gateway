@@ -41,9 +41,10 @@ INSERT INTO commerce.offer_observations
     (offer_id, observed_at, merchant_domain, url, list_price_minor, pix_price_minor, currency, stock, substance, document)
 SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
 WHERE NOT EXISTS (SELECT 1 FROM latest WHERE latest.substance = $9)
-  AND NOT EXISTS ( -- the same observation, delivered again
-    SELECT 1 FROM commerce.offer_observations
-    WHERE offer_id = $1 AND observed_at = $2 AND substance = $9)`
+  AND NOT EXISTS ( -- an outdated observation, delivered again
+    SELECT 1 FROM commerce.offer_observations o, latest
+    WHERE o.offer_id = $1 AND o.observed_at = $2 AND o.substance = $9
+      AND latest.observed_at > $2)`
 
 // lockOffer makes concurrent recordings of one offer take turns, so each
 // sees the row the other wrote. The batch is one transaction: the lock is

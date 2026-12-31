@@ -19,10 +19,15 @@ deterministic rules, named `confirmed_price_v1`:
    (Pix or list) and its stock (`in_stock` or `limited`) are both
    `verified` or `corroborated`. With a budget or GTIN, it must also
    satisfy every constraint for certain.
-   Without a GTIN, its title must have every word of the query, except
-   filler such as "melhor", with no accessory word before them: "Capa para
-   iPhone 15" is not an iPhone 15. An offer without a title is only to
-   check.
+   A budget is compared with the list price, because the Pix price needs a
+   payment method the person may not use.
+   An offer that does not state the requested GTIN is matched by title:
+   - it must have every word of the query, except filler such as "melhor";
+   - no accessory word may come before them: "Capa para iPhone 15" is not
+     an iPhone 15;
+   - no version word may follow the model: a Galaxy S24 FE is not a Galaxy
+     S24;
+   - an offer without a title is only to check.
 2. **Grouping.** Offers of the same item, the same GTIN, form one choice.
    The choice is represented by its cheapest merchant and reports how many
    other merchants confirm it and the next price. Offers without a GTIN

@@ -94,6 +94,19 @@ func TestRecommendNeverPicksAnAccessory(t *testing.T) {
 	if out.Pick == nil || out.Pick.Offer.Merchant.Domain != "case.example" || slices.Contains(out.Caveats, CaveatRelevance) {
 		t.Errorf("by GTIN: pick = %+v, caveats = %v", out.Pick, out.Caveats)
 	}
+	// Offers without a GTIN may still be the item, if their title says so.
+	noGTIN := cover
+	noGTIN.VariantID, noGTIN.ID, noGTIN.Merchant.Domain = "lomadee:9", "lomadee:9", "case2.example"
+	s, _ = svc(noGTIN, phone)
+	out, _ = s.RecommendProducts(context.Background(), RecommendInput{Query: "iphone 15", GTIN: "7891234567888"})
+	if out.OtherProducts != 1 || len(out.ToCheck) != 1 || out.ToCheck[0].Offer.Merchant.Domain != "phone.example" {
+		t.Errorf("without GTIN: other_products = %d, to_check = %+v", out.OtherProducts, out.ToCheck)
+	}
+	// A price in the text is not a limit, and the answer says so.
+	out, _ = s.RecommendProducts(context.Background(), RecommendInput{Query: "iphone 15 até 3000 reais"})
+	if out.Pick == nil || !slices.Contains(out.Caveats, CaveatQueryPrice) {
+		t.Errorf("price in the query: pick = %+v, caveats = %v", out.Pick, out.Caveats)
+	}
 }
 
 func TestTitleRelevance(t *testing.T) {
@@ -113,7 +126,31 @@ func TestTitleRelevance(t *testing.T) {
 		{"fones de ouvido", "Fone de Ouvido Bluetooth", relevanceMatch},
 		{"iphone 15 128gb", "iPhone 15 (128 GB)", relevanceMatch},
 		{"iphone 15 128 gb", "iPhone 15 128GB", relevanceMatch},
-		{"iphone 15", "iPhone 13 com 15% de desconto", relevanceMatch}, // words, not meaning: see the caveat
+		{"iphone 15", "iPhone 13 com 15% de desconto", relevanceOther},
+		{"jbl go 4", "Caixa JBL Go 3 Bluetooth 4 W", relevanceOther},
+		{"jbl go 4", "Caixa de Som JBL Go 4 Azul", relevanceMatch},
+		{"playstation 5", "Console PlayStation 5 Slim", relevanceMatch},
+		{"playstation 5", "Jogo EA Sports FC 25 - PlayStation 5", relevanceOther},
+		{"nintendo switch", "Console Nintendo Switch Lite", relevanceOther},
+		{"nintendo switch lite", "Console Nintendo Switch Lite", relevanceMatch},
+		{"galaxy s24", "Samsung Galaxy S24 5G 256GB", relevanceMatch},
+		{"galaxy s24", "Samsung Galaxy S24 FE", relevanceOther},
+		{"galaxy s24", "Samsung Galaxy S24 5G Ultra", relevanceOther},
+		{"galaxy s24", "Samsung Galaxy S24+ 256GB", relevanceOther},
+		{"galaxy s24+", "Samsung Galaxy S24 Plus 256GB", relevanceMatch},
+		{"macbook", "Apple MacBook Pro 14", relevanceMatch},
+		{"thinkpad t480", "ThinkPad T480 i5 Windows 11 Pro", relevanceMatch},
+		{"notebook dell", "Memória RAM 8GB Notebook Dell", relevanceOther},
+		{"air fryer", "Forro Papel Air Fryer 100 un", relevanceOther},
+		{"air fryer 12 litros", "Air Fryer Mondial 12 Litros", relevanceMatch},
+		{"tv 55", "Smart TV Samsung 55 polegadas", relevanceMatch},
+		{"notebook até 3000 reais", "Notebook Dell Inspiron", relevanceMatch},
+		{"notebook até R$ 3.000,00", "Notebook Dell Inspiron", relevanceMatch},
+		{"notebook ate 3000", "Notebook Dell Inspiron", relevanceMatch},
+		{"quero comprar um iphone 15", "Apple iPhone 15 128GB", relevanceMatch},
+		{"iphone 15 novo", "Apple iPhone 15 128GB", relevanceMatch},
+		{"iphone 15 novo", "Apple iPhone 15 128GB Seminovo", relevanceOther},
+		{"iphone 15 usado", "Apple iPhone 15 128GB", relevanceOther},
 		{"melhor", "O melhor produto", relevanceMatch},
 		{"!!!", "Produto", relevanceUnknown},
 	} {
