@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"net/url"
 	"strings"
 	"sync/atomic"
@@ -274,7 +275,7 @@ func TestInconclusiveTrialIsReleased(t *testing.T) {
 
 // The search text is never logged, and clients never see internal details.
 func TestProviderErrorsLeakNothing(t *testing.T) {
-	cause := &url.Error{Op: "Get", URL: "https://api.example/products?search=teste+sigiloso", Err: errors.New("lookup api.example on 10.1.2.3:53")}
+	cause := &url.Error{Op: "Get", URL: "https://api.example/products?search=teste+sigiloso", Err: &net.DNSError{Err: "no such host", Name: "api.example", Server: "10.1.2.3:53"}}
 	var logs strings.Builder
 	reg := provider.NewRegistry()
 	if err := reg.Register(&fake{id: "down", fn: fails(errors.Join(provider.ErrUnavailable, cause))}); err != nil {
@@ -287,5 +288,9 @@ func TestProviderErrorsLeakNothing(t *testing.T) {
 	}
 	if got := logs.String(); strings.Contains(got, "sigiloso") || !strings.Contains(got, "10.1.2.3") {
 		t.Errorf("the log must keep the cause without the query: %s", got)
+	}
+	echo := &url.Error{Op: "Get", URL: "https://api.example/", Err: errors.New(`failed to parse Location header "http://[x?search=teste+sigiloso"`)}
+	if got := withoutURL(echo).Error(); strings.Contains(got, "sigiloso") {
+		t.Errorf("an echoed query would be logged: %s", got)
 	}
 }

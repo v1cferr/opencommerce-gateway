@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/url"
 	"sort"
 	"sync"
@@ -158,13 +159,19 @@ func (r *Router) Search(ctx context.Context, q provider.SearchQuery) (Result, er
 }
 
 // withoutURL drops the request URL that net/http puts in its errors: it
-// carries the search text, which is never logged.
+// carries the search text, which is never logged. Only network errors keep
+// their text; others, such as a malformed redirect, can quote the response,
+// which may echo the query.
 func withoutURL(err error) error {
 	var ue *url.Error
-	if errors.As(err, &ue) {
+	if !errors.As(err, &ue) {
+		return err
+	}
+	var ne net.Error
+	if errors.As(ue.Err, &ne) {
 		return fmt.Errorf("%s: %w", ue.Op, ue.Err)
 	}
-	return err
+	return fmt.Errorf("%s failed (%T)", ue.Op, ue.Err)
 }
 
 func (r *Router) call(ctx context.Context, g *guarded, q provider.SearchQuery) (offers []commerce.Offer, rep SourceReport) {
