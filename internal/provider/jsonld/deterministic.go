@@ -253,7 +253,7 @@ func microOffer(scope *html.Node) []ldOffer {
 	for _, pr := range props(scope) {
 		var v string
 		switch pr.name {
-		case "price", "lowPrice", "highPrice", "priceCurrency", "availability", "itemCondition":
+		case "price", "lowPrice", "highPrice", "priceCurrency", "availability", "itemCondition", "priceValidUntil":
 			v = value(pr.node)
 		case "seller":
 			v = scopeName(pr)
@@ -268,7 +268,7 @@ func microOffer(scope *html.Node) []ldOffer {
 		}
 		return ""
 	}
-	base := ldOffer{currency: only("priceCurrency"), seller: only("seller"), condition: only("itemCondition")}
+	base := ldOffer{currency: only("priceCurrency"), seller: only("seller"), condition: only("itemCondition"), until: only("priceValidUntil")}
 	prices := got["price"]
 	if isType(scope, "AggregateOffer") {
 		low, high := got["lowPrice"], got["highPrice"]

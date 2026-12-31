@@ -30,6 +30,10 @@ func TestDeliveryAsThePageStatesIt(t *testing.T) {
 		"no destination":          {one(`,"shippingDetails":{"shippingRate":{"value":0,"currency":"BRL"}}`), -1},
 		"negative":                {one(rate(`"-5"`, br)), -1},
 		"another currency":        {one(`,"shippingDetails":{"shippingRate":{"value":5,"currency":"USD"},` + br + `}`), -1},
+		"does not ship":           {one(`,"shippingDetails":{"doesNotShip":true,"shippingRate":{"value":0,"currency":"BRL"},` + br + `}`), -1},
+		"free above an amount":    {one(`,"shippingDetails":{"eligibleTransactionVolume":{"price":299},"shippingRate":{"value":0,"currency":"BRL"},` + br + `}`), -1},
+		"up to an amount":         {one(`,"shippingDetails":{"shippingRate":{"value":0,"maxValue":40,"currency":"BRL"},` + br + `}`), -1},
+		"picked up in the shop":   {one(`,"shippingDetails":{"shippingLabel":"Retirar na loja","shippingRate":{"value":0,"currency":"BRL"},` + br + `}`), -1},
 		"no rate":                 {one(`,"shippingDetails":{` + br + `}`), -1},
 		"sellers that differ":     {`[` + one(rate(`0`, br)) + `,` + one(rate(`"15.90"`, br)) + `]`, -1},
 		"a seller that is silent": {`[` + one(rate(`0`, br)) + `,` + one(``) + `]`, -1},
@@ -53,5 +57,22 @@ func TestDeliveryAsThePageStatesIt(t *testing.T) {
 		if o, _ := lookup(t, f, productURL); len(o.Shipping) != 0 {
 			t.Errorf("%s: shipping without a CEP: %+v", name, o.Shipping)
 		}
+	}
+}
+
+// Collecting the item in the shop costs nothing, and it is not a delivery.
+func TestPickupIsNotTheCheapestDelivery(t *testing.T) {
+	const br = `"shippingDestination":{"addressCountry":"BR"}`
+	o := func() commerce.Offer {
+		f := &fakeFetcher{pages: map[string]page{productURL: {200, `<script type="application/ld+json">{"@type":"Product","name":"Mouse","offers":{"price":"280.00","priceCurrency":"BRL","availability":"InStock","shippingDetails":[
+			{"shippingLabel":"Clique e Retire","shippingRate":{"value":0,"currency":"BRL"},` + br + `},{"shippingLabel":"Sedex","shippingRate":{"value":"39.90","currency":"BRL"},` + br + `}]}}</script>`}}}
+		o, err := New(f).LookupOffer(context.Background(), provider.OfferRef{URL: productURL, CEP: "13560000"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return o
+	}()
+	if len(o.Shipping) != 1 || amount(o.Shipping[0].Cost) != 3990 {
+		t.Errorf("shipping = %+v", o.Shipping)
 	}
 }

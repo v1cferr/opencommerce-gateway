@@ -28,7 +28,7 @@ import (
 
 // Version names how pages are read. Raise it when the same page may give
 // another offer, so that recorded results can be told apart.
-const Version = "jsonld/3"
+const Version = "jsonld/4"
 
 // ID is the provider ID.
 const ID = "jsonld-verifier"
@@ -497,10 +497,12 @@ var brasilia = time.FixedZone("BRT", -3*60*60)
 // ended reports whether a price that holds until a date is over. A date that
 // cannot be read says nothing.
 func ended(until string, now time.Time) bool {
-	if d, err := time.ParseInLocation(time.DateOnly, until, brasilia); err == nil {
-		return !now.Before(d.AddDate(0, 0, 1))
+	for _, layout := range []string{time.DateOnly, "02/01/2006"} {
+		if d, err := time.ParseInLocation(layout, until, brasilia); err == nil {
+			return !now.Before(d.AddDate(0, 0, 1))
+		}
 	}
-	for _, layout := range []string{time.RFC3339, "2006-01-02T15:04:05"} {
+	for _, layout := range []string{time.RFC3339, "2006-01-02T15:04:05Z0700", "2006-01-02T15:04:05", time.DateTime, "2006-01-02T15:04Z07:00", "2006-01-02T15:04"} {
 		if t, err := time.ParseInLocation(layout, until, brasilia); err == nil {
 			return now.After(t)
 		}

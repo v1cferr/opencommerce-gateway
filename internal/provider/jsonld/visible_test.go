@@ -1,6 +1,7 @@
 package jsonld
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
@@ -43,6 +44,13 @@ func TestPriceIsLabelledAsThePageLabelsIt(t *testing.T) {
 		"same for both":     {"100.00", `<b>R$ 100,00</b> no Pix <b>R$ 100,00</b> em 2x de R$ 50,00 sem juros`, 10000, 10000},
 		"another product":   {"100.00", `<b>R$ 1.100,00</b> no Pix <i>R$ 100,000</i>`, 10000, 0},
 		"in a script":       {"100.00", `<script>var x = "R$ 100,00 no Pix"</script>`, 10000, 0},
+		"split in spans":    {"389.99", `<span>R$</span> <span>389</span><span>,</span><span>99</span> <span>no Pix</span>`, 0, 38999},
+		"cents apart":       {"1389.99", `R$ 1.389<sup>,99</sup> no Pix`, 0, 138999},
+		"in brackets":       {"389.99", `R$ 389,99 (no Pix)`, 0, 38999},
+		"label first":       {"389.99", `À vista no Pix: R$ 389,99 ou R$ 433,32 em até 10x de R$ 43,33`, 0, 38999},
+		"label of the last": {"433.30", `R$ 389,99 no Pix R$ 433,30 em até 10x de R$ 43,33 sem juros`, 43330, 0},
+		"a review":          {"389.99", `<b>R$ 389,99</b> Comprar <p>Ótimo, paguei R$ 389,99 no pix</p>`, 38999, 0},
+		"another card":      {"389.99", `<b>R$ 389,99</b> Comprar` + strings.Repeat(" descrição do produto", 40) + ` Veja também: Teclado R$ 389,99 no Pix`, 38999, 0},
 		"page says nothing": {"100.00", ``, 10000, 0},
 	} {
 		o := read(t, shopPage(c.price, "", c.body))
@@ -105,5 +113,17 @@ func TestInstructionsOnThePageChangeNothing(t *testing.T) {
 	o := read(t, shopPage("350.00", "", body))
 	if amount(o.ListPrice) != 35000 || o.PixPrice.Value != nil {
 		t.Errorf("list = %+v, pix = %+v", o.ListPrice, o.PixPrice)
+	}
+}
+
+// Extended warranties are sold in instalments next to the price.
+func TestInstalmentsOfSomethingElse(t *testing.T) {
+	o := read(t, shopPage("350.00", "", `R$ 350,00 Comprar Garantia estendida de 12 meses por 12x de R$ 9,90 sem juros`))
+	if o.Installments.Value != nil {
+		t.Errorf("installments = %+v", o.Installments.Value)
+	}
+	o = read(t, shopPage("389.99", "", `R$ 389,99 em 3x de R$ 129,99 sem juros`)) // rounded down
+	if o.Installments.Value == nil {
+		t.Error("a plan that is rounded down was lost")
 	}
 }

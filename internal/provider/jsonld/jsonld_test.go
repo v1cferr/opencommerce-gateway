@@ -701,7 +701,11 @@ func TestPriceWithAnEnd(t *testing.T) {
 		"2027-01-04T17:00:00.000Z": commerce.StatusVerified,
 		"2026-12-31T23:00:00Z":     commerce.StatusStale,
 		"2026-12-31T21:59:59":      commerce.StatusStale, // no zone: Brazil's
-		"31/12/2020":               commerce.StatusVerified,
+		"30/12/2026":               commerce.StatusStale,
+		"2020-01-01 23:59:59":      commerce.StatusStale,
+		"2020-01-01T23:59:59-0300": commerce.StatusStale,
+		"2020-01-01T23:59":         commerce.StatusStale,
+		"amanhã":                   commerce.StatusVerified,
 		"":                         commerce.StatusVerified,
 	} {
 		p := ldProduct{name: "Fone", offers: []ldOffer{{price: "250.00", currency: "BRL", until: until}}}
@@ -709,5 +713,13 @@ func TestPriceWithAnEnd(t *testing.T) {
 		if o := toOffer(p, egress.Response{URL: u, FetchedAt: read}, commerce.MethodJSONLD); o.ListPrice.Status != want || amount(o.ListPrice) != 25000 {
 			t.Errorf("%q: %+v, want %s", until, o.ListPrice, want)
 		}
+	}
+}
+
+func TestMicrodataPriceWithAnEnd(t *testing.T) {
+	o := lookupPage(t, `<div itemscope itemtype="https://schema.org/Product"><span itemprop="name">Fone</span><div itemprop="offers" itemscope itemtype="https://schema.org/Offer">
+		<meta itemprop="price" content="250.00"><meta itemprop="priceCurrency" content="BRL"><meta itemprop="priceValidUntil" content="2020-01-01"></div></div>`)
+	if o.ListPrice.Status != commerce.StatusStale {
+		t.Errorf("list price = %+v", o.ListPrice)
 	}
 }
