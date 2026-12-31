@@ -1,0 +1,23 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.local/
+secrets/
+# Runtime artifacts
+data/
+artifacts/
+benchmark-private/
+*.sqlite
+*.log
+# Language caches
+__pycache__/
+.venv/
+.pytest_cache/
+node_modules/
+dist/
+bin/
+coverage/
+.DS_Store
