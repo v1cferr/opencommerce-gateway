@@ -40,9 +40,9 @@ INSERT INTO commerce.offer_observations
     (offer_id, observed_at, merchant_domain, url, list_price_minor, pix_price_minor, currency, stock, substance, document)
 SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
 WHERE NOT EXISTS (SELECT 1 FROM latest WHERE latest.substance = $9)
-  AND NOT EXISTS ( -- an outdated observation, delivered again
+  AND NOT EXISTS ( -- an outdated observation of values already in the history
     SELECT 1 FROM commerce.offer_observations o, latest
-    WHERE o.offer_id = $1 AND o.observed_at = $2 AND o.substance = $9
+    WHERE o.offer_id = $1 AND o.observed_at >= $2 AND o.substance = $9
       AND latest.observed_at > $2)`
 
 // lockOffer makes concurrent recordings of one offer take turns, so each
@@ -129,6 +129,10 @@ func substance(o commerce.Offer) ([32]byte, error) {
 
 func stripEvidence[T any](f commerce.Field[T]) commerce.Field[T] {
 	f.Evidence = nil
+	// How fresh or how well supported a value is does not change the value.
+	if f.Value != nil {
+		f.Status = commerce.StatusVerified
+	}
 	// A copy: the candidates slice is shared with the caller's offer.
 	cs := make([]commerce.Candidate[T], len(f.Candidates))
 	for i, c := range f.Candidates {
