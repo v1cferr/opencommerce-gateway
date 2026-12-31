@@ -45,6 +45,11 @@ func New(svc *service.Service, version string) *mcp.Server {
 		Description: "Compare merchants selling one exact item (GTIN). Offers with a verified or corroborated price come first, cheapest first, whatever their stock. 'cheapest' names the lowest one also confirmed in stock, and is empty when there is none.",
 		Annotations: ro("Compare offers"),
 	}, adapt(svc.CompareOffers))
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "recommend_products",
+		Description: "Find the best options for a product across configured providers. Returns one pick (the lowest price that is confirmed, with confirmed stock), ranked alternatives (other items, each at its cheapest merchant), cheaper offers that still need checking, and caveats. Ranking weighs confirmed price only, never specifications, condition or seller reputation: tell the user so.",
+		Annotations: ro("Recommend products"),
+	}, adapt(svc.RecommendProducts))
 	if svc.Verifier != nil {
 		mcp.AddTool(s, &mcp.Tool{
 			Name:        "verify_offer",

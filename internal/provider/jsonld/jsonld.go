@@ -390,6 +390,10 @@ func toOffer(p ldProduct, resp egress.Response, method commerce.Method) commerce
 			RetrievedAt: resp.FetchedAt, Method: method,
 		}},
 	}
+	if name := strings.TrimSpace(p.name); name != "" {
+		t := commerce.Known(commerce.StatusVerified, name, evidenceID)
+		o.Title = &t
+	}
 	if commerce.ValidGTIN(p.gtin) {
 		o.VariantID = "gtin:" + p.gtin
 	}
@@ -532,6 +536,9 @@ func combine(chosen ldProduct, ps []ldProduct, match func(ldProduct) bool) (ldPr
 			continue
 		}
 		p.offers = append(p.offers, x.offers...)
+		if p.name == "" {
+			p.name = x.name
+		}
 		if !commerce.ValidGTIN(x.gtin) {
 			continue
 		}

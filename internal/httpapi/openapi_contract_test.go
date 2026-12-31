@@ -109,6 +109,8 @@ func TestOpenAPIReferencesResolve(t *testing.T) {
 func TestResponsesHonorContract(t *testing.T) {
 	spec := loadSpec(t)
 	offer := searchOffer("lomadee", "gtin:7891234567895", 34990, commerce.StockInStock)
+	title := commerce.Known(commerce.StatusVerified, "Fone Exemplo", "e1")
+	offer.Title = &title
 	svc := &service.Service{Searcher: fakeSearch{res: federation.Result{Offers: []commerce.Offer{offer}}}, Verifier: stubVerifier{}, Store: memStore{offer.ID: offer}}
 	h := NewRouter(slog.New(slog.DiscardHandler), fakePinger{}, svc)
 	offerSchema, err := api.CompileV1(api.Offer)
@@ -116,9 +118,10 @@ func TestResponsesHonorContract(t *testing.T) {
 		t.Fatal(err)
 	}
 	for schema, call := range map[string]func() string{
-		"SearchOutput":  func() string { _, b := getRaw(h, "/v1/search?q=fone&max_price=400.00"); return b },
-		"CompareOutput": func() string { _, b := getRaw(h, "/v1/compare?q=fone&gtin=7891234567895"); return b },
-		"VerifyOutput":  func() string { _, b := post(h, "/v1/offers/verify", `{"url":"https://loja.example/p/1"}`); return b },
+		"SearchOutput":    func() string { _, b := getRaw(h, "/v1/search?q=fone&max_price=400.00"); return b },
+		"CompareOutput":   func() string { _, b := getRaw(h, "/v1/compare?q=fone&gtin=7891234567895"); return b },
+		"VerifyOutput":    func() string { _, b := post(h, "/v1/offers/verify", `{"url":"https://loja.example/p/1"}`); return b },
+		"RecommendOutput": func() string { _, b := getRaw(h, "/v1/recommend?q=fone&max_price=400.00"); return b },
 		"GetOfferOutput": func() string {
 			_, b := getRaw(h, "/v1/offers?id="+url.QueryEscape(offer.ID))
 			return b
@@ -136,6 +139,9 @@ func TestResponsesHonorContract(t *testing.T) {
 		var offers []any
 		if o, ok := body["offer"]; ok {
 			offers = append(offers, o)
+		}
+		if p, ok := body["pick"].(map[string]any); ok {
+			offers = append(offers, p["offer"])
 		}
 		if os, ok := body["offers"].([]any); ok {
 			offers = append(offers, os...)

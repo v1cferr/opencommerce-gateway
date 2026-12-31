@@ -2,7 +2,10 @@ package service
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
+	"net"
 	"net/http"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/egress"
@@ -37,8 +40,28 @@ func Describe(err error) (status int, message string) {
 		return http.StatusNotFound, "not found"
 	case errors.Is(err, provider.ErrRateLimited):
 		return http.StatusTooManyRequests, "provider rate limit reached; try again later"
+	case badCertificate(err):
+		return http.StatusBadGateway, "the site's HTTPS certificate is not valid for its domain; the gateway does not connect to it"
+	case missingDomain(err):
+		return http.StatusBadGateway, "the site's domain does not resolve; the page may no longer exist"
 	case errors.Is(err, provider.ErrUnavailable), errors.Is(err, context.DeadlineExceeded):
 		return http.StatusBadGateway, "provider unavailable"
 	}
 	return http.StatusInternalServerError, "internal error"
+}
+
+// badCertificate reports a TLS verification failure: a certificate for
+// another domain, expired or from an unknown authority. It is final: the
+// gateway never skips verification.
+func badCertificate(err error) bool {
+	var verr *tls.CertificateVerificationError
+	var herr x509.HostnameError
+	var aerr x509.UnknownAuthorityError
+	var cerr x509.CertificateInvalidError
+	return errors.As(err, &verr) || errors.As(err, &herr) || errors.As(err, &aerr) || errors.As(err, &cerr)
+}
+
+func missingDomain(err error) bool {
+	var dns *net.DNSError
+	return errors.As(err, &dns) && dns.IsNotFound
 }

@@ -112,18 +112,22 @@ type ShippingQuote struct {
 // Offer is one merchant selling one variant, as observed at ObservedAt.
 // Every observed field points at Evidence attached to the offer.
 type Offer struct {
-	SchemaVersion string                 `json:"schema_version"`
-	ID            string                 `json:"id"`
-	VariantID     string                 `json:"variant_id"`
-	Merchant      Merchant               `json:"merchant"`
-	URL           string                 `json:"url"`
-	ObservedAt    time.Time              `json:"observed_at"`
-	ListPrice     Field[Money]           `json:"list_price"`
-	PixPrice      Field[Money]           `json:"pix_price"`
-	Installments  Field[InstallmentPlan] `json:"installments"`
-	Stock         Field[StockState]      `json:"stock"`
-	Shipping      []ShippingQuote        `json:"shipping,omitempty"`
-	Evidence      []Evidence             `json:"evidence"`
+	SchemaVersion string   `json:"schema_version"`
+	ID            string   `json:"id"`
+	VariantID     string   `json:"variant_id"`
+	Merchant      Merchant `json:"merchant"`
+	URL           string   `json:"url"`
+	// Title is the product name as the source states it: third-party text
+	// for display, never used to identify the item. Absent when the
+	// source gives none.
+	Title        *Field[string]         `json:"title,omitempty"`
+	ObservedAt   time.Time              `json:"observed_at"`
+	ListPrice    Field[Money]           `json:"list_price"`
+	PixPrice     Field[Money]           `json:"pix_price"`
+	Installments Field[InstallmentPlan] `json:"installments"`
+	Stock        Field[StockState]      `json:"stock"`
+	Shipping     []ShippingQuote        `json:"shipping,omitempty"`
+	Evidence     []Evidence             `json:"evidence"`
 }
 
 // Validate checks the invariants JSON Schema cannot express: evidence
@@ -144,6 +148,14 @@ func (o Offer) Validate() error {
 	errs = append(errs, err)
 
 	money := func(m Money) error { return m.Validate() }
+	if o.Title != nil {
+		errs = append(errs, validateField("title", *o.Title, idx, func(s string) error {
+			if strings.TrimSpace(s) == "" {
+				return errors.New("empty")
+			}
+			return nil
+		}))
+	}
 	errs = append(errs,
 		validateField("list_price", o.ListPrice, idx, money),
 		validateField("pix_price", o.PixPrice, idx, money),

@@ -28,8 +28,8 @@ func TestMCPStdioSmoke(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tools.Tools) != 2 {
-		t.Errorf("tools = %d, want search_products and compare_offers only", len(tools.Tools))
+	if len(tools.Tools) != 3 {
+		t.Errorf("tools = %d, want search_products, compare_offers and recommend_products only", len(tools.Tools))
 	}
 	res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "search_products", Arguments: map[string]any{"query": "fone"}})
 	if err != nil || res.IsError {
