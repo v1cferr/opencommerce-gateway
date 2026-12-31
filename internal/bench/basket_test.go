@@ -5,10 +5,13 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/basket"
+	"github.com/v1cferr/opencommerce-gateway/internal/inference"
 )
 
 const groceries = "OCB-BR-GROCERY-001"
@@ -126,6 +129,35 @@ func TestBasketsRunOnlyInInventedMarkets(t *testing.T) {
 	}
 	if _, err := ReadAnswers(strings.NewReader("case: "+groceries+"\nstrategy: G\nsystem: somebody\nhuman_minutes: 5\n"), c, nil); err == nil {
 		t.Error("a basket was recorded")
+	}
+}
+
+// Answers of a model that were kept count the time that they took.
+func TestTheTimeOfAModelIsPartOfABasket(t *testing.T) {
+	c, err := Load(filepath.Join(casesDir, groceries+".yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Scenarios = c.Scenarios[:1]
+	dir := t.TempDir()
+	number := regexp.MustCompile(`"n":(\d+)`)
+	slow := inference.Func(func(_ context.Context, r inference.Request) (inference.Response, error) {
+		time.Sleep(10 * time.Millisecond)
+		var as []string
+		for _, n := range number.FindAllStringSubmatch(r.Input, -1) {
+			as = append(as, `{"n":`+n[1]+`,"answer":"same"}`)
+		}
+		return inference.Response{Output: []byte(`{"answers":[` + strings.Join(as, ",") + `]}`)}, nil
+	})
+	for _, next := range []inference.Completer{slow, nil} {
+		m := &inference.Meaning{Model: "claude-opus-5-6", Effort: "medium", Completer: &inference.Replay{Dir: dir, Next: next}}
+		r, err := Deterministic(context.Background(), c, m, slog.New(slog.DiscardHandler))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := r.Inference.Calls; n < 6 || r.Metrics.LatencyP50 < float64(n)*10 {
+			t.Errorf("%d calls of 10 ms took %f ms", n, r.Metrics.LatencyP50)
+		}
 	}
 }
 

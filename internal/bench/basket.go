@@ -10,6 +10,7 @@ import (
 
 	"github.com/v1cferr/opencommerce-gateway/internal/basket"
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
+	"github.com/v1cferr/opencommerce-gateway/internal/inference"
 	"github.com/v1cferr/opencommerce-gateway/internal/service"
 )
 
@@ -169,7 +170,7 @@ func (c Case) checkBasket(s Scenario) error {
 }
 
 // basket asks for the plan of each day of s.
-func (r *Result) basket(ctx context.Context, svc *service.Service, in service.BasketInput, s Scenario, market *Market, clock *time.Time) {
+func (r *Result) basket(ctx context.Context, svc *service.Service, in service.BasketInput, s Scenario, market *Market, clock *time.Time, m *inference.Meaning) {
 	if s.MaxMarkets != 0 {
 		in.MaxMarkets = s.MaxMarkets
 	}
@@ -177,9 +178,9 @@ func (r *Result) basket(ctx context.Context, svc *service.Service, in service.Ba
 		*clock = ScenarioStart.Add(time.Duration(i) * Day)
 		market.Set(st)
 		svc.Terms = posted(st.Terms)
-		start := time.Now()
+		took := stopwatch(m)
 		out, err := svc.PlanBasket(ctx, in)
-		a := Answer{Scenario: s.Name, Step: i + 1, Query: "list", Basket: &out, Millis: float64(time.Since(start).Microseconds()) / 1000}
+		a := Answer{Scenario: s.Name, Step: i + 1, Query: "list", Basket: &out, Millis: took()}
 		if err != nil {
 			a.Error = err.Error()
 		}
