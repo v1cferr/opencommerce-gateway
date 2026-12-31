@@ -1,14 +1,25 @@
 version: 2
+# Version updates wait 7 days, so a compromised release has time to be
+# caught. Security updates ignore the cooldown. Minor and patch updates of
+# one ecosystem share a pull request.
 updates:
   - package-ecosystem: gomod
     directory: /
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups:
+      go-minor: { update-types: [minor, patch] }
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups:
+      actions-minor: { update-types: [minor, patch] }
   - package-ecosystem: docker
     directory: /
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
   - package-ecosystem: docker-compose
     directory: /
     schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
