@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/postgres"
+	"github.com/v1cferr/opencommerce-gateway/internal/postgres/pgtest"
 )
 
 // safeBuffer lets the test read logs while the server goroutine writes them.
@@ -37,19 +38,10 @@ func (s *safeBuffer) String() string {
 	return s.b.String()
 }
 
-func databaseURL(t *testing.T) string {
-	t.Helper()
-	url := os.Getenv("OCG_TEST_DATABASE_URL")
-	if url == "" {
-		t.Fatal("OCG_TEST_DATABASE_URL is required for integration tests (see docs/DEVELOPMENT.md)")
-	}
-	return url
-}
-
 // TestGatewayLifecycle starts the real binary entry point against PostgreSQL,
 // probes it, and checks that cancellation shuts it down cleanly.
 func TestGatewayLifecycle(t *testing.T) {
-	dsn := databaseURL(t)
+	dsn := pgtest.URL(t)
 	env := map[string]string{
 		"OCG_DATABASE_URL": dsn,
 		"OCG_HTTP_ADDR":    "127.0.0.1:0",
@@ -111,7 +103,7 @@ func TestGatewayLifecycle(t *testing.T) {
 
 func TestMigrateIsIdempotent(t *testing.T) {
 	ctx := context.Background()
-	pool, err := postgres.Open(ctx, databaseURL(t), "")
+	pool, err := postgres.Open(ctx, pgtest.URL(t), "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +138,7 @@ func discardLogger() *slog.Logger { return slog.New(slog.DiscardHandler) }
 // stop function that waits for a clean shutdown.
 func startGateway(t *testing.T, logs *safeBuffer) (string, func()) {
 	t.Helper()
-	env := map[string]string{"OCG_DATABASE_URL": databaseURL(t), "OCG_HTTP_ADDR": "127.0.0.1:0", "OCG_LOG_LEVEL": "debug"}
+	env := map[string]string{"OCG_DATABASE_URL": pgtest.URL(t), "OCG_HTTP_ADDR": "127.0.0.1:0", "OCG_LOG_LEVEL": "debug"}
 	ctx, cancel := context.WithCancel(context.Background())
 	ready := make(chan string, 1)
 	done := make(chan error, 1)

@@ -3,10 +3,16 @@ package main
 import (
 	"context"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/v1cferr/opencommerce-gateway/internal/config"
+	"github.com/v1cferr/opencommerce-gateway/internal/monitor"
+	"github.com/v1cferr/opencommerce-gateway/internal/service"
 )
 
 func TestRunFailsFastOnInvalidConfig(t *testing.T) {
@@ -45,5 +51,22 @@ func TestHealthcheckRefusesNonLoopback(t *testing.T) {
 		if err := healthcheck(u); err == nil {
 			t.Errorf("%s: accepted", u)
 		}
+	}
+}
+
+type noPurge struct{}
+
+func (noPurge) PurgeObservations(context.Context, time.Time) (int64, error) { return 0, nil }
+
+// When the server fails, ctx is still alive: stopping must not depend on it.
+func TestBackgroundStopsWithoutCancellation(t *testing.T) {
+	svc := &service.Service{Monitor: monitor.NewMemoryStore()}
+	stop := startBackground(context.Background(), svc, noPurge{}, config.Config{}, slog.New(slog.DiscardHandler))
+	done := make(chan struct{})
+	go func() { stop(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("background jobs kept the gateway from exiting")
 	}
 }

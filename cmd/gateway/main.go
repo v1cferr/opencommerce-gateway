@@ -104,8 +104,8 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer, read
 	svc.Store = offers
 	svc.OnStoreError = func(err error) { logger.Warn("offer observations not recorded", "error", err) }
 	svc.Monitor, svc.WatchInterval, svc.MaxWatches = postgres.NewMonitorStore(pool), cfg.WatchInterval, cfg.MaxWatches
-	background := startBackground(ctx, svc, offers, cfg, logger)
-	defer background.Wait()
+	stopBackground := startBackground(ctx, svc, offers, cfg, logger)
+	defer stopBackground()
 	opts := []httpapi.Option{httpapi.WithAllowedHosts(cfg.AllowedHosts), httpapi.WithMCP(mcpserver.HTTPHandler(mcpserver.New(svc, version), logger))}
 	if tok := cfg.APIToken.Reveal(); tok != "" {
 		opts = append(opts, httpapi.WithAPIToken(tok))
@@ -237,14 +237,22 @@ func runMCPStdio(ctx context.Context, getenv func(string) string, stderr io.Writ
 // monitorTick is how often the scheduler looks for due watches.
 const monitorTick = time.Minute
 
+// purger is the part of the offer store that retention needs.
+type purger interface {
+	PurgeObservations(ctx context.Context, cutoff time.Time) (int64, error)
+}
+
 // startBackground runs the watch scheduler and the daily observation
-// purge until ctx ends. Jobs live in the database: stopping mid-check
+// purge until ctx ends or the returned function is called, which also waits
+// for them: the gateway may stop for a reason other than ctx. Jobs live in the database: stopping mid-check
 // loses nothing, because the lease expires and the next start resumes.
-func startBackground(ctx context.Context, svc *service.Service, offers *postgres.OfferStore, cfg config.Config, logger *slog.Logger) *sync.WaitGroup {
+func startBackground(ctx context.Context, svc *service.Service, offers purger, cfg config.Config, logger *slog.Logger) (stop func()) {
+	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	sched := &monitor.Scheduler{
 		Store: svc.Monitor, Check: svc.CheckWatch, Logger: logger.With("component", "monitor"),
-		HostGap: monitor.DefaultHostGap,
+		HostGap:  monitor.DefaultHostGap,
+		Describe: func(err error) string { _, msg := service.Describe(err); return msg },
 	}
 	wg.Go(func() { sched.Run(ctx, monitorTick) })
 	wg.Go(func() {
@@ -265,5 +273,8 @@ func startBackground(ctx context.Context, svc *service.Service, offers *postgres
 			}
 		}
 	})
-	return &wg
+	return func() {
+		cancel()
+		wg.Wait()
+	}
 }
