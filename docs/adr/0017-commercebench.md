@@ -22,7 +22,7 @@ on them.
   | replay        | Pages kept by a live run      | None    | By hand, repeatable |
 
 - **Live has a price.** It does not start without a list of stores and a
-  request budget, waits at least 5 s between two files or pages of one store, and
+  request budget, waits at least 5 s between any two requests to one store, and
   keeps every page with its hash and time. It never uses a paid service.
 - **Kept pages stay private.** The folder is readable by its owner only and
   carries its own `.gitignore`. Public tests use invented stores.

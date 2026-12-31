@@ -18,7 +18,9 @@ the page: it appears after the CEP is typed in a form.
 - **Only a cost that the store states counts.** It is read from schema.org
   `OfferShippingDetails` when it is valid in all of Brazil. A cost for a state
   or for postal codes is left out, because it may not be for this person. Text
-  such as "frete grátis acima de R$ 199" is not a cost.
+  such as "frete grátis acima de R$ 199" is not a cost. Collecting the item in
+  the shop is not a delivery, and a cost with any condition that the gateway
+  does not know is left out.
 - **An estimate is shown and never added up as a fact.** Offers with an
   estimated or a missing cost are listed under `to_check` with the code
   `delivery`.
@@ -28,12 +30,17 @@ the page: it appears after the CEP is typed in a form.
     does not state the delivery. The person has to check it.
 - **A watch is identified by kind, target, basis, CEP, part number and
   condition.** The same product for two addresses is two watches.
+- **A source that fails is not a price that rose.** While the shop of the
+  last price cannot be read, a dearer offer elsewhere changes nothing in the
+  watch, so the same price does not alert again when the shop is back.
 - **A budget is compared with the lower of the list and the Pix price.** ADR
   0012 used the list price. In Brazil the advertised price is mostly the Pix
   one, and `price_kind` says which it is.
 - **A price past its `priceValidUntil` is `stale`.**
-- **The CEP is personal.** It is stored with the watch and nowhere else, shown
-  back as `13560-***`, and removed from offers before they are recorded.
+- **The CEP is personal.** It is stored with the watch and nowhere else.
+  Watches show it as `13560-***`. The answer to a search repeats it in
+  `destination_cep` to the client that has just sent it, and it is removed
+  before offers are recorded. Benchmark results keep it masked.
 
 ## Alternatives considered
 
