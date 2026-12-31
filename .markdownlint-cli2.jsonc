@@ -1,0 +1,10 @@
+{
+  // Machine-wide rule: tables are aligned, every row opens and closes with a pipe.
+  "config": {
+    "default": true,
+    "MD013": false,
+    "MD055": { "style": "leading_and_trailing" },
+    "MD060": { "style": "aligned" }
+  },
+  "ignores": [".claude/**", "node_modules/**", "LICENSE.md"]
+}

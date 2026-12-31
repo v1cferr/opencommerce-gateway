@@ -1,0 +1,73 @@
+# Local testbed: PostgreSQL plus the gateway. Every published port binds to
+# 127.0.0.1 only. Passwords live in ./secrets (git-ignored), never here.
+name: opencommerce-gateway
+
+services:
+  postgres:
+    image: postgres:17.12-alpine@sha256:84962f84a57fd2e6333de040999ad81cb6497e10bbf428579955fec06c5db325
+    # Passwords arrive as files under /run/secrets, so they do not show up
+    # in `docker inspect` or the container environment.
+    environment:
+      POSTGRES_USER: ocg_admin
+      POSTGRES_PASSWORD_FILE: /run/secrets/ocg_postgres_admin_password
+      POSTGRES_DB: postgres
+    secrets: [ocg_postgres_admin_password, ocg_db_password]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/postgres/initdb:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:${OCG_POSTGRES_PORT:-55432}:5432"
+    healthcheck:
+      # TCP, not the socket: during initdb only the socket is up, so this
+      # stays unhealthy until the init script has finished.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "ocg_admin", "-d", "opencommerce"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+  gateway:
+    build:
+      context: .
+      args:
+        VERSION: ${OCG_VERSION:-dev}
+    image: opencommerce-gateway:${OCG_VERSION:-dev}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # Inside the container the gateway must listen on all interfaces so
+      # the port mapping can reach it; the mapping below keeps it on the
+      # host's loopback.
+      OCG_HTTP_ADDR: 0.0.0.0:8080
+      OCG_ALLOW_NON_LOOPBACK: "true"
+      OCG_DATABASE_URL: postgres://ocg_app@postgres:5432/opencommerce?sslmode=disable
+      OCG_DATABASE_PASSWORD_FILE: /run/secrets/ocg_db_password
+      OCG_LOG_LEVEL: ${OCG_LOG_LEVEL:-info}
+      OCG_INFERENCE_MODE: ${OCG_INFERENCE_MODE:-mock}
+      OCG_PAYMENTS_ENABLED: ${OCG_PAYMENTS_ENABLED:-false}
+    secrets: [ocg_db_password]
+    ports:
+      - "127.0.0.1:${OCG_HTTP_PORT:-8080}:8080"
+    healthcheck:
+      test: ["CMD", "/gateway", "healthcheck"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+
+# Git-ignored files created during setup (docs/DEVELOPMENT.md); mounted
+# read-only under /run/secrets.
+secrets:
+  ocg_postgres_admin_password:
+    file: ./secrets/ocg_postgres_admin_password
+  ocg_db_password:
+    file: ./secrets/ocg_db_password

@@ -21,3 +21,7 @@ dist/
 bin/
 coverage/
 .DS_Store
+
+# Local agent state
+.claude/worktrees/
+.claude/settings.local.json

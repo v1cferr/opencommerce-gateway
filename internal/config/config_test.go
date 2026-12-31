@@ -1,0 +1,149 @@
+package config
+
+import (
+	"bytes"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+const testDSN = "postgres://ocg:hunter2-secret@127.0.0.1:5432/opencommerce"
+
+func env(kv map[string]string) func(string) string {
+	return func(k string) string { return kv[k] }
+}
+
+func TestLoadDefaults(t *testing.T) {
+	cfg, err := Load(env(map[string]string{"OCG_DATABASE_URL": testDSN}))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.HTTPAddr != "127.0.0.1:8080" {
+		t.Errorf("HTTPAddr = %q, want loopback default", cfg.HTTPAddr)
+	}
+	if cfg.ShutdownTimeout != 15*time.Second {
+		t.Errorf("ShutdownTimeout = %s", cfg.ShutdownTimeout)
+	}
+	if cfg.LogLevel != slog.LevelInfo || !cfg.MigrateOnStart || cfg.PaymentsEnabled || cfg.InferenceMode != "mock" {
+		t.Errorf("unexpected defaults: %+v", cfg)
+	}
+	if cfg.DatabaseURL.Reveal() != testDSN {
+		t.Error("DatabaseURL not loaded")
+	}
+}
+
+func TestLoadRejects(t *testing.T) {
+	tests := []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"missing database", map[string]string{}, "OCG_DATABASE_URL: required"},
+		{"non-postgres database", map[string]string{"OCG_DATABASE_URL": "mysql://x"}, "postgres:// or postgresql://"},
+		{"public bind", map[string]string{"OCG_HTTP_ADDR": "0.0.0.0:8080"}, "not a loopback address"},
+		{"empty host bind", map[string]string{"OCG_HTTP_ADDR": ":8080"}, "not a loopback address"},
+		{"hostname bind", map[string]string{"OCG_HTTP_ADDR": "example.com:8080"}, "not a loopback address"},
+		{"bad port", map[string]string{"OCG_HTTP_ADDR": "127.0.0.1:99999"}, "invalid port"},
+		{"no port", map[string]string{"OCG_HTTP_ADDR": "127.0.0.1"}, "not host:port"},
+		{"payments", map[string]string{"OCG_PAYMENTS_ENABLED": "true"}, "payments are outside the MVP"},
+		{"live inference", map[string]string{"OCG_INFERENCE_MODE": "anthropic"}, "only \"mock\""},
+		{"bad bool", map[string]string{"OCG_MIGRATE_ON_START": "yes please"}, "not a boolean"},
+		{"bad level", map[string]string{"OCG_LOG_LEVEL": "loud"}, "OCG_LOG_LEVEL"},
+		{"bad timeout", map[string]string{"OCG_SHUTDOWN_TIMEOUT": "soon"}, "not a duration"},
+		{"zero timeout", map[string]string{"OCG_SHUTDOWN_TIMEOUT": "0s"}, "outside (0, 5m]"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := map[string]string{"OCG_DATABASE_URL": testDSN}
+			if tt.name == "missing database" {
+				delete(e, "OCG_DATABASE_URL")
+			}
+			for k, v := range tt.env {
+				e[k] = v
+			}
+			_, err := Load(env(e))
+			if err == nil {
+				t.Fatal("Load succeeded, want error")
+			}
+			if !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("error %q does not mention %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestLoadAcceptsDeliberateExposure(t *testing.T) {
+	cfg, err := Load(env(map[string]string{
+		"OCG_DATABASE_URL":       testDSN,
+		"OCG_HTTP_ADDR":          "0.0.0.0:8080",
+		"OCG_ALLOW_NON_LOOPBACK": "true",
+	}))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.HTTPAddr != "0.0.0.0:8080" {
+		t.Errorf("HTTPAddr = %q", cfg.HTTPAddr)
+	}
+}
+
+func TestLoadAcceptsLoopbackForms(t *testing.T) {
+	for _, addr := range []string{"localhost:1", "[::1]:8080", "127.0.0.2:0"} {
+		if _, err := Load(env(map[string]string{"OCG_DATABASE_URL": testDSN, "OCG_HTTP_ADDR": addr})); err != nil {
+			t.Errorf("%s: %v", addr, err)
+		}
+	}
+}
+
+func TestSecretNeverPrints(t *testing.T) {
+	cfg, err := Load(env(map[string]string{"OCG_DATABASE_URL": testDSN}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	logger := slog.New(slog.NewJSONHandler(&buf, nil))
+	logger.Info("config", "database_url", cfg.DatabaseURL, "config", cfg)
+	fmt.Fprintf(&buf, "%v %+v %#v %s", cfg, cfg, cfg, cfg.DatabaseURL)
+	if strings.Contains(buf.String(), "hunter2") {
+		t.Fatalf("secret leaked: %s", buf.String())
+	}
+}
+
+func TestInvalidDatabaseURLErrorDoesNotLeak(t *testing.T) {
+	_, err := Load(env(map[string]string{"OCG_DATABASE_URL": "mysql://user:hunter2@db"}))
+	if err == nil || strings.Contains(err.Error(), "hunter2") {
+		t.Fatalf("want error without secret, got %v", err)
+	}
+}
+
+func TestDatabasePasswordFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "pw")
+	if err := os.WriteFile(path, []byte("from-file-secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(env(map[string]string{
+		"OCG_DATABASE_URL":           "postgres://ocg@127.0.0.1/db",
+		"OCG_DATABASE_PASSWORD_FILE": path,
+	}))
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.DatabasePassword.Reveal() != "from-file-secret" {
+		t.Errorf("trailing newline not trimmed or value wrong")
+	}
+
+	empty := filepath.Join(dir, "empty")
+	if err := os.WriteFile(empty, []byte("\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{empty, filepath.Join(dir, "missing")} {
+		_, err := Load(env(map[string]string{"OCG_DATABASE_URL": testDSN, "OCG_DATABASE_PASSWORD_FILE": p}))
+		if err == nil || !strings.Contains(err.Error(), "OCG_DATABASE_PASSWORD_FILE") {
+			t.Errorf("%s: got %v", p, err)
+		}
+	}
+}

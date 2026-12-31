@@ -1,0 +1,44 @@
+# Threat model
+
+Status: initial, for the V1C-137 foundation. Review it whenever a new trust
+boundary appears: provider calls, MCP tools, browser workers, inference.
+
+## Scope and assets
+
+| Asset                      | Why it matters                                          |
+| -------------------------- | ------------------------------------------------------- |
+| Database credentials       | Full read and write access to offers and evidence       |
+| Future provider/API keys   | Billing and account abuse (inference budget is USD 300) |
+| User queries and CEPs      | Personal data under LGPD; can reveal a home address     |
+| Evidence and price records | Wrong data leads to wrong purchases                     |
+| Host running the gateway   | Self-hosted on user machines and home networks          |
+
+## Trust boundaries
+
+1. Clients (agents, CLI, browsers) to the gateway REST API, and later MCP.
+2. Gateway to PostgreSQL.
+3. Gateway to external providers, websites and MCP servers (future).
+4. Gateway to inference providers (future, V1C-141).
+
+## Threats and controls (STRIDE)
+
+| Threat                                                     | Category              | Control now                                                                                                                                  | Planned                                                                                                                             |
+| ---------------------------------------------------------- | --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Gateway reachable from the LAN or internet without auth    | Spoofing, Info leak   | Loopback-only listen by default; Compose binds ports to 127.0.0.1                                                                            | Auth before any non-loopback mode is documented (V1C-146)                                                                           |
+| Credentials leak into logs, errors or git                  | Info disclosure       | `Secret` type, redacted parse errors, no query/header logging, gitleaks, password files in git-ignored `secrets/` mounted as Compose secrets | Secret manager integration for remote deployment                                                                                    |
+| Readiness errors reveal internal hosts                     | Info disclosure       | `/readyz` returns only up/down; cause goes to logs                                                                                           | -                                                                                                                                   |
+| SSRF through user-supplied URLs (provider fetch, webhooks) | Elevation, Info leak  | No outbound fetch exists yet; the healthcheck accepts loopback URLs only                                                                     | Egress allowlist, block private/link-local/metadata IPs after DNS resolution, re-check on redirect, DNS-rebinding defense (V1C-139) |
+| Prompt injection from scraped pages or MCP payloads        | Tampering, Elevation  | No inference exists; inference mode is locked to `mock`                                                                                      | Treat external text as data, never as instructions; tools read-only; structured outputs validated before use (V1C-141, V1C-143)     |
+| Malicious or compromised external MCP server               | Tampering, Spoofing   | Not integrated                                                                                                                               | Per-server allowlist, no credential forwarding, output schema validation (V1C-143)                                                  |
+| Request flood or slowloris                                 | Denial of service     | Header, read, write and idle timeouts; 1 MiB body limit; 16 KiB header limit; DB pool cap                                                    | Rate limiting per client and provider (V1C-139)                                                                                     |
+| Runaway paid inference                                     | Denial of wallet      | Live inference refused by config                                                                                                             | Reservations and hard budget cap before any live call (V1C-141)                                                                     |
+| Fabricated or stale prices presented as verified           | Tampering (integrity) | Not applicable yet                                                                                                                           | Field-level evidence and verification states (V1C-140)                                                                              |
+| Unauthorized payments                                      | Elevation             | `OCG_PAYMENTS_ENABLED=true` refuses to start                                                                                                 | Out of MVP; separate trust zone if ever built (V1C-147)                                                                             |
+| Database privilege abuse after compromise                  | Elevation             | Gateway uses `ocg_app` (no superuser, createdb or createrole)                                                                                | Separate migration role from the runtime role                                                                                       |
+| Container escape or host tampering                         | Elevation             | Distroless, nonroot, read-only rootfs, all capabilities dropped, no-new-privileges                                                           | Image signing and provenance (V1C-146)                                                                                              |
+| Vulnerable or tampered dependency                          | Tampering             | Pinned modules, images and actions; govulncheck; SBOM; Dependabot                                                                            | Signed releases                                                                                                                     |
+
+## Out of scope for now
+
+Multi-tenant isolation, TLS termination, remote deployment hardening and
+payment flows. Each one needs a review of this document before it is built.
