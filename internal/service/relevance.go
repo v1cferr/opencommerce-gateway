@@ -21,6 +21,9 @@ const (
 	// relevanceOther: a term is missing, or the title names something for
 	// the product instead of the product.
 	relevanceOther
+	// relevanceSilent: the title fits, but it does not say whether the
+	// product is wired or wireless, and the query does.
+	relevanceSilent
 	// relevanceMatch: the title has every term of the query.
 	relevanceMatch
 )
@@ -39,7 +42,15 @@ var accessories = wordSet(`para pra p compativel compatible for
 	pulseira almofada espuma refil cartucho toner antena parafuso tampa carcaca dobradica
 	vidro estojo cesto forro papel grade filtro flex conector botao
 	alto skin adesivo strap correia ventoinha gabinete painel prateleira
+	grip griptape skate feet mousepad dongle receptor
 	carregador charger fonte cartao cooler lente resistencia helice borracha mangueira`)
+
+// spares follow the product's name as often as they come before it: "Viper M3
+// Mouse Skates". A title with one is never the product.
+var spares = wordSet(`griptape skate feet reposicao replacement`)
+
+// connections contradict each other. A title may leave both out.
+var connections = map[string]string{"comfio": "semfio", "semfio": "comfio"}
 
 // goods are products of their own, "Teclado Logitech MX Keys", but parts or
 // extras next to a device's name: "Teclado ThinkPad T480", "Jogo FC 25 PS5".
@@ -138,11 +149,15 @@ func titleRelevance(query string, title *commerce.Field[string]) relevance {
 	if len(ts) == 0 || len(in) == 0 {
 		return relevanceUnknown
 	}
-	first := len(in)
+	first, silent := len(in), false
 	for i, term := range ts {
 		at := find(in, ts, i)
 		if at < 0 && term == "polegada" && i > 0 && hasDigit(ts[i-1]) {
 			continue // "TV 50" is a size without its unit
+		}
+		if other := connections[term]; at < 0 && other != "" && !slices.Contains(in, other) {
+			silent = true
+			continue
 		}
 		if at < 0 {
 			return relevanceOther
@@ -158,6 +173,9 @@ func titleRelevance(query string, title *commerce.Field[string]) relevance {
 			return relevanceOther
 		}
 	}
+	if slices.ContainsFunc(in, func(w string) bool { return spares[w] && !slices.Contains(ts, w) }) {
+		return relevanceOther
+	}
 	forDevice := slices.ContainsFunc(ts, func(t string) bool { return devices[t] })
 	for i, w := range in {
 		if i < first && (accessories[w] || goods[w] && forDevice || components[ts[0]] && computers[w]) || isNew && usedWords[w] {
@@ -166,6 +184,9 @@ func titleRelevance(query string, title *commerce.Field[string]) relevance {
 	}
 	if onlyConsole(ts) && !slices.Contains(in, "console") && slices.ContainsFunc(in[:first], func(w string) bool { return !consoleWords[w] }) {
 		return relevanceOther
+	}
+	if silent {
+		return relevanceSilent
 	}
 	return relevanceMatch
 }
@@ -263,7 +284,8 @@ var spellings = []struct {
 	to string
 }{
 	{regexp.MustCompile(`\b(?:sem fios?|wireless)\b`), "semfio"},
-	{regexp.MustCompile(`\bcom fios?\b`), "comfio"},
+	{regexp.MustCompile(`\b(?:com fios?|wired|cabead[oa]s?)\b`), "comfio"},
+	{regexp.MustCompile(`\bgrip tapes?\b`), "griptape"},
 	{regexp.MustCompile(`(\d)(?: ?["”]| ?''| ?pol(?:egadas?)?\b)`), "$1 polegada "},
 	{regexp.MustCompile(`(\d) ?(?:litros?|lts?|l)\b`), "$1 l "},
 	{regexp.MustCompile(`(\d) ?(?:metros?|mts?|m)\b`), "$1 m "},

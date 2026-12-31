@@ -23,9 +23,11 @@ const (
 // Constraints are requirements the user stated explicitly. Zero values
 // mean "no requirement".
 type Constraints struct {
-	MaxPrice *commerce.Money // list price at most this
+	MaxPrice *commerce.Money // the lower of the list and Pix prices at most this
 	InStock  bool            // must be purchasable now
 	GTIN     string          // must be exactly this item
+	MPN      string          // must have this manufacturer part number
+	NewOnly  bool            // must not be stated as used or refurbished
 }
 
 // Validate rejects constraints that could never be checked.
@@ -40,6 +42,9 @@ func (c Constraints) Validate() error {
 		if _, ok := GTIN14(c.GTIN); !ok {
 			errs = append(errs, errors.New("gtin: invalid check digit or length"))
 		}
+	}
+	if c.MPN != "" {
+		errs = append(errs, validPartNumber(c.MPN))
 	}
 	return errors.Join(errs...)
 }
@@ -64,12 +69,8 @@ func Check(o commerce.Offer, c Constraints) Assessment {
 		}
 	}
 	if c.MaxPrice != nil {
-		limit := *c.MaxPrice
-		v := assess(o.ListPrice, func(m commerce.Money) bool {
-			n, err := m.Cmp(limit)
-			return err == nil && n <= 0
-		})
-		note(v, "price "+describe(o.ListPrice.Status, v)+" against max "+limit.String())
+		v, status := assessPrice(o, *c.MaxPrice)
+		note(v, "price "+describe(status, v)+" against max "+c.MaxPrice.String())
 	}
 	if c.InStock {
 		v := assess(o.Stock, func(s commerce.StockState) bool {
@@ -87,10 +88,32 @@ func Check(o commerce.Offer, c Constraints) Assessment {
 			note(Reject, "gtin is a different item")
 		}
 	}
+	if c.MPN != "" {
+		if v, reason := checkPartNumber(o, c.MPN); v != Match {
+			note(v, reason)
+		}
+	}
+	if c.NewOnly && o.Condition != nil && o.Condition.Value != nil && *o.Condition.Value != commerce.ConditionNew {
+		note(Reject, "not new: "+string(*o.Condition.Value))
+	}
 	if a.Verdict == "" {
 		a.Verdict = Match
 	}
 	return a
+}
+
+// assessPrice checks the lower of the two prices a buyer can pay. An offer
+// that states only its Pix price is judged by it: no other is lower.
+func assessPrice(o commerce.Offer, limit commerce.Money) (Verdict, commerce.Status) {
+	within := func(m commerce.Money) bool {
+		n, err := m.Cmp(limit)
+		return err == nil && n <= 0
+	}
+	list, pix := assess(o.ListPrice, within), assess(o.PixPrice, within)
+	if pix == Match || o.ListPrice.Status == commerce.StatusUnknown && pix == Reject {
+		return pix, o.PixPrice.Status
+	}
+	return list, o.ListPrice.Status
 }
 
 // assess applies ok to a field. Conflicting fields match only when every

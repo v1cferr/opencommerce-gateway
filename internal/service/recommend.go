@@ -22,7 +22,7 @@ const (
 
 // Caveats every recommendation carries: what the ranking does not do.
 const (
-	CaveatPriceOnly    = "Ranked by confirmed price only. Specifications, condition (new, used, refurbished), warranty and seller reputation are not weighed: compare them before buying."
+	CaveatPriceOnly    = "Ranked by confirmed price only. Specifications, warranty and seller reputation are not weighed, and neither is condition (new, used, refurbished) unless new_only is set: compare them before buying."
 	CaveatNoShipping   = "Shipping is not included in the prices: it depends on the merchant and the destination."
 	CaveatPartial      = "Some providers did not answer; cheaper offers may exist."
 	CaveatNoSources    = "No provider is configured or none answered: there is nothing to recommend."
@@ -30,6 +30,8 @@ const (
 	CaveatRelevance    = "The product is matched by the words in the offer's title. Check that the pick is the product itself and not an accessory, a part or another model."
 	CaveatOther        = "Offers whose title does not clearly name this product were left out (other_products); search_products lists them, and a GTIN identifies the item exactly."
 	CaveatQueryPrice   = "The price written in the query was not applied: give it as max_price."
+	uncertainCondition = "the source does not say whether the item is new"
+	uncertainWarranty  = "the source does not state a warranty"
 	reasonCheapest     = "lowest confirmed price for this item among the offers found"
 	reasonCorroborated = "price confirmed by more than one source"
 	reasonPix          = "price is the Pix price"
@@ -39,7 +41,9 @@ const (
 type RecommendInput struct {
 	Query        string `json:"query" jsonschema:"the product, as a person would type it, 1 to 200 characters"`
 	CEP          string `json:"cep,omitempty" jsonschema:"optional Brazilian postal code (8 digits) for delivery context"`
-	MaxPrice     string `json:"max_price,omitempty" jsonschema:"optional budget in BRL as a decimal string, e.g. 2500.00; compared with the list price"`
+	MaxPrice     string `json:"max_price,omitempty" jsonschema:"optional budget in BRL as a decimal string, e.g. 2500.00; compared with the lower of the list and Pix prices"`
+	MPN          string `json:"mpn,omitempty" jsonschema:"optional manufacturer part number, e.g. AB01-04640100: only offers that state it can be the pick; regional suffixes are accepted"`
+	NewOnly      bool   `json:"new_only,omitempty" jsonschema:"leave out offers stated as used or refurbished"`
 	GTIN         string `json:"gtin,omitempty" jsonschema:"optional exact item (GTIN-8, 12, 13 or 14)"`
 	Alternatives int    `json:"alternatives,omitempty" jsonschema:"how many alternatives besides the pick, 1 to 20 (default 5)"`
 }
@@ -59,6 +63,8 @@ type Choice struct {
 	OtherMerchants int             `json:"other_merchants"`
 	NextPrice      *commerce.Money `json:"next_price,omitempty"`
 	Reasons        []string        `json:"reasons"`
+	// Uncertain lists what a buyer may care about and the source leaves out.
+	Uncertain []string `json:"uncertain,omitempty"`
 }
 
 // ToCheck is an offer that may be cheaper than the pick but whose price,
@@ -103,7 +109,7 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 	case n < 0 || n > MaxAlternatives:
 		return RecommendOutput{}, invalid("alternatives must be 1 to %d", MaxAlternatives)
 	}
-	res, err := s.SearchProducts(ctx, SearchInput{Query: in.Query, CEP: in.CEP, MaxPrice: in.MaxPrice, GTIN: in.GTIN, Limit: MaxResults})
+	res, err := s.SearchProducts(ctx, SearchInput{Query: in.Query, CEP: in.CEP, MaxPrice: in.MaxPrice, GTIN: in.GTIN, MPN: in.MPN, NewOnly: in.NewOnly, Limit: MaxResults})
 	if err != nil {
 		return RecommendOutput{}, err
 	}
@@ -121,6 +127,10 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 		out.Caveats = append(out.Caveats, CaveatQueryPrice)
 	}
 
+	query := in.Query
+	if in.NewOnly {
+		query += " novo"
+	}
 	type cand struct {
 		offer commerce.Offer
 		price commerce.Money
@@ -132,7 +142,12 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 		match := relevanceMatch
 		// An offer that states a GTIN passed the constraint on it.
 		if byTitle || !strings.HasPrefix(o.VariantID, "gtin:") {
-			match = titleRelevance(in.Query, o.Title)
+			match = titleRelevance(query, o.Title)
+		}
+		// Offers that do not state the part number asked for stop below, at
+		// the constraints. For the others it says what the title leaves out.
+		if in.MPN != "" && match != relevanceOther && res.Assessments[o.ID].Verdict == resolve.Match {
+			match = relevanceMatch
 		}
 		switch {
 		case match == relevanceOther:
@@ -157,6 +172,9 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 			continue
 		case match == relevanceUnknown:
 			out.ToCheck = append(out.ToCheck, ToCheck{o, "the source gives no title, so the product is not confirmed"})
+			continue
+		case match == relevanceSilent:
+			out.ToCheck = append(out.ToCheck, ToCheck{o, "the title does not say whether it is wired or wireless; a part number (mpn) would settle it"})
 			continue
 		}
 		key := o.ID
@@ -202,6 +220,12 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 		}
 		if g[0].kind == "pix" {
 			c.Reasons = append(c.Reasons, reasonPix)
+		}
+		if f := g[0].offer.Condition; f == nil || f.Value == nil {
+			c.Uncertain = append(c.Uncertain, uncertainCondition)
+		}
+		if f := g[0].offer.WarrantyMonths; f == nil || f.Value == nil {
+			c.Uncertain = append(c.Uncertain, uncertainWarranty)
 		}
 		choices = append(choices, c)
 		bests = append(bests, g[0])

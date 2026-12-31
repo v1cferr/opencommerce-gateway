@@ -47,7 +47,7 @@ func New(svc *service.Service, version string) *mcp.Server {
 	}, adapt(svc.CompareOffers))
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "recommend_products",
-		Description: "Find the best options for a product across configured providers. Returns one pick (the lowest price that is confirmed, with confirmed stock), ranked alternatives (other items, each at its cheapest merchant), cheaper offers that still need checking, and caveats. Ranking weighs confirmed price only, never specifications, condition or seller reputation: tell the user so.",
+		Description: "Find the best options for a product across configured providers. Returns one pick (the lowest price that is confirmed, with confirmed stock), ranked alternatives (other items, each at its cheapest merchant), cheaper offers that still need checking, and caveats. Give mpn, the manufacturer part number, when the exact model matters: titles often leave out what sets variants apart. Ranking weighs confirmed price only, never specifications or seller reputation; each option lists what its source does not state under uncertain. Tell the user so.",
 		Annotations: ro("Recommend products"),
 	}, adapt(svc.RecommendProducts))
 	if svc.Verifier != nil {

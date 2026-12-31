@@ -69,6 +69,9 @@ type Variant struct {
 	Attributes map[string]Field[string] `json:"attributes,omitempty"`
 }
 
+// MaxWarrantyMonths bounds a plausible warranty.
+const MaxWarrantyMonths = 600
+
 // Merchant sells offers. Domain identifies its storefront.
 type Merchant struct {
 	ID     string `json:"id"`
@@ -85,6 +88,23 @@ const (
 	StockOutOfStock StockState = "out_of_stock"
 	StockPreorder   StockState = "preorder"
 )
+
+// Condition is the state of the item, as the source states it.
+type Condition string
+
+const (
+	ConditionNew         Condition = "new"
+	ConditionUsed        Condition = "used"
+	ConditionRefurbished Condition = "refurbished"
+)
+
+func (c Condition) validate() error {
+	switch c {
+	case ConditionNew, ConditionUsed, ConditionRefurbished:
+		return nil
+	}
+	return fmt.Errorf("condition %q is not supported", c)
+}
 
 // InstallmentPlan is "N x R$ X" as advertised. Total can differ from the
 // cash price when the plan has interest.
@@ -120,7 +140,13 @@ type Offer struct {
 	// Title is the product name as the source states it: third-party text
 	// for display, never used to identify the item. Absent when the
 	// source gives none.
-	Title        *Field[string]         `json:"title,omitempty"`
+	Title *Field[string] `json:"title,omitempty"`
+	// MPN is the manufacturer's part number, Condition whether the item is
+	// new, WarrantyMonths the warranty. Absent when the source is silent.
+	MPN            *Field[string]    `json:"mpn,omitempty"`
+	Condition      *Field[Condition] `json:"condition,omitempty"`
+	WarrantyMonths *Field[int]       `json:"warranty_months,omitempty"`
+
 	ObservedAt   time.Time              `json:"observed_at"`
 	ListPrice    Field[Money]           `json:"list_price"`
 	PixPrice     Field[Money]           `json:"pix_price"`
@@ -152,6 +178,25 @@ func (o Offer) Validate() error {
 		errs = append(errs, validateField("title", *o.Title, idx, func(s string) error {
 			if strings.TrimSpace(s) == "" {
 				return errors.New("empty")
+			}
+			return nil
+		}))
+	}
+	if o.MPN != nil {
+		errs = append(errs, validateField("mpn", *o.MPN, idx, func(s string) error {
+			if strings.TrimSpace(s) == "" {
+				return errors.New("empty")
+			}
+			return nil
+		}))
+	}
+	if o.Condition != nil {
+		errs = append(errs, validateField("condition", *o.Condition, idx, Condition.validate))
+	}
+	if o.WarrantyMonths != nil {
+		errs = append(errs, validateField("warranty_months", *o.WarrantyMonths, idx, func(n int) error {
+			if n < 1 || n > MaxWarrantyMonths {
+				return fmt.Errorf("%d is outside 1..%d", n, MaxWarrantyMonths)
 			}
 			return nil
 		}))

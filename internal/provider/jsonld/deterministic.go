@@ -212,6 +212,14 @@ func microProduct(scope *html.Node) ldProduct {
 			if p.brand == "" {
 				p.brand = scopeName(pr)
 			}
+		case "mpn":
+			if !pr.scope && p.mpn == "" {
+				p.mpn = value(pr.node)
+			}
+		case "itemCondition":
+			if !pr.scope && p.condition == "" {
+				p.condition = value(pr.node)
+			}
 		case "gtin13", "gtin14", "gtin12", "gtin8", "gtin":
 			if !pr.scope && p.gtin == "" {
 				p.gtin = value(pr.node)
@@ -245,7 +253,7 @@ func microOffer(scope *html.Node) []ldOffer {
 	for _, pr := range props(scope) {
 		var v string
 		switch pr.name {
-		case "price", "lowPrice", "highPrice", "priceCurrency", "availability":
+		case "price", "lowPrice", "highPrice", "priceCurrency", "availability", "itemCondition":
 			v = value(pr.node)
 		case "seller":
 			v = scopeName(pr)
@@ -260,7 +268,7 @@ func microOffer(scope *html.Node) []ldOffer {
 		}
 		return ""
 	}
-	base := ldOffer{currency: only("priceCurrency"), seller: only("seller")}
+	base := ldOffer{currency: only("priceCurrency"), seller: only("seller"), condition: only("itemCondition")}
 	prices := got["price"]
 	if isType(scope, "AggregateOffer") {
 		low, high := got["lowPrice"], got["highPrice"]
