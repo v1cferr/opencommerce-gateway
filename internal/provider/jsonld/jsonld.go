@@ -71,8 +71,9 @@ type robotsEntry struct {
 	expires     time.Time
 }
 
-// robotsRetry is how long a server error on robots.txt is remembered. It is
-// a temporary failure, not a rule, so it must not last as long as one.
+// robotsRetry is how long a server error or a refused request rate on
+// robots.txt is remembered. It is a temporary failure, not a rule, so it must
+// not last as long as one.
 const robotsRetry = 5 * time.Minute
 
 // New returns a Verifier that fetches through f.
@@ -151,7 +152,7 @@ func (v *Verifier) allowed(ctx context.Context, u *url.URL) error {
 			return fmt.Errorf("%w: robots.txt unreachable: %w", provider.ErrUnavailable, err)
 		case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 			// data stays nil: disallow everything
-		case resp.StatusCode >= 500:
+		case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
 			e.unavailable, e.expires = true, v.now().Add(robotsRetry)
 		case resp.StatusCode >= 400:
 			e.data = &robotstxt.RobotsData{} // no rules: allow
@@ -167,7 +168,7 @@ func (v *Verifier) allowed(ctx context.Context, u *url.URL) error {
 		v.mu.Unlock()
 	}
 	if e.unavailable {
-		return fmt.Errorf("%w: robots.txt of %s answered with a server error", provider.ErrUnavailable, host)
+		return fmt.Errorf("%w: robots.txt of %s could not be read", provider.ErrUnavailable, host)
 	}
 	path := u.EscapedPath()
 	if u.RawQuery != "" {
@@ -329,7 +330,7 @@ func product(m map[string]any) ldProduct {
 			availability: str(om["availability"]), seller: str(om["seller"]),
 			url: str(om["url"]),
 		}
-		if of.price == "" && hasType(om, "AggregateOffer") {
+		if hasType(om, "AggregateOffer") {
 			p.offers = append(p.offers, priceRange(of, m2num(om["lowPrice"]), m2num(om["highPrice"]))...)
 			continue
 		}
@@ -340,14 +341,22 @@ func product(m map[string]any) ldProduct {
 
 // priceRange turns an AggregateOffer into one offer per end of its range, so
 // a real range is a conflict and an equal one a single price. Half a range
-// says nothing about what this product costs: its price stays unknown.
+// says nothing about what this product costs: its price stays unknown. A
+// price next to the range counts as one more statement.
 func priceRange(of ldOffer, low, high json.Number) []ldOffer {
-	if low == "" || high == "" {
+	switch {
+	case low == "" && high == "":
+		return []ldOffer{of}
+	case low == "" || high == "":
+		of.price = ""
 		return []ldOffer{of}
 	}
 	lowest, highest := of, of
 	lowest.price, highest.price = low, high
-	return []ldOffer{lowest, highest}
+	if of.price == "" {
+		return []ldOffer{lowest, highest}
+	}
+	return []ldOffer{of, lowest, highest}
 }
 
 func m2num(v any) json.Number {
@@ -386,16 +395,23 @@ func toOffer(p ldProduct, resp egress.Response, method commerce.Method) commerce
 
 	// Prices: one distinct value is verified; several distinct values on
 	// the same page are reported as a conflict, never silently picked.
+	// A price that cannot be read may differ from the ones that can, so it
+	// leaves the price unknown.
 	var prices []commerce.Money
+	unreadable := false
 	var stock []commerce.StockState
 	for _, of := range p.offers {
 		if of.seller != "" && o.Merchant.Name == host {
 			o.Merchant.Name = of.seller
 		}
 		if of.currency == string(commerce.BRL) {
+			m, err := commerce.Parse(string(of.price), commerce.BRL)
+			switch {
+			case err != nil:
+				unreadable = unreadable || of.price != ""
 			// A zero price is a placeholder (sold out, "ask for a quote"),
 			// never "free".
-			if m, err := commerce.Parse(string(of.price), commerce.BRL); err == nil && m.AmountMinor > 0 && !containsMoney(prices, m) {
+			case m.AmountMinor > 0 && !containsMoney(prices, m):
 				prices = append(prices, m)
 			}
 		}
@@ -403,9 +419,9 @@ func toOffer(p ldProduct, resp egress.Response, method commerce.Method) commerce
 			stock = append(stock, s)
 		}
 	}
-	switch len(prices) {
-	case 0:
-	case 1:
+	switch {
+	case unreadable || len(prices) == 0:
+	case len(prices) == 1:
 		o.ListPrice = commerce.Known(commerce.StatusVerified, prices[0], evidenceID)
 	default:
 		f := commerce.Field[commerce.Money]{Status: commerce.StatusConflicting}

@@ -85,7 +85,7 @@ func New(cfg Config) *Client {
 			if err := c.checkURL(req.URL); err != nil {
 				return err
 			}
-			if check, ok := req.Context().Value(redirectCheckKey{}).(RedirectCheck); ok {
+			if check, ok := req.Context().Value(redirectCheckKey{}).(RedirectCheck); ok && check != nil {
 				return check(req.Context(), req.URL)
 			}
 			return nil
@@ -167,9 +167,9 @@ type Response struct {
 // Every redirect is checked against the allowlist, and by onRedirect when it
 // is not nil.
 func (c *Client) Get(ctx context.Context, rawURL string, onRedirect RedirectCheck) (Response, error) {
-	if onRedirect != nil {
-		ctx = context.WithValue(ctx, redirectCheckKey{}, onRedirect)
-	}
+	// Set even when nil: a check that fetches something itself must not
+	// pass its own caller's check on, or it would call itself forever.
+	ctx = context.WithValue(ctx, redirectCheckKey{}, onRedirect)
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return Response{}, fmt.Errorf("%w: unparseable URL", ErrBlocked)

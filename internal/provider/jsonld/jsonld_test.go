@@ -102,6 +102,7 @@ func TestRobotsTxt(t *testing.T) {
 		{"disallowed for our bot", page{200, "User-agent: OpenCommerceGatewayBot\nDisallow: /\n\nUser-agent: *\nAllow: /\n"}, ErrDisallowed},
 		{"robots refused (403)", page{403, ""}, ErrDisallowed},
 		{"robots erroring (503)", page{503, ""}, provider.ErrUnavailable},
+		{"robots throttled (429)", page{429, ""}, provider.ErrUnavailable},
 		{"no robots (404) allows", page{404, ""}, nil},
 	}
 	for _, tc := range cases {
@@ -179,6 +180,10 @@ func TestPriceEdgeCases(t *testing.T) {
 		{"same price twice", `[{"@type":"Offer","price":"10.00","priceCurrency":"BRL"},{"@type":"Offer","price":"10.00","priceCurrency":"BRL"}]`, commerce.StatusVerified},
 		{"aggregate with one price", `{"@type":"AggregateOffer","lowPrice":"99.00","highPrice":"99.00","priceCurrency":"BRL"}`, commerce.StatusVerified},
 		{"aggregate range is not one price", `{"@type":"AggregateOffer","lowPrice":"99.90","highPrice":"499.90","priceCurrency":"BRL"}`, commerce.StatusConflicting},
+		{"aggregate range next to a price", `{"@type":"AggregateOffer","price":"99.90","lowPrice":"99.90","highPrice":"499.90","priceCurrency":"BRL"}`, commerce.StatusConflicting},
+		{"aggregate price that is one end of a range", `{"@type":"AggregateOffer","price":"99.90","lowPrice":"99.90","priceCurrency":"BRL"}`, commerce.StatusUnknown},
+		{"aggregate with an unreadable end", `{"@type":"AggregateOffer","lowPrice":"899.90","highPrice":"1,299.90","priceCurrency":"BRL"}`, commerce.StatusUnknown},
+		{"one readable and one unreadable price", `[{"@type":"Offer","price":"10.00","priceCurrency":"BRL"},{"@type":"Offer","price":"12,00","priceCurrency":"BRL"}]`, commerce.StatusUnknown},
 		{"aggregate \"from\" price alone", `{"@type":"AggregateOffer","lowPrice":"99.00","priceCurrency":"BRL"}`, commerce.StatusUnknown},
 		{"other currency", `{"@type":"Offer","price":"10.00","priceCurrency":"USD"}`, commerce.StatusUnknown},
 		{"comma decimal is not guessed", `{"@type":"Offer","price":"10,00","priceCurrency":"BRL"}`, commerce.StatusUnknown},
@@ -459,20 +464,22 @@ func TestMicrodataInsidePageItems(t *testing.T) {
 }
 
 func TestMicrodataPriceRange(t *testing.T) {
-	page := func(low, high string) string {
+	page := func(price, low, high string) string {
 		return `<div itemscope itemtype="https://schema.org/Product"><div itemprop="offers" itemscope itemtype="https://schema.org/AggregateOffer">
-			<meta itemprop="lowPrice" content="` + low + `"><meta itemprop="highPrice" content="` + high + `"><meta itemprop="priceCurrency" content="BRL"></div></div>`
+			<meta itemprop="price" content="` + price + `"><meta itemprop="lowPrice" content="` + low + `"><meta itemprop="highPrice" content="` + high + `"><meta itemprop="priceCurrency" content="BRL"></div></div>`
 	}
 	for _, tc := range []struct {
-		low, high string
-		want      commerce.Status
+		price, low, high string
+		want             commerce.Status
 	}{
-		{"99.90", "499.90", commerce.StatusConflicting},
-		{"99.90", "99.90", commerce.StatusVerified},
-		{"99.90", "", commerce.StatusUnknown},
+		{"", "99.90", "499.90", commerce.StatusConflicting},
+		{"99.90", "99.90", "499.90", commerce.StatusConflicting},
+		{"", "99.90", "99.90", commerce.StatusVerified},
+		{"", "99.90", "", commerce.StatusUnknown},
+		{"", "899.90", "1,299.90", commerce.StatusUnknown},
 	} {
-		if o := lookupPage(t, page(tc.low, tc.high)); o.ListPrice.Status != tc.want {
-			t.Errorf("%s to %s: status %s, want %s", tc.low, tc.high, o.ListPrice.Status, tc.want)
+		if o := lookupPage(t, page(tc.price, tc.low, tc.high)); o.ListPrice.Status != tc.want {
+			t.Errorf("%s, %s to %s: status %s, want %s", tc.price, tc.low, tc.high, o.ListPrice.Status, tc.want)
 		}
 	}
 }

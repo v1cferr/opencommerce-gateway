@@ -202,7 +202,7 @@ func microOffer(scope *html.Node) []ldOffer {
 			o.seller = scopeName(pr)
 		}
 	}
-	if o.price == "" && isType(scope, "AggregateOffer") {
+	if isType(scope, "AggregateOffer") {
 		return priceRange(o, json.Number(low), json.Number(high))
 	}
 	return []ldOffer{o}
