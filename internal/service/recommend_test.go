@@ -237,6 +237,29 @@ func TestTitleRelevance(t *testing.T) {
 		{"arroz 5 quilos", "Arroz Aurora 5kg", relevanceMatch},
 		{"caixa d'agua 1000 l", "Caixa d'Água Aurora 1000 litros", relevanceMatch},
 		{"iphone 5g", "iPhone 5G 0g", relevanceMatch},
+		// A smaller number of bytes next to the capacity is a speed or a cache.
+		{"pen drive 2gb", "Pen Drive Aurora 64GB leitura 2000MB", relevanceOther},
+		{"pen drive 1gb", "Pen Drive 64GB 1000 MB por segundo", relevanceOther},
+		{"ssd 6gb", "SSD 480GB SATA 6000Mb", relevanceOther},
+		{"adaptador 1gb", "Adaptador Aurora 1000MB/s", relevanceOther},
+		{"racao 15kg", "Ração Aurora 1-15000g", relevanceMatch},
+		{"hd externo 4tb", "HD Externo Seagate 4000GB cache 256MB", relevanceMatch},
+		// The G of a part number is not a gram.
+		{"ssd kingston snv3s2000g", "SSD Kingston NV3 SNV3S/2000G", relevanceMatch},
+		{"ssd kingston snv3s/2000g", "SSD Kingston NV3 SNV3S2000G", relevanceMatch},
+		{"ssd kingston snv3s/2000g", "SSD Kingston SNV3S 2kg", relevanceOther},
+		{"ssd kingston nv3 2tb", "SSD Kingston NV3 SNV3S/2000G 2000GB", relevanceMatch},
+		// The size is one word, which is not the number of a model.
+		{"galaxy s24 1tb", "Galaxy S24 1000GB Ultra", relevanceOther},
+		{"echo dot 5", "Echo Dot 5000 g", relevanceOther},
+		{"moto g 5", "Moto G 5000g", relevanceOther},
+		// 1024 only where a thousand does not divide it.
+		{"celular 128gb", "Celular Aurora 128000 MB", relevanceMatch},
+		{"celular 125gb", "Celular Aurora 128000 MB", relevanceOther},
+		{"memoria 3gb", "Memória Aurora 3072MB", relevanceMatch},
+		// So these are one size, although one is 2.4% larger.
+		{"ssd 1tb", "SSD Aurora 1024GB", relevanceMatch},
+		{"ssd 1000gb", "SSD Aurora 1024GB", relevanceMatch},
 		{"!!!", "Produto", relevanceUnknown},
 	} {
 		title := commerce.Known(commerce.StatusVerified, tc.title, "e1")

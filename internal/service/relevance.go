@@ -304,21 +304,58 @@ var spellings = []struct {
 var thousands = regexp.MustCompile(`\b(\d{1,3})\.(\d{3})(\D|$)`)
 
 // sizes are amounts that one title writes in one unit and another in the next:
-// 4TB and 4000GB. What follows tells a speed from a size.
+// 4TB and 4000GB. What follows tells a speed from a size, and what is before a
+// part number, as in SNV3S/2000G, from grams.
 var (
-	sizes  = regexp.MustCompile(`\b(\d+(?:[.,]\d+)?) ?(tb|gb|mb|kg|quilos?|kilos?|gramas?|g|ml|litros?|lts?|l)\b(/s)?`)
+	sizes  = regexp.MustCompile(`([a-z0-9]*)([/-]?)\b(\d+(?:[.,]\d+)?) ?(tb|gb|mb|kg|quilos?|kilos?|gramas?|g|ml|litros?|lts?|l)\b(/s)?`)
 	scales = [][]string{{"mb", "gb", "tb"}, {"g", "kg"}, {"ml", "l"}}
 )
 
-// sameSize writes a size in the largest unit that leaves one or more of it.
-// Storage is counted in thousands on the box and in 1024 by computers.
-func sameSize(s string) string {
-	m := sizes.FindStringSubmatch(s)
-	n, ok := new(big.Rat).SetString(strings.Replace(m[1], ",", ".", 1))
-	if !ok || m[3] != "" {
-		return s
+// size is one amount found in a text.
+type size struct {
+	from, to int // where it is
+	n        *big.Rat
+	scale    []string
+	at       int // its unit in the scale
+}
+
+// sameSizes writes each size in the largest unit that leaves one or more of
+// it, as one word. Of several sizes in bytes, only the largest is a capacity:
+// the others are speeds and caches.
+func sameSizes(s string) string {
+	var found []size
+	most := new(big.Rat)
+	for _, m := range sizes.FindAllStringSubmatchIndex(s, -1) {
+		before, joint, unit := s[m[2]:m[3]], s[m[4]:m[5]], s[m[8]:m[9]]
+		n, ok := new(big.Rat).SetString(strings.Replace(s[m[6]:m[7]], ",", ".", 1))
+		if !ok || m[10] >= 0 || unit == "g" && joint != "" && hasDigit(before) && strings.ContainsFunc(before, unicode.IsLetter) {
+			continue
+		}
+		x := size{from: m[6], to: m[9], n: n}
+		x.normalize(unit)
+		if x.scale[0] == "mb" {
+			if b := x.inFirstUnit(); b.Cmp(most) > 0 {
+				most = b
+			}
+		}
+		found = append(found, x)
 	}
-	unit := m[2]
+	var b strings.Builder
+	at := 0
+	for _, x := range found {
+		if x.scale[0] == "mb" && x.inFirstUnit().Cmp(most) < 0 {
+			continue
+		}
+		b.WriteString(s[at:x.from])
+		b.WriteString(strings.TrimRight(strings.TrimRight(x.n.FloatString(6), "0"), "."))
+		b.WriteString(x.scale[x.at])
+		at = x.to
+	}
+	return b.String() + s[at:]
+}
+
+// normalize finds the largest unit that leaves one or more of x.
+func (x *size) normalize(unit string) {
 	switch {
 	case strings.HasPrefix(unit, "l"):
 		unit = "l"
@@ -327,36 +364,37 @@ func sameSize(s string) string {
 	case strings.HasPrefix(unit, "q"), strings.HasPrefix(unit, "ki"):
 		unit = "kg"
 	}
-	was, thousand, one := m[2], big.NewRat(1000, 1), big.NewRat(1, 1)
-	for _, scale := range scales {
-		at := slices.Index(scale, unit)
-		if at < 0 {
-			continue
+	i := slices.IndexFunc(scales, func(scale []string) bool { return slices.Contains(scale, unit) })
+	x.scale = scales[i]
+	x.at = slices.Index(x.scale, unit)
+	thousand, binary, one := big.NewRat(1000, 1), big.NewRat(1024, 1), big.NewRat(1, 1)
+	divides := func(by *big.Rat) bool { return new(big.Rat).Quo(x.n, by).IsInt() }
+	for ; x.at+1 < len(x.scale) && x.n.Cmp(thousand) >= 0; x.at++ {
+		// Boxes count bytes in thousands, and computers in 1024.
+		if x.scale[0] == "mb" && divides(binary) && !divides(thousand) {
+			x.n.Quo(x.n, binary)
+		} else {
+			x.n.Quo(x.n, thousand)
 		}
-		for ; at+1 < len(scale) && n.Cmp(thousand) >= 0; at++ {
-			by := thousand
-			if binary := big.NewRat(1024, 1); scale[0] == "mb" && new(big.Rat).Quo(n, binary).IsInt() {
-				by = binary
-			}
-			n.Quo(n, by)
-		}
-		for ; at > 0 && n.Cmp(one) < 0; at-- {
-			n.Mul(n, thousand)
-		}
-		unit = scale[at]
 	}
-	if unit == was {
-		return s // also the 5G of a phone
+	for ; x.at > 0 && x.n.Cmp(one) < 0; x.at-- {
+		x.n.Mul(x.n, thousand)
 	}
-	v := n.FloatString(6)
-	return strings.TrimRight(strings.TrimRight(v, "0"), ".") + " " + unit
+}
+
+func (x *size) inFirstUnit() *big.Rat {
+	n := new(big.Rat).Set(x.n)
+	for range x.at {
+		n.Mul(n, big.NewRat(1000, 1))
+	}
+	return n
 }
 
 // words splits s into lowercase words without accents. The plural "s" is
 // dropped only from words without digits: a T480s is not a T480.
 func words(s string) []string {
 	s = ordinal.ReplaceAllString(fold(s), "$1 ")
-	s = sizes.ReplaceAllStringFunc(thousands.ReplaceAllString(s, "$1$2$3"), sameSize)
+	s = sameSizes(thousands.ReplaceAllString(s, "$1$2$3"))
 	for _, x := range spellings {
 		s = x.re.ReplaceAllString(s, x.to)
 	}
