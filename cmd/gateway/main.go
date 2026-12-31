@@ -212,7 +212,7 @@ func startBackground(ctx context.Context, svc *service.Service, stores []*sitema
 	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	sched := &monitor.Scheduler{
-		Store: svc.Monitor, Check: svc.CheckWatch, Logger: logger.With("component", "monitor"),
+		Store: svc.Monitor, Check: svc.CheckWatch, Now: svc.Now, Logger: logger.With("component", "monitor"),
 		HostGap:  monitor.DefaultHostGap,
 		Describe: func(err error) string { _, msg := service.Describe(err); return msg },
 	}

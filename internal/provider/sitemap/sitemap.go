@@ -533,11 +533,17 @@ func hasAll(line string, must []string) bool {
 }
 
 // words turns the path of an address into text: "/p/12/mouse-m3" into
-// "p 12 mouse m3".
+// "12 mouse m3". A part of one letter names a kind of page, not the product.
 func words(raw string) string {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return ""
 	}
-	return strings.Join(strings.FieldsFunc(u.Path, func(r rune) bool { return strings.ContainsRune("/-_+.", r) }), " ")
+	var out []string
+	for part := range strings.SplitSeq(u.Path, "/") {
+		if len(part) > 1 || part != "" && part[0] >= '0' && part[0] <= '9' {
+			out = append(out, strings.FieldsFunc(part, func(r rune) bool { return strings.ContainsRune("-_+.", r) })...)
+		}
+	}
+	return strings.Join(out, " ")
 }

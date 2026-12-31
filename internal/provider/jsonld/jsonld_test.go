@@ -690,3 +690,24 @@ func TestManyBlocksOfOneProductAreCheap(t *testing.T) {
 		t.Errorf("took %s", d)
 	}
 }
+
+// A page can say until when its price holds. After that it is an old price,
+// even on a page read right now.
+func TestPriceWithAnEnd(t *testing.T) {
+	read := time.Date(2026, 12, 31, 22, 0, 0, 0, time.FixedZone("", -3*3600))
+	for until, want := range map[string]commerce.Status{
+		"2026-12-31":               commerce.StatusVerified, // the whole day, in Brazil
+		"2026-12-30":               commerce.StatusStale,
+		"2027-01-04T17:00:00.000Z": commerce.StatusVerified,
+		"2026-12-31T23:00:00Z":     commerce.StatusStale,
+		"2026-12-31T21:59:59":      commerce.StatusStale, // no zone: Brazil's
+		"31/12/2020":               commerce.StatusVerified,
+		"":                         commerce.StatusVerified,
+	} {
+		p := ldProduct{name: "Fone", offers: []ldOffer{{price: "250.00", currency: "BRL", until: until}}}
+		u, _ := url.Parse(productURL)
+		if o := toOffer(p, egress.Response{URL: u, FetchedAt: read}, commerce.MethodJSONLD); o.ListPrice.Status != want || amount(o.ListPrice) != 25000 {
+			t.Errorf("%q: %+v, want %s", until, o.ListPrice, want)
+		}
+	}
+}

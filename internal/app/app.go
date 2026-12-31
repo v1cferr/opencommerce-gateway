@@ -4,6 +4,7 @@
 package app
 
 import (
+	"cmp"
 	"log/slog"
 	"time"
 
@@ -28,6 +29,8 @@ type Options struct {
 	// Gap is the time between two requests to a store: 0 is the default, and
 	// less than 0 is none, for stores that are not real.
 	Gap time.Duration
+	// SearchTimeout replaces the time one store has to answer a search.
+	SearchTimeout time.Duration
 }
 
 func (o Options) fetcher(c egress.Config) jsonld.Fetcher {
@@ -63,7 +66,10 @@ func newSearchRouter(cfg config.Config, logger *slog.Logger, o Options) (*federa
 		}
 		// A search reads a few pages of the store, one by one.
 		pol := federation.DefaultPolicy
-		pol.Timeout = discoveryTimeout
+		pol.Timeout = cmp.Or(o.SearchTimeout, discoveryTimeout)
+		if o.Gap < 0 { // nobody to be polite to
+			pol.RatePerSecond, pol.Burst = 1e6, 1e6
+		}
 		opts = append(opts, federation.WithPolicy(st.Info().ID, pol))
 	}
 	var ids []string

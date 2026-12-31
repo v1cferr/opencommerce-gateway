@@ -283,3 +283,17 @@ func TestOneBrokenFileDoesNotLoseTheOthers(t *testing.T) {
 		}
 	}
 }
+
+// In a title "p/" is short for "para" and marks an accessory. In an address it
+// is only where the store keeps its products.
+func TestWordsOfAnAddress(t *testing.T) {
+	for raw, want := range map[string]string{
+		base + "/p/12/mouse-viper-m3":  "12 mouse viper m3",
+		base + "/mouse-viper-m3/p":     "mouse viper m3",
+		base + "/cabo-p-mouse-viper/9": "cabo p mouse viper 9",
+	} {
+		if got := words(raw); got != want {
+			t.Errorf("%s: %q, want %q", raw, got, want)
+		}
+	}
+}
