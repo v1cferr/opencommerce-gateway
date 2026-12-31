@@ -392,6 +392,10 @@ func TestBlocksOfOneProductAreCombined(t *testing.T) {
 	if err != nil || o.ListPrice.Status != commerce.StatusConflicting {
 		t.Errorf("tracking parameter: %+v %v", o.ListPrice, err)
 	}
+	// Parameters that cannot be parsed still tell variants apart.
+	if o, err := lookupAt(t, "https://loja.example/p/fone?cor=azul;tam=42", "", block("azul-42", "", "100.00")+block("preto-42", `,"url":"?cor=preto;tam=42"`, "90.00")); !errors.Is(err, ErrAmbiguous) {
+		t.Errorf("another variant was picked: %+v %v", o.ListPrice, err)
+	}
 	// A placeholder GTIN does not hide a valid one, and two valid ones that
 	// differ are two items.
 	const zero, valid, otherGTIN = `,"gtin":"0000000000000"`, `,"gtin":"7891234567895"`, `,"gtin":"7891234567888"`

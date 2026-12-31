@@ -610,7 +610,10 @@ func sameURL(raw string, page *url.URL) bool {
 
 // pageQuery is u's query without the parameters that only track visits.
 func pageQuery(u *url.URL) string {
-	q := u.Query()
+	q, err := url.ParseQuery(u.RawQuery)
+	if err != nil { // it leaves out what it cannot parse, as in ?cor=azul;tam=42
+		return u.RawQuery
+	}
 	maps.DeleteFunc(q, func(k string, _ []string) bool {
 		return strings.HasPrefix(k, "utm_") || slices.Contains([]string{"gclid", "fbclid", "srsltid", "msclkid", "gad_source"}, k)
 	})
