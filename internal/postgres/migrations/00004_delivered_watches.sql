@@ -7,7 +7,6 @@ ALTER TABLE commerce.watches
     ADD COLUMN mpn         text    NOT NULL DEFAULT '' CHECK (length(mpn) <= 100),
     ADD COLUMN new_only    boolean NOT NULL DEFAULT false,
     ADD COLUMN last_item_target_met boolean NOT NULL DEFAULT false,
-    ADD COLUMN last_item_offer_id text,
     ADD CONSTRAINT watches_delivered_cep CHECK ((price_basis = 'delivered') = (cep <> ''));
 
 DROP INDEX commerce.watches_target;
@@ -31,7 +30,6 @@ UPDATE commerce.watches SET active = false, lease_until = NULL
 DROP INDEX commerce.watches_target;
 ALTER TABLE commerce.watches
     DROP CONSTRAINT watches_delivered_cep,
-    DROP COLUMN last_item_offer_id,
     DROP COLUMN last_item_target_met,
     DROP COLUMN new_only,
     DROP COLUMN mpn,
