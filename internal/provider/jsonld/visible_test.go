@@ -3,6 +3,7 @@ package jsonld
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
 )
@@ -29,6 +30,18 @@ func amount(f commerce.Field[commerce.Money]) int64 {
 	return f.Value.AmountMinor
 }
 
+// A page cannot make the reading of a price take long.
+func TestLongPagesAreReadFast(t *testing.T) {
+	body := strings.Repeat("compras de ", 150_000) + strings.Repeat(" R$ 100,00 ", 25)
+	start := time.Now()
+	if o := read(t, shopPage("100.00", "", body)); amount(o.ListPrice) != 10000 {
+		t.Errorf("%+v", o.ListPrice)
+	}
+	if d := time.Since(start); d > 3*time.Second {
+		t.Errorf("it took %s", d)
+	}
+}
+
 // Shops publish their lowest price in JSON-LD. The page says next to it
 // whether that is the Pix price.
 func TestPriceIsLabelledAsThePageLabelsIt(t *testing.T) {
@@ -43,6 +56,12 @@ func TestPriceIsLabelledAsThePageLabelsIt(t *testing.T) {
 		"discount to come":  {"100.00", `<b>R$ 100,00</b> 5% de desconto no Pix`, 10000, 0},
 		"same for both":     {"100.00", `<b>R$ 100,00</b> no Pix <b>R$ 100,00</b> em 2x de R$ 50,00 sem juros`, 10000, 10000},
 		"another product":   {"100.00", `<b>R$ 1.100,00</b> no Pix <i>R$ 100,000</i>`, 10000, 0},
+		"pix comes next":    {"299.90", `R$ 299,90 No Pix: R$ 284,90`, 29990, 0},
+		"next, no colon":    {"299.90", `R$ 299,90 no Pix R$ 284,90`, 29990, 0},
+		"next, with por":    {"299.90", `R$ 299,90 via Pix por R$ 284,90`, 29990, 0},
+		"card comes next":   {"284.90", `R$ 284,90 no Pix R$ 299,90 em até 10x de R$ 29,99`, 0, 28490},
+		"a gain with pix":   {"299.90", `R$ 299,90 com Pix você ganha 5% de desconto`, 29990, 0},
+		"discounted before": {"284.90", `R$ 284,90 no Pix com 5% de desconto`, 0, 28490},
 		"in a script":       {"100.00", `<script>var x = "R$ 100,00 no Pix"</script>`, 10000, 0},
 		"split in spans":    {"389.99", `<span>R$</span> <span>389</span><span>,</span><span>99</span> <span>no Pix</span>`, 0, 38999},
 		"cents apart":       {"1389.99", `R$ 1.389<sup>,99</sup> no Pix`, 0, 138999},
@@ -105,6 +124,23 @@ func TestSellerWarrantyConditionAndPartNumber(t *testing.T) {
 	}
 	if o.WarrantyMonths == nil || *o.WarrantyMonths.Value != 3 {
 		t.Errorf("warranty = %+v", o.WarrantyMonths)
+	}
+	// The product says one thing and its offer another: both are kept.
+	for _, second := range []string{"UsedCondition", "RefurbishedCondition"} {
+		o = read(t, `<script type="application/ld+json">{"@type":"Product","name":"Mouse","itemCondition":"NewCondition",
+			"offers":{"price":"350.00","priceCurrency":"BRL","itemCondition":"https://schema.org/`+second+`"}}</script>`)
+		if o.Condition == nil || o.Condition.Status != commerce.StatusConflicting || len(o.Condition.Candidates) != 2 {
+			t.Errorf("condition = %+v", o.Condition)
+		}
+	}
+	// A word that is not schema.org's does not hide what the rest says, and
+	// leaves "new" in doubt.
+	for stated, want := range map[string]commerce.Condition{"UsedCondition": commerce.ConditionUsed, "NewCondition": ""} {
+		o = read(t, `<script type="application/ld+json">{"@type":"Product","name":"Mouse","itemCondition":"Open box",
+			"offers":{"price":"350.00","priceCurrency":"BRL","itemCondition":"`+stated+`"}}</script>`)
+		if got := o.Condition; want == "" && got != nil || want != "" && (got == nil || got.Value == nil || *got.Value != want) {
+			t.Errorf("%s: condition = %+v", stated, got)
+		}
 	}
 	// Two warranties on one page: the text does not say whose each one is.
 	if o := read(t, shopPage("350.00", "", `Garantia: 2 anos. Outro item: garantia de 6 meses`)); o.WarrantyMonths != nil {

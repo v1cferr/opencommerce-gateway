@@ -28,7 +28,7 @@ import (
 
 // Version names how pages are read. Raise it when the same page may give
 // another offer, so that recorded results can be told apart.
-const Version = "jsonld/5"
+const Version = "jsonld/6"
 
 // ID is the provider ID.
 const ID = "jsonld-verifier"
@@ -425,10 +425,7 @@ func toOffer(p ldProduct, resp egress.Response, method commerce.Method) commerce
 		f := commerce.Known(commerce.StatusVerified, p.mpn, evidenceID)
 		o.MPN = &f
 	}
-	if c, ok := itemCondition(p); ok {
-		f := commerce.Known(commerce.StatusVerified, c, evidenceID)
-		o.Condition = &f
-	}
+	o.Condition = itemCondition(p)
 
 	// Prices: one distinct value is verified; several distinct values on
 	// the same page are reported as a conflict, never silently picked.
@@ -514,18 +511,17 @@ func namesSeller(p ldProduct) bool {
 	return slices.ContainsFunc(p.offers, func(o ldOffer) bool { return o.seller != "" })
 }
 
-// itemCondition is what every statement on the item agrees on.
-func itemCondition(p ldProduct) (commerce.Condition, bool) {
-	var got commerce.Condition
-	stated := []string{p.condition}
-	for _, o := range p.offers {
-		stated = append(stated, o.condition)
-	}
-	for _, s := range stated {
+// itemCondition is what the product and its offers state, or nil. Statements
+// that disagree are a conflict. One that cannot be read may be anything, so
+// next to it "new" is not known.
+func itemCondition(p ldProduct) *commerce.Field[commerce.Condition] {
+	var got []commerce.Condition
+	unreadable := false
+	add := func(s string) {
 		var c commerce.Condition
 		switch s[strings.LastIndex(s, "/")+1:] {
 		case "":
-			continue
+			return
 		case "NewCondition":
 			c = commerce.ConditionNew
 		case "UsedCondition", "DamagedCondition":
@@ -533,14 +529,29 @@ func itemCondition(p ldProduct) (commerce.Condition, bool) {
 		case "RefurbishedCondition":
 			c = commerce.ConditionRefurbished
 		default:
-			return "", false
+			unreadable = true
+			return
 		}
-		if got != "" && got != c {
-			return "", false
+		if !slices.Contains(got, c) {
+			got = append(got, c)
 		}
-		got = c
 	}
-	return got, got != ""
+	add(p.condition)
+	for _, o := range p.offers {
+		add(o.condition)
+	}
+	switch {
+	case len(got) == 0, len(got) == 1 && got[0] == commerce.ConditionNew && unreadable:
+		return nil
+	case len(got) == 1:
+		f := commerce.Known(commerce.StatusVerified, got[0], evidenceID)
+		return &f
+	}
+	f := commerce.Field[commerce.Condition]{Status: commerce.StatusConflicting}
+	for _, c := range got {
+		f.Candidates = append(f.Candidates, commerce.Candidate[commerce.Condition]{Value: c, Evidence: []string{evidenceID}})
+	}
+	return &f
 }
 
 func containsMoney(ms []commerce.Money, m commerce.Money) bool {
