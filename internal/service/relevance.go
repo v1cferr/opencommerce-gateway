@@ -91,12 +91,32 @@ var (
 )
 
 // used words contradict a query that asks for a new product.
-var usedWords = wordSet(`usado usada seminovo seminova recondicionado recondicionada refurbished vitrine`)
+var usedWords = wordSet(`usado usada used seminovo seminova recondicionado recondicionada refurbished vitrine`)
 
 // titleSaysUsed reports whether a title names a used or refurbished unit. A
 // "vitrine" may be the product itself.
 func titleSaysUsed(title *commerce.Field[string]) bool {
-	return title != nil && title.Value != nil && slices.ContainsFunc(words(*title.Value), func(w string) bool { return usedWords[w] && w != "vitrine" })
+	if title == nil || title.Value == nil {
+		return false
+	}
+	in := words(*title.Value)
+	for i, w := range in {
+		if w != "vitrine" && saysUsed(in, i) {
+			return true
+		}
+	}
+	return false
+}
+
+// saysUsed reports whether the word at i says that the unit is not new. "Nunca
+// usado" and "não é recondicionado" say the opposite.
+func saysUsed(in []string, i int) bool {
+	before := in[max(0, i-2):i]
+	if slices.Contains(before, "nunca") || slices.Contains(before, "nao") {
+		return false
+	}
+	after := func(w string) bool { return i > 0 && in[i-1] == w }
+	return usedWords[in[i]] || (in[i] == "novo" || in[i] == "nova") && after("semi") || in[i] == "box" && after("open")
 }
 
 // units follow a number that is a size, not part of a model's name.
@@ -186,7 +206,7 @@ func titleRelevance(query string, title *commerce.Field[string]) relevance {
 	}
 	forDevice := slices.ContainsFunc(ts, func(t string) bool { return devices[t] })
 	for i, w := range in {
-		if i < first && (accessories[w] || goods[w] && forDevice || components[ts[0]] && computers[w]) || isNew && usedWords[w] {
+		if i < first && (accessories[w] || goods[w] && forDevice || components[ts[0]] && computers[w]) || isNew && saysUsed(in, i) {
 			return relevanceOther
 		}
 	}
@@ -310,10 +330,14 @@ var spellings = []struct {
 var thousands = regexp.MustCompile(`\b(\d{1,3})\.(\d{3})(\D|$)`)
 
 // sizes are amounts that one title writes in one unit and another in the next:
-// 4TB and 4000GB. What follows tells a speed from a size, and what is before a
-// part number, as in SNV3S/2000G or SNV3S 2000G, from grams.
+// 4TB and 4000GB. What follows tells a speed from a size, and memory from a
+// cache. What is before tells the end of a part number from grams: SNV3S/2000G
+// and SNV3S 2000G, but not "Tipo1 5000g". No disk is sold by weight, so next
+// to one any model will do, as in "SSD NV3 2000G".
 var (
-	sizes  = regexp.MustCompile(`([a-z0-9]*)([/ -]?)\b(\d+(?:[.,]\d+)?) ?(tb|gb|mb|kg|quilos?|kilos?|gramas?|g|ml|litros?|lts?|l)\b(/s)?`)
+	sizes  = regexp.MustCompile(`\b(\d+(?:[.,]\d+)?) ?(tb|gb|mb|kg|quilos?|kilos?|gramas?|g|ml|litros?|lts?|l)\b(/s| ?(?:de )?(?:memoria|ram|ddr\d?)\b)?`)
+	ofPart = regexp.MustCompile(`(?:[a-z]\d[a-z0-9]*|\d[a-z][a-z0-9]*)[/-]$|\b[a-z]+\d+[a-z][a-z0-9]* $`)
+	ofDisk = regexp.MustCompile(`\b(?:ssd|hd|nvme)\b.*(?:[a-z]\d|\d[a-z])[a-z0-9]* $`)
 	scales = [][]string{{"mb", "gb", "tb"}, {"g", "kg"}, {"ml", "l"}}
 )
 
@@ -323,21 +347,25 @@ type size struct {
 	n        *big.Rat
 	scale    []string
 	at       int // its unit in the scale
+	memory   bool
 }
 
 // sameSizes writes each size in the largest unit that leaves one or more of
 // it, as one word. Of several sizes in bytes, only the largest is a capacity:
-// the others are speeds and caches.
+// the others are speeds and caches, except memory that is called so.
 func sameSizes(s string) string {
 	var found []size
 	most := new(big.Rat)
 	for _, m := range sizes.FindAllStringSubmatchIndex(s, -1) {
-		before, joint, unit := s[m[2]:m[3]], s[m[4]:m[5]], s[m[8]:m[9]]
-		n, ok := new(big.Rat).SetString(strings.Replace(s[m[6]:m[7]], ",", ".", 1))
-		if !ok || m[10] >= 0 || unit == "g" && joint != "" && hasDigit(before) && strings.ContainsFunc(before, unicode.IsLetter) {
+		unit, after := s[m[4]:m[5]], ""
+		if m[6] >= 0 {
+			after = s[m[6]:m[7]]
+		}
+		n, ok := new(big.Rat).SetString(strings.Replace(s[m[2]:m[3]], ",", ".", 1))
+		if !ok || after == "/s" || unit == "g" && (ofPart.MatchString(s[:m[2]]) || ofDisk.MatchString(s[:m[2]])) {
 			continue
 		}
-		x := size{from: m[6], to: m[9], n: n}
+		x := size{from: m[2], to: m[5], n: n, memory: after != ""}
 		x.normalize(unit)
 		if x.scale[0] == "mb" {
 			if b := x.inFirstUnit(); b.Cmp(most) > 0 {
@@ -349,7 +377,7 @@ func sameSizes(s string) string {
 	var b strings.Builder
 	at := 0
 	for _, x := range found {
-		if x.scale[0] == "mb" && x.inFirstUnit().Cmp(most) < 0 {
+		if x.scale[0] == "mb" && !x.memory && x.inFirstUnit().Cmp(most) < 0 {
 			continue
 		}
 		b.WriteString(s[at:x.from])
@@ -422,8 +450,8 @@ func SearchTerms(query string) string {
 	return rest
 }
 
-// amount is a size as one word, or a decimal number.
-var amount = regexp.MustCompile(`^\d+(?:d\d+)?(?:tb|gb|mb|kg|g|ml|l)$|^\d+d\d+$`)
+// amount is a size as one word, or starts with a decimal number.
+var amount = regexp.MustCompile(`^\d+(?:tb|gb|mb|kg|g|ml|l)$|^\d+d\d`)
 
 // AddressTerms are the words of a query that every address AddressFit accepts
 // has in it, once what separates words is taken out. What an address may leave

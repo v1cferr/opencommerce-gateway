@@ -113,6 +113,19 @@ func TestNewOnlyReadsTheTitle(t *testing.T) {
 	if out, err := s.SearchProducts(context.Background(), SearchInput{Query: "Exemplo Viper M3", MaxPrice: "1000.00"}); err != nil || len(out.Offers) != 4 {
 		t.Errorf("nobody asked for a new one: %d offers, %v", len(out.Offers), err)
 	}
+	for title, used := range map[string]bool{
+		"Mouse Exemplo Viper M3 nunca usado": false, "Mouse Exemplo Viper M3 lacrado, não é recondicionado": false, "Mouse Exemplo Viper M3 Novo": false, "Mouse Exemplo Viper M3 Gift Box": false,
+		"Mouse Exemplo Viper M3 Semi-novo": true, "Mouse Exemplo Viper M3 semi novo": true, "Mouse Exemplo Viper M3 Used": true, "Mouse Exemplo Viper M3 (Open Box)": true,
+	} {
+		s, _ := svc(mouse("a.example", title, 38999))
+		if out, err := s.SearchProducts(context.Background(), SearchInput{Query: "Exemplo Viper M3", NewOnly: true}); err != nil || out.Rejected == 1 != used {
+			t.Errorf("%q: %d rejected, %v", title, out.Rejected, err)
+		}
+		// The recommendation reads the title in the same way.
+		if out, err := s.RecommendProducts(context.Background(), RecommendInput{Query: "Exemplo Viper M3 novo"}); err != nil || (out.Pick == nil) != used {
+			t.Errorf("%q: pick %v, %v", title, out.Pick, err)
+		}
+	}
 	// A shop window is a product too.
 	s, _ = svc(mouse("a.example", "Vitrine Refrigerada Exemplo", 380000))
 	if out, err := s.SearchProducts(context.Background(), SearchInput{Query: "vitrine refrigerada", NewOnly: true}); err != nil || len(out.Offers) != 1 {
