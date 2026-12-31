@@ -26,7 +26,7 @@ See [Development](docs/DEVELOPMENT.md). In short: generate the two password file
 - [Provider audit](docs/research/PROVIDER-AUDIT.md)
 - [Integrating agents and applications (MCP and REST)](docs/INTEGRATIONS.md)
 - [Engineering instructions](CLAUDE.md)
-- [Contributing](CONTRIBUTING.md)
+- [Contributing](CONTRIBUTING.md) and [continuous integration](docs/CI.md)
 - [Security](SECURITY.md)
 
 Stack: Go, PostgreSQL and Compose today; MCP, Python acquisition workers and others are added when a task needs them ([ADR 0007](docs/adr/0007-deferred-components.md)). No local LLM required.

@@ -52,7 +52,7 @@ var aiUserAgents = []string{"ChatGPT-User", "Claude-User", "Perplexity-User"}
 
 // Fetcher is the egress client (an interface so tests can serve fixtures).
 type Fetcher interface {
-	Get(ctx context.Context, rawURL string) (egress.Response, error)
+	Get(ctx context.Context, rawURL string, onRedirect egress.RedirectCheck) (egress.Response, error)
 }
 
 // Verifier implements provider.OfferLookup.
@@ -66,9 +66,14 @@ type Verifier struct {
 }
 
 type robotsEntry struct {
-	data    *robotstxt.RobotsData // nil means everything is disallowed
-	expires time.Time
+	data        *robotstxt.RobotsData // nil means everything is disallowed
+	unavailable bool                  // the server failed; the rules are not known
+	expires     time.Time
 }
+
+// robotsRetry is how long a server error on robots.txt is remembered. It is
+// a temporary failure, not a rule, so it must not last as long as one.
+const robotsRetry = 5 * time.Minute
 
 // New returns a Verifier that fetches through f.
 func New(f Fetcher) *Verifier {
@@ -90,7 +95,8 @@ func (v *Verifier) LookupOffer(ctx context.Context, ref provider.OfferRef) (comm
 	if err := v.allowed(ctx, u); err != nil {
 		return commerce.Offer{}, err
 	}
-	resp, err := v.fetch.Get(ctx, u.String())
+	// A redirect target needs its own permission before it is read.
+	resp, err := v.fetch.Get(ctx, u.String(), v.allowed)
 	if err != nil {
 		return commerce.Offer{}, err
 	}
@@ -139,12 +145,14 @@ func (v *Verifier) allowed(ctx context.Context, u *url.URL) error {
 	v.mu.Unlock()
 	if !ok || v.now().After(e.expires) {
 		e = robotsEntry{expires: v.now().Add(v.robotTTL)}
-		resp, err := v.fetch.Get(ctx, u.Scheme+"://"+u.Host+"/robots.txt")
+		resp, err := v.fetch.Get(ctx, u.Scheme+"://"+u.Host+"/robots.txt", nil)
 		switch {
 		case err != nil:
 			return fmt.Errorf("%w: robots.txt unreachable: %w", provider.ErrUnavailable, err)
-		case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden || resp.StatusCode >= 500:
+		case resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden:
 			// data stays nil: disallow everything
+		case resp.StatusCode >= 500:
+			e.unavailable, e.expires = true, v.now().Add(robotsRetry)
 		case resp.StatusCode >= 400:
 			e.data = &robotstxt.RobotsData{} // no rules: allow
 		default:
@@ -157,6 +165,9 @@ func (v *Verifier) allowed(ctx context.Context, u *url.URL) error {
 		v.mu.Lock()
 		v.robots[host] = e
 		v.mu.Unlock()
+	}
+	if e.unavailable {
+		return fmt.Errorf("%w: robots.txt of %s answered with a server error", provider.ErrUnavailable, host)
 	}
 	path := u.EscapedPath()
 	if u.RawQuery != "" {
@@ -313,17 +324,30 @@ func product(m map[string]any) ldProduct {
 		if !ok {
 			continue
 		}
-		price := m2num(om["price"])
-		if price == "" && hasType(om, "AggregateOffer") {
-			price = m2num(om["lowPrice"])
-		}
-		p.offers = append(p.offers, ldOffer{
-			price: price, currency: str(om["priceCurrency"]),
+		of := ldOffer{
+			price: m2num(om["price"]), currency: str(om["priceCurrency"]),
 			availability: str(om["availability"]), seller: str(om["seller"]),
 			url: str(om["url"]),
-		})
+		}
+		if of.price == "" && hasType(om, "AggregateOffer") {
+			p.offers = append(p.offers, priceRange(of, m2num(om["lowPrice"]), m2num(om["highPrice"]))...)
+			continue
+		}
+		p.offers = append(p.offers, of)
 	}
 	return p
+}
+
+// priceRange turns an AggregateOffer into one offer per end of its range, so
+// a real range is a conflict and an equal one a single price. Half a range
+// says nothing about what this product costs: its price stays unknown.
+func priceRange(of ldOffer, low, high json.Number) []ldOffer {
+	if low == "" || high == "" {
+		return []ldOffer{of}
+	}
+	lowest, highest := of, of
+	lowest.price, highest.price = low, high
+	return []ldOffer{lowest, highest}
 }
 
 func m2num(v any) json.Number {

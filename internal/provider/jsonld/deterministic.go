@@ -55,19 +55,22 @@ func isType(n *html.Node, want string) bool {
 	return false
 }
 
-// microdata returns top-level Product scopes. A Product nested inside
-// another item (a "related products" carousel, say) is not the page's
-// product and is ignored.
+// microdata returns the page's own Product scopes: top-level ones, and those
+// directly inside an item that describes the page itself, as when <body> is
+// a WebPage. A Product nested inside any other item (a "related products"
+// carousel, say) is not the page's product and is ignored.
 func microdata(n *html.Node) []ldProduct {
 	var out []ldProduct
 	var walk func(*html.Node)
 	walk = func(n *html.Node) {
 		if n.Type == html.ElementNode {
 			if isType(n, "Product") {
-				out = append(out, microProduct(n))
+				if name, ok := attr(n, "itemprop"); !ok || strings.EqualFold(name, "mainEntity") {
+					out = append(out, microProduct(n))
+				}
 				return
 			}
-			if _, scope := attr(n, "itemscope"); scope {
+			if _, scope := attr(n, "itemscope"); scope && !isType(n, "WebPage") && !isType(n, "ItemPage") {
 				return // some other item: its contents belong to it
 			}
 		}
@@ -161,7 +164,7 @@ func microProduct(scope *html.Node) ldProduct {
 			}
 		case "offers":
 			if pr.scope {
-				p.offers = append(p.offers, microOffer(pr.node))
+				p.offers = append(p.offers, microOffer(pr.node)...)
 			}
 		}
 	}
@@ -180,15 +183,17 @@ func scopeName(pr prop) string {
 	return ""
 }
 
-func microOffer(scope *html.Node) ldOffer {
+func microOffer(scope *html.Node) []ldOffer {
 	var o ldOffer
-	var low string
+	var low, high string
 	for _, pr := range props(scope) {
 		switch pr.name {
 		case "price":
 			o.price = json.Number(value(pr.node))
 		case "lowPrice":
 			low = value(pr.node)
+		case "highPrice":
+			high = value(pr.node)
 		case "priceCurrency":
 			o.currency = value(pr.node)
 		case "availability":
@@ -198,9 +203,9 @@ func microOffer(scope *html.Node) ldOffer {
 		}
 	}
 	if o.price == "" && isType(scope, "AggregateOffer") {
-		o.price = json.Number(low)
+		return priceRange(o, json.Number(low), json.Number(high))
 	}
-	return o
+	return []ldOffer{o}
 }
 
 // --- OpenGraph product meta tags ---

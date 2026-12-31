@@ -24,18 +24,27 @@ func newBreaker(threshold int, cooldown time.Duration, now func() time.Time) *br
 }
 
 // allow reports whether a call may proceed. In half-open state only one
-// trial call is allowed at a time.
-func (b *breaker) allow() bool {
+// trial call is allowed at a time; the caller that got it must release it,
+// whatever the outcome.
+func (b *breaker) allow() (ok, trial bool) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if b.failures < b.threshold {
-		return true
+		return true, false
 	}
 	if b.now().Before(b.openUntil) || b.trialOut {
-		return false
+		return false, false
 	}
 	b.trialOut = true
-	return true
+	return true, true
+}
+
+// release ends a trial that proved nothing (refused locally, rate limited
+// or cancelled), so the next call can try again.
+func (b *breaker) release() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.trialOut = false
 }
 
 func (b *breaker) success() {

@@ -234,7 +234,10 @@ func (c CEP) Validate() error {
 }
 
 // ValidGTIN reports whether s is a GTIN-8, -12, -13 or -14 with a correct
-// check digit (GS1 mod-10).
+// check digit (GS1 mod-10) that identifies a product globally. All-zero
+// placeholders and the ranges GS1 reserves for use inside one company or
+// region (in-store labels, variable weight) are refused: the same number
+// means unrelated products in different shops.
 func ValidGTIN(s string) bool {
 	switch len(s) {
 	case 8, 12, 13, 14:
@@ -252,5 +255,16 @@ func ValidGTIN(s string) bool {
 		}
 		sum += d
 	}
-	return (10-sum%10)%10 == int(s[len(s)-1]-'0')
+	return (10-sum%10)%10 == int(s[len(s)-1]-'0') && !restrictedGTIN(s)
+}
+
+// restrictedGTIN reports whether the digits s fall in a GS1 restricted
+// circulation range. Shorter GTINs are compared in their 14-digit form.
+func restrictedGTIN(s string) bool {
+	s = strings.Repeat("0", 14-len(s)) + s
+	if strings.HasPrefix(s, "000000") { // a GTIN-8, or all zeros
+		return s[6] == '0' || s[6] == '2'
+	}
+	prefix := s[1:4] // the GS1 prefix, after the packaging indicator
+	return prefix[0] == '2' || strings.HasPrefix(prefix, "02") || strings.HasPrefix(prefix, "04")
 }
