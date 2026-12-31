@@ -356,20 +356,22 @@ func TestMicrodataInsidePageItems(t *testing.T) {
 }
 
 func TestMicrodataPriceRange(t *testing.T) {
-	page := func(low, high string) string {
+	page := func(price, low, high string) string {
 		return `<div itemscope itemtype="https://schema.org/Product"><div itemprop="offers" itemscope itemtype="https://schema.org/AggregateOffer">
-			<meta itemprop="lowPrice" content="` + low + `"><meta itemprop="highPrice" content="` + high + `"><meta itemprop="priceCurrency" content="BRL"></div></div>`
+			<meta itemprop="price" content="` + price + `"><meta itemprop="lowPrice" content="` + low + `"><meta itemprop="highPrice" content="` + high + `"><meta itemprop="priceCurrency" content="BRL"></div></div>`
 	}
 	for _, tc := range []struct {
-		low, high string
-		want      commerce.Status
+		price, low, high string
+		want             commerce.Status
 	}{
-		{"99.90", "499.90", commerce.StatusConflicting},
-		{"99.90", "99.90", commerce.StatusVerified},
-		{"99.90", "", commerce.StatusUnknown},
+		{"", "99.90", "499.90", commerce.StatusConflicting},
+		{"99.90", "99.90", "499.90", commerce.StatusConflicting},
+		{"", "99.90", "99.90", commerce.StatusVerified},
+		{"", "99.90", "", commerce.StatusUnknown},
+		{"", "899.90", "1,299.90", commerce.StatusUnknown},
 	} {
-		if o := lookupPage(t, page(tc.low, tc.high)); o.ListPrice.Status != tc.want {
-			t.Errorf("%s to %s: status %s, want %s", tc.low, tc.high, o.ListPrice.Status, tc.want)
+		if o := lookupPage(t, page(tc.price, tc.low, tc.high)); o.ListPrice.Status != tc.want {
+			t.Errorf("%s, %s to %s: status %s, want %s", tc.price, tc.low, tc.high, o.ListPrice.Status, tc.want)
 		}
 	}
 }
