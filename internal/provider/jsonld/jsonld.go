@@ -506,28 +506,43 @@ func choose(ps []ldProduct, page *url.URL) (ldProduct, error) {
 				found = append(found, p)
 			}
 		}
-		switch {
-		case len(found) == 1:
-			return found[0], nil
-		case len(found) > 1 && allSameSKU(found) && found[0].sku != "":
-			// One product described by several blocks, say by the theme and
-			// by an SEO plugin. Every offer counts, so blocks that disagree
-			// on the price become a conflict.
-			p := found[0]
-			p.offers = nil
-			for _, f := range found {
-				p.offers = append(p.offers, f.offers...)
-				if p.gtin == "" {
-					p.gtin = f.gtin
-				}
-			}
-			return p, nil
-		case len(found) > 1:
+		if len(found) > 1 && (found[0].sku == "" || !allSameSKU(found)) {
 			return ldProduct{}, ErrAmbiguous
+		}
+		if len(found) > 0 {
+			return combine(found[0], ps)
 		}
 	}
 	return ldProduct{}, ErrAmbiguous
 }
+
+// combine joins the blocks that describe the chosen product: those with its
+// SKU that name this page or no page at all. Themes and SEO plugins often
+// describe one product twice. Every offer counts, so blocks that disagree on
+// the price become a conflict. Blocks with different GTINs are not one item.
+func combine(chosen ldProduct, ps []ldProduct) (ldProduct, error) {
+	if chosen.sku == "" {
+		return chosen, nil
+	}
+	p := chosen
+	p.offers, p.gtin = nil, ""
+	for _, x := range ps {
+		if x.sku != chosen.sku || x.url != chosen.url && x.url != "" && chosen.url != "" {
+			continue
+		}
+		p.offers = append(p.offers, x.offers...)
+		if !commerce.ValidGTIN(x.gtin) {
+			continue
+		}
+		if p.gtin != "" && gtin14(p.gtin) != gtin14(x.gtin) {
+			return ldProduct{}, ErrAmbiguous
+		}
+		p.gtin = x.gtin
+	}
+	return p, nil
+}
+
+func gtin14(g string) string { return strings.Repeat("0", 14-len(g)) + g }
 
 func (p ldProduct) pointsTo(page *url.URL) bool {
 	if sameURL(p.url, page) {

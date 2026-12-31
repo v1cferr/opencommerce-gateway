@@ -339,6 +339,21 @@ func TestBlocksOfOneProductAreCombined(t *testing.T) {
 	if err != nil || o.ListPrice.Status != commerce.StatusVerified || o.VariantID != "gtin:7891234567895" {
 		t.Errorf("blocks that agree: %s %+v %v", o.VariantID, o.ListPrice, err)
 	}
+	// Only one block names the page; the other still counts.
+	o, err = lookupAt(t, pageURL, "", other+block("135891", `,"url":"`+pageURL+`"`, "199.90")+block("135891", "", "249.90"))
+	if err != nil || o.ListPrice.Status != commerce.StatusConflicting {
+		t.Errorf("one block with the page url: %+v %v", o.ListPrice, err)
+	}
+	// A placeholder GTIN does not hide a valid one, and two valid ones that
+	// differ are two items.
+	const zero, valid, otherGTIN = `,"gtin":"0000000000000"`, `,"gtin":"7891234567895"`, `,"gtin":"7891234567888"`
+	o, err = lookupAt(t, pageURL, "", other+block("135891", zero, "199.90")+block("135891", valid, "199.90"))
+	if err != nil || o.VariantID != "gtin:7891234567895" {
+		t.Errorf("placeholder gtin first: %s %v", o.VariantID, err)
+	}
+	if _, err = lookupAt(t, pageURL, "", other+block("135891", valid, "199.90")+block("135891", otherGTIN, "199.90")); !errors.Is(err, ErrAmbiguous) {
+		t.Errorf("two items under one SKU: %v", err)
+	}
 }
 
 func TestSKUInPath(t *testing.T) {
