@@ -125,7 +125,8 @@ func (s *Service) checkQuery(ctx context.Context, w monitor.Watch) (monitor.Resu
 	if err != nil {
 		return monitor.Result{}, err
 	}
-	r := monitor.Result{ObservedAt: s.now()}
+	unseen := func(id string) bool { return out.Partial && id != "" && !out.seen[id] }
+	r := monitor.Result{ObservedAt: s.now(), Unseen: unseen(w.Last.OfferID), LeadUnseen: unseen(w.Last.ItemOffer)}
 	// The cheapest offer that only lacks the delivery cost.
 	for _, c := range out.ToCheck {
 		if p, _, ok := bestConfirmedPrice(c.Offer); ok && c.Code == CheckDelivery {

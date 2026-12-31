@@ -358,4 +358,8 @@ func TestDeliveredWatchesArePersisted(t *testing.T) {
 			t.Fatalf("step %d: %d alerts, want %d", i, got, step.want)
 		}
 	}
+	// Which offer it was about is remembered, for when its shop is down.
+	if got, err := s.CreateWatch(ctx, delivered, 0); err != nil || got.Last.ItemOffer != "o" || !got.Last.ItemTargetMet {
+		t.Errorf("last = %+v, %v", got.Last, err)
+	}
 }

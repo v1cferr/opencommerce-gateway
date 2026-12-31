@@ -64,6 +64,8 @@ type State struct {
 	TargetMet bool `json:"-"`
 	// ItemTargetMet is the same for item_below_target.
 	ItemTargetMet bool `json:"-"`
+	// ItemOffer is the offer that ItemTargetMet is about.
+	ItemOffer string `json:"-"`
 }
 
 // Watch is a durable monitoring job.
@@ -116,6 +118,10 @@ type Result struct {
 	ObservedAt time.Time
 	// Undelivered is the cheapest offer that only lacks its delivery cost.
 	Undelivered *Lead
+	// Unseen: the offer behind the last price could not be looked at, because
+	// a source failed. What is dearer than it is not news: it may still be
+	// there. LeadUnseen is the same for the last Undelivered.
+	Unseen, LeadUnseen bool
 }
 
 // Lead is an offer whose item price is confirmed and whose total is not.
@@ -126,9 +132,10 @@ type Lead struct {
 }
 
 // confirmed reports whether the check says what a watch is for. Being in
-// stock without a price does not.
+// stock without a price does not. The price of an item whose delivery the shop
+// does not state does.
 func (r Result) confirmed() bool {
-	return r.Price != nil || r.Available != nil && !*r.Available
+	return r.Price != nil || r.Undelivered != nil || r.Available != nil && !*r.Available
 }
 
 // Alert is one finding of a watch.
@@ -190,7 +197,14 @@ func Evaluate(w Watch, r Result) ([]Alert, State) {
 	if r.Item != "" {
 		next.Item = r.Item
 	}
-	if r.Price != nil {
+	dearer := func(p commerce.Money, than *commerce.Money) bool {
+		if than == nil {
+			return false
+		}
+		c, err := p.Cmp(*than)
+		return err == nil && c > 0
+	}
+	if r.Price != nil && (!r.Unseen || !dearer(*r.Price, prev.Price)) {
 		if prev.Price != nil && buyable {
 			if c, err := r.Price.Cmp(*prev.Price); err == nil && c < 0 {
 				add(AlertPriceDrop)
@@ -214,6 +228,7 @@ func Evaluate(w Watch, r Result) ([]Alert, State) {
 	if l := r.Undelivered; l != nil && w.TargetPrice != nil {
 		switch c, err := l.Price.Cmp(*w.TargetPrice); {
 		case err != nil:
+		case c > 0 && r.LeadUnseen && prev.ItemTargetMet:
 		case c > 0:
 			next.ItemTargetMet = false
 		case !prev.ItemTargetMet:
@@ -222,7 +237,7 @@ func Evaluate(w Watch, r Result) ([]Alert, State) {
 				WatchID: w.ID, Kind: AlertItemBelowTarget, OfferID: l.OfferID, Price: &l.Price, ObservedAt: l.ObservedAt,
 				DedupKey: dedupKey(w, AlertItemBelowTarget, lead),
 			})
-			next.ItemTargetMet = true
+			next.ItemTargetMet, next.ItemOffer = true, l.OfferID
 		}
 	}
 	if r.Available != nil {

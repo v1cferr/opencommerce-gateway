@@ -23,6 +23,7 @@ import (
 	"github.com/v1cferr/opencommerce-gateway/internal/postgres"
 	"github.com/v1cferr/opencommerce-gateway/internal/postgres/pgtest"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider/jsonld"
+	"github.com/v1cferr/opencommerce-gateway/internal/resolve"
 	"github.com/v1cferr/opencommerce-gateway/internal/service"
 )
 
@@ -94,7 +95,7 @@ func TestReferenceCaseEndToEnd(t *testing.T) {
 						t.Fatalf("step %d: watch %d is gone", i+1, watch)
 					}
 					w := list.Watches[j]
-					if w.PriceBasis != service.BasisDelivered || w.MPN != c.Watch.MPN || !w.NewOnly || w.Destination != cep[:5]+"-***" {
+					if w.PriceBasis != service.BasisDelivered || w.MPN != resolve.PartNumber(c.Watch.MPN) || !w.NewOnly || w.Destination != cep[:5]+"-***" {
 						t.Fatalf("step %d: watch = %+v", i+1, w)
 					}
 					return w.LastRunAt != nil && !w.LastRunAt.Before(today)

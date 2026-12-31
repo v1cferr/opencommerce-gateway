@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
+	"github.com/v1cferr/opencommerce-gateway/internal/federation"
 	"github.com/v1cferr/opencommerce-gateway/internal/monitor"
 )
 
@@ -245,7 +246,7 @@ func TestWatchContextsAreSeparate(t *testing.T) {
 	if len(ids) != len(inputs) {
 		t.Errorf("%d watches for %d contexts", len(ids), len(inputs))
 	}
-	same, _ := s.WatchProduct(context.Background(), WatchInput{Query: base.Query, MPN: "ab01-04640100", PriceBasis: BasisItem})
+	same, _ := s.WatchProduct(context.Background(), WatchInput{Query: base.Query, MPN: "ab01 04640100", PriceBasis: BasisItem})
 	if !ids[same.Watch.ID] {
 		t.Error("the same part number in lower case made another watch")
 	}
@@ -255,6 +256,110 @@ func TestWatchContextsAreSeparate(t *testing.T) {
 	} {
 		if _, err := s.WatchProduct(context.Background(), in); !errors.Is(err, ErrInvalidInput) {
 			t.Errorf("%+v: %v", in, err)
+		}
+	}
+}
+
+// One of several stores fails every other day. Its price never changed, so
+// there is one alert.
+func TestAStoreThatComesAndGoesAlertsOnce(t *testing.T) {
+	for _, basis := range []string{BasisItem, BasisDelivered} {
+		s, f := svc()
+		st, clock := monitor.NewMemoryStore(), now
+		s.Monitor, s.Now, s.WatchInterval = st, func() time.Time { return clock }, time.Hour
+		in := WatchInput{Query: "exemplo viper m3", TargetPrice: "299.99", PriceBasis: basis}
+		if basis == BasisDelivered {
+			in.CEP = testCEP // no shop states the delivery
+		}
+		if _, err := s.WatchProduct(context.Background(), in); err != nil {
+			t.Fatal(err)
+		}
+		sched := &monitor.Scheduler{Store: st, Check: s.CheckWatch, Now: s.Now}
+		day := func(i int, a, b int64, partial bool) int {
+			clock = now.Add(time.Duration(i*24) * time.Hour)
+			f.res = federation.Result{Partial: partial, Sources: []federation.SourceReport{{ProviderID: "p", Outcome: federation.OutcomeOK}}}
+			for d, price := range map[string]int64{"a.example": a, "b.example": b} {
+				if price > 0 {
+					o := mouse(d, "Mouse Exemplo Viper M3", price)
+					o.ObservedAt, o.Evidence[0].RetrievedAt = clock, clock
+					f.res.Offers = append(f.res.Offers, o)
+				}
+			}
+			if _, err := sched.Tick(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			return len(st.Alerts())
+		}
+		for i := range 5 {
+			a := int64(25000)
+			if i%2 == 1 {
+				a = 0
+			}
+			if n := day(i, a, 31000, i%2 == 1); n != 1 {
+				t.Fatalf("%s, day %d: %d alerts: %+v", basis, i, n, st.Alerts())
+			}
+		}
+		// It really gets dearer while a third store is down, then cheaper.
+		day(5, 35000, 31000, true)
+		if n := day(6, 25000, 31000, false); n < 2 {
+			t.Errorf("%s: a real fall was missed", basis)
+		}
+	}
+}
+
+func TestDeliveryTextIsCleaned(t *testing.T) {
+	o := ship(mouse("a.example", "Mouse Exemplo Viper M3", 27000), "13560000", 0, commerce.StatusVerified)
+	o.Shipping[0].Service = "Sedex\u202e\a" + strings.Repeat("x", 5000)
+	out := delivered(t, o)
+	if got := out.Pick.Shipping.Service; strings.ContainsAny(got, "\u202e\a") || len(got) > maxTextRunes {
+		t.Errorf("service = %q", got)
+	}
+	if !strings.Contains(o.Shipping[0].Service, "\u202e") {
+		t.Error("the provider's own copy was changed")
+	}
+}
+
+func TestWatchRefusesAPartNumberThatIsNotOne(t *testing.T) {
+	s, _ := svc()
+	s.Monitor = monitor.NewMemoryStore()
+	for _, mpn := range []string{"AB01-04640100\x00", "AB01-04640100" + strings.Repeat("-", 100)} {
+		if _, err := s.WatchProduct(context.Background(), WatchInput{Query: "x", MPN: mpn}); !errors.Is(err, ErrInvalidInput) {
+			t.Errorf("%q: %v", mpn, err)
+		}
+	}
+}
+
+// Every check confirms the item's price, so the watch is not stale.
+func TestWatchWithoutStatedDeliveryIsNotStale(t *testing.T) {
+	s, f := svc()
+	st, clock := monitor.NewMemoryStore(), now
+	s.Monitor, s.Now, s.WatchInterval = st, func() time.Time { return clock }, time.Hour
+	if _, err := s.WatchProduct(context.Background(), WatchInput{Query: "exemplo viper m3", PriceBasis: BasisDelivered, CEP: testCEP}); err != nil {
+		t.Fatal(err)
+	}
+	sched := &monitor.Scheduler{Store: st, Check: s.CheckWatch, Now: s.Now}
+	for i := range 6 {
+		clock = now.Add(time.Duration(i*24) * time.Hour)
+		o := mouse("a.example", "Mouse Exemplo Viper M3", 38999)
+		o.ObservedAt, o.Evidence[0].RetrievedAt = clock, clock
+		f.res.Offers = []commerce.Offer{o}
+		if _, err := sched.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if l, err := s.ListWatches(context.Background(), ListWatchesInput{}); err != nil || l.Watches[0].Stale {
+		t.Errorf("watch = %+v, %v", l.Watches, err)
+	}
+}
+
+func TestSearchTermsLeaveThePriceOut(t *testing.T) {
+	for in, want := range map[string]string{
+		"Exemplo Viper M3":                "Exemplo Viper M3",
+		"exemplo viper 4500 até R$ 4500":  "exemplo viper 4500",
+		"exemplo viper m3 até 4500 reais": "exemplo viper m3",
+	} {
+		if got := strings.Join(strings.Fields(SearchTerms(in)), " "); got != want {
+			t.Errorf("%q = %q, want %q", in, got, want)
 		}
 	}
 }
