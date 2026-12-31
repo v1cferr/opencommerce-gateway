@@ -298,10 +298,13 @@ func TestWordsOfAnAddress(t *testing.T) {
 	}
 }
 
-// What follows a bad byte in the same file is read too.
+// What follows a bad byte in the same file is read too. Both were seen in
+// large stores.
 func TestBadByteLosesNothing(t *testing.T) {
-	_, pages, err := parse([]byte(urlset(base+"/caf\xe9", base+"/p/1/mouse-viper-m3")))
-	if err != nil || len(pages) != 2 || pages[1] != base+"/p/1/mouse-viper-m3" {
-		t.Errorf("%q, %v", pages, err)
+	for _, bad := range []string{"\xe9", "\x1d"} {
+		_, pages, err := parse([]byte(urlset(base+"/caf"+bad, base+"/p/1/mouse-viper-m3")))
+		if err != nil || len(pages) != 2 || pages[1] != base+"/p/1/mouse-viper-m3" {
+			t.Errorf("%q: %q, %v", bad, pages, err)
+		}
 	}
 }

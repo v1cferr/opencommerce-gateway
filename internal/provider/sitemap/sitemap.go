@@ -26,6 +26,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider"
@@ -345,7 +346,13 @@ func (s *Store) file(ctx context.Context, raw string) ([]byte, error) {
 // addresses of images and videos have the same element name in another parent.
 // With an error it also returns what it read before it.
 func parse(body []byte) (files, pages []string, err error) {
-	d := xml.NewDecoder(bytes.NewReader(bytes.ToValidUTF8(body, []byte("?"))))
+	body = bytes.Map(func(r rune) rune {
+		if r == utf8.RuneError || r < ' ' && r != '\t' && r != '\n' && r != '\r' {
+			return '?' // one bad character must not lose the rest of the file
+		}
+		return r
+	}, body)
+	d := xml.NewDecoder(bytes.NewReader(body))
 	d.Strict = false
 	d.CharsetReader = func(_ string, r io.Reader) (io.Reader, error) { return r, nil } // addresses are ASCII
 	var path []string
