@@ -13,6 +13,7 @@ import (
 const (
 	minPartNumber = 5
 	maxPartNumber = 40
+	maxSuffix     = 6 // of a code glued to its end
 )
 
 // partNumber is s in capitals without separators. ok is false when it is not
@@ -77,20 +78,23 @@ func StatesPartNumber(text, want string) bool {
 }
 
 // suffix reports whether rs, which follows a part number, leaves it the same
-// one: it begins with a separator, or it is a code of letters and digits.
+// one: it begins with a separator, or it is a short code of letters and digits.
 func suffix(rs []rune) bool {
 	if len(rs) == 0 || unicode.IsDigit(rs[0]) {
 		return len(rs) == 0
 	}
+	digit := false
 	for i, r := range rs {
 		switch {
+		case !unicode.IsLetter(r) && !unicode.IsDigit(r):
+			return i == 0 || digit
+		case i == maxSuffix:
+			return false
 		case unicode.IsDigit(r):
-			return true
-		case !unicode.IsLetter(r):
-			return i == 0
+			digit = true
 		}
 	}
-	return false
+	return digit
 }
 
 // checkPartNumber compares want with what the offer states, first the part

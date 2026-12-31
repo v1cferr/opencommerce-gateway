@@ -30,6 +30,8 @@ func TestPartNumberConstraint(t *testing.T) {
 		"goes on with letters":        {title("Processador Exemplo BX8071512400F"), "BX8071512400", Unverified},
 		"goes on, in the field":       {field("Processador Exemplo", "BX8071512400F"), "BX8071512400", Unverified},
 		"goes on with two letters":    {title("Processador Exemplo BX8071512600KF"), "BX8071512600", Unverified},
+		"a longer region, and more":   {title("Mouse Exemplo M3 AB0104640100R3M1XX preto"), "AB01-04640100", Match},
+		"goes on with a text":         {title("Processador Exemplo BX8071512400KF12GERACAO"), "BX8071512400", Unverified},
 		"goes on here, not there":     {field("Processador BX8071512400", "BX8071512400F"), "BX8071512400", Match},
 		"another number, longer":      {title("Mouse Exemplo M3 AB01-046401001"), "AB01-04640100", Unverified},
 		"another colour":              {title("Mouse Exemplo M3 AB01-04640200"), "AB01-04640100", Unverified},

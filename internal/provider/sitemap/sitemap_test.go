@@ -446,6 +446,15 @@ func TestAllFilesRefusedIsARefusal(t *testing.T) {
 	if d := st.pauseAfter(fmt.Errorf("%w: %w", errHole, errRefused)); d != refreshEvery {
 		t.Errorf("asks again in %v", d)
 	}
+	// Whichever comes last, a store that is only broken is asked again soon.
+	for _, codes := range [][2]int{{500, 403}, {403, 500}} {
+		s = newShop()
+		s.status[base+"/produtos.xml.gz"], s.status[base+"/blog.xml"] = codes[0], codes[1]
+		st = open(t, s, t.TempDir())
+		if d := st.pauseAfter(st.Refresh(context.Background())); d != retryAfter {
+			t.Errorf("%v: asks again in %v", codes, d)
+		}
+	}
 	// With another failure among them it is not known.
 	s = newShop()
 	s.status[base+"/produtos.xml.gz"], s.status[base+"/blog.xml"] = 500, 403

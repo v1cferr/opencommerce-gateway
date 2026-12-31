@@ -329,8 +329,9 @@ func (s *Store) crawl(ctx context.Context, w io.Writer) (files, urls int, missin
 			if errors.Is(err, jsonld.ErrDisallowed) {
 				refused = true // by robots.txt, which is no failure
 			} else if errors.Is(err, provider.ErrUnavailable) {
-				missing = err
-				broken = broken || !errors.Is(err, errRefused)
+				if refusal := errors.Is(err, errRefused); !refusal || !broken {
+					missing, broken = err, !refusal // what is broken counts more
+				}
 				if failed++; failed == maxFailed && !read && !broken {
 					return files, 0, nil, fmt.Errorf("%w: %w", jsonld.ErrDisallowed, err)
 				} else if failed == maxFailed {
