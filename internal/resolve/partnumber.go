@@ -45,8 +45,9 @@ func validPartNumber(s string) error {
 
 // StatesPartNumber reports whether text has the part number want at the start
 // of a word. Shops write it with or without separators, and with a suffix for
-// the region or the packaging: "AB01-0464" is in "AB010464-R3M1", but not in
-// "AB01-04641".
+// the region or the packaging: "AB01-0464" is in "AB010464-R3M1" and in
+// "AB010464R3M1", but not in "AB01-04641". Neither is it in "AB010464F":
+// letters alone, without a separator, are how makers name another model.
 func StatesPartNumber(text, want string) bool {
 	want, ok := partNumber(want)
 	if !ok {
@@ -68,8 +69,25 @@ func StatesPartNumber(text, want string) bool {
 			}
 			i++
 		}
-		if n == len(want) && (i == len(rs) || !unicode.IsDigit(rs[i])) {
+		if n == len(want) && suffix(rs[i:]) {
 			return true
+		}
+	}
+	return false
+}
+
+// suffix reports whether rs, which follows a part number, leaves it the same
+// one: it begins with a separator, or it is a code of letters and digits.
+func suffix(rs []rune) bool {
+	if len(rs) == 0 || unicode.IsDigit(rs[0]) {
+		return len(rs) == 0
+	}
+	for i, r := range rs {
+		switch {
+		case unicode.IsDigit(r):
+			return true
+		case !unicode.IsLetter(r):
+			return i == 0
 		}
 	}
 	return false

@@ -173,7 +173,7 @@ func (s *Service) SearchProducts(ctx context.Context, in SearchInput) (SearchOut
 		o = sanitize(o)
 		if constrained {
 			a := resolve.Check(o, c)
-			if a.Verdict == resolve.Reject {
+			if a.Verdict == resolve.Reject || c.NewOnly && titleSaysUsed(o.Title) {
 				out.Rejected++
 				continue
 			}

@@ -325,6 +325,42 @@ func TestMarketplaceSellersStayApart(t *testing.T) {
 
 // --- age of merged and conflicting values ---
 
+// A new and a used unit of one product are two offers, and two sources that
+// disagree about one page are a conflict.
+func TestNewAndUsedStayApart(t *testing.T) {
+	at := func(provider, page string, c commerce.Condition, minor int64) commerce.Offer {
+		o := offer(provider, "gtin:7891234567895", now)
+		o.URL, o.ListPrice = "https://"+o.Merchant.Domain+"/"+page, price(commerce.StatusVerified, minor)
+		if c != "" {
+			f := commerce.Known(commerce.StatusVerified, c, o.Evidence[0].ID)
+			o.Condition = &f
+		}
+		return o
+	}
+	got := Merge([]commerce.Offer{at("a", "new", commerce.ConditionNew, 38900), at("b", "used", commerce.ConditionUsed, 18000), at("c", "new", "", 38900)})
+	if len(got) != 2 || got[0].ListPrice.Status != commerce.StatusCorroborated || *got[0].Condition.Value != commerce.ConditionNew || got[1].ListPrice.Value.AmountMinor != 18000 {
+		t.Errorf("%+v", got)
+	}
+	got = Merge([]commerce.Offer{at("a", "one", commerce.ConditionNew, 38900), at("b", "one", commerce.ConditionUsed, 38900)})
+	if len(got) != 1 || got[0].Condition.Status != commerce.StatusConflicting {
+		t.Errorf("%+v", got)
+	}
+	got = Merge([]commerce.Offer{at("a", "one", commerce.ConditionNew, 38900), at("b", "two", "", 38900)})
+	if len(got) != 1 {
+		t.Errorf("one condition is enough: %+v", got)
+	}
+	// Next to a new and a used page, one that says nothing or both is
+	// neither, and two of them are not each other's.
+	got = Merge([]commerce.Offer{
+		at("a", "new", commerce.ConditionNew, 38900), at("b", "used", commerce.ConditionUsed, 18000),
+		at("c", "silent", "", 25000), at("d", "other", "", 26000), at("e", "silent", "", 25000),
+		at("f", "both", commerce.ConditionUsed, 21000), at("g", "both", commerce.ConditionNew, 21000),
+	})
+	if len(got) != 5 || got[2].ListPrice.Status != commerce.StatusCorroborated || got[4].Condition.Status != commerce.StatusConflicting {
+		t.Errorf("%d offers: %+v", len(got), got)
+	}
+}
+
 func TestOldConflictIsNotCurrent(t *testing.T) {
 	old := offer("lomadee", "gtin:7891234567895", now.Add(-10*24*time.Hour))
 	old.ListPrice = commerce.Field[commerce.Money]{Status: commerce.StatusConflicting, Candidates: []commerce.Candidate[commerce.Money]{

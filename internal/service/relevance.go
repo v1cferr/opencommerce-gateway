@@ -93,6 +93,12 @@ var (
 // used words contradict a query that asks for a new product.
 var usedWords = wordSet(`usado usada seminovo seminova recondicionado recondicionada refurbished vitrine`)
 
+// titleSaysUsed reports whether a title names a used or refurbished unit. A
+// "vitrine" may be the product itself.
+func titleSaysUsed(title *commerce.Field[string]) bool {
+	return title != nil && title.Value != nil && slices.ContainsFunc(words(*title.Value), func(w string) bool { return usedWords[w] && w != "vitrine" })
+}
+
 // units follow a number that is a size, not part of a model's name.
 var units = wordSet(`gb tb mb l lt litro ml kg g w v hz mah cm mm m pol polegada btu peca un boca porta lugare velocidade`)
 

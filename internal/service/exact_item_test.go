@@ -87,3 +87,35 @@ func TestNewOnlyLeavesUsedOffersOut(t *testing.T) {
 		t.Fatalf("%+v", out)
 	}
 }
+
+// Shops write "usado" in the title and leave the condition out.
+func TestNewOnlyReadsTheTitle(t *testing.T) {
+	stated := func(o commerce.Offer, c commerce.Condition) commerce.Offer {
+		f := commerce.Known(commerce.StatusVerified, c, "e1")
+		o.Condition = &f
+		return o
+	}
+	s, _ := svc(
+		mouse("a.example", "Mouse Exemplo Viper M3", 38999),
+		mouse("b.example", "Mouse Exemplo Viper M3 - Usado", 19900),
+		mouse("c.example", "Mouse Exemplo Viper M3 Recondicionado", 21900),
+		stated(mouse("d.example", "Mouse Exemplo Viper M3 seminovo", 22900), commerce.ConditionNew),
+	)
+	for newOnly, want := range map[bool]int{true: 1, false: 4} {
+		out, err := s.SearchProducts(context.Background(), SearchInput{Query: "Exemplo Viper M3", NewOnly: newOnly})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(out.Offers) != want || out.Rejected != 4-want {
+			t.Errorf("new only %v: %d offers, %d rejected", newOnly, len(out.Offers), out.Rejected)
+		}
+	}
+	if out, err := s.SearchProducts(context.Background(), SearchInput{Query: "Exemplo Viper M3", MaxPrice: "1000.00"}); err != nil || len(out.Offers) != 4 {
+		t.Errorf("nobody asked for a new one: %d offers, %v", len(out.Offers), err)
+	}
+	// A shop window is a product too.
+	s, _ = svc(mouse("a.example", "Vitrine Refrigerada Exemplo", 380000))
+	if out, err := s.SearchProducts(context.Background(), SearchInput{Query: "vitrine refrigerada", NewOnly: true}); err != nil || len(out.Offers) != 1 {
+		t.Errorf("%+v, %v", out, err)
+	}
+}
