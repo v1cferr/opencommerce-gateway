@@ -85,7 +85,7 @@ func TestAnswersThatAreNone(t *testing.T) {
 
 // One request is one charge: nothing is sent again on its own.
 func TestErrors(t *testing.T) {
-	for status, free := range map[int]bool{400: true, 401: true, 429: true, 500: false, 529: false} {
+	for status, free := range map[int]bool{400: true, 401: true, 408: false, 429: true, 500: false, 529: false} {
 		var seen []*http.Request
 		var bodies []string
 		_, err := server(t, status, `{"type":"error","error":{"type":"x","message":"about the-research-key"}}`, &seen, &bodies).Complete(context.Background(), request())

@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"strings"
 
@@ -15,6 +16,8 @@ import (
 const (
 	RecommendMethod = "confirmed_price_v1"
 	DeliveredMethod = "delivered_price_v1"
+	// MeaningMethod is added when a model said which offers are the product.
+	MeaningMethod = "+meaning_v1"
 )
 
 // Limits on recommend_products.
@@ -33,9 +36,12 @@ const (
 	CaveatNoSources    = "No provider is configured or none answered: there is nothing to recommend."
 	CaveatNoConfirmed  = "No offer has both a confirmed price and confirmed stock; see to_check."
 	CaveatRelevance    = "The product is matched by the words in the offer's title. Check that the pick is the product itself and not an accessory, a part or another model."
+	CaveatMeaning      = "A model matched the offers to the product by their titles, and it can be wrong. Prices, stock and identifiers do not come from it."
+	CaveatNoMeaning    = "The model that matches offers to the product did not answer, so the words in the titles were used."
 	CaveatOther        = "Offers whose title does not clearly name this product were left out (other_products); search_products lists them, and a GTIN identifies the item exactly."
 	CaveatQueryPrice   = "The price written in the query was not applied: give it as max_price."
 	uncertainCondition = "the source does not say whether the item is new"
+	uncertainMeaning   = "the title does not have the words asked for: a model said that it is the same product"
 	uncertainWarranty  = "the source does not state a warranty"
 	reasonCheapest     = "lowest confirmed price for this item among the offers found"
 	reasonCorroborated = "price confirmed by more than one source"
@@ -127,8 +133,8 @@ type RecommendOutput struct {
 // whose title or requested GTIN says they are the product, can be
 // recommended. Offers of the same item (same GTIN) form one choice,
 // represented by its cheapest merchant. Cheaper offers that lack
-// confirmation are listed under to_check, never recommended. No inference
-// is used: the same offers always give the same answer.
+// confirmation are listed under to_check, never recommended. Without
+// Meaning no inference is used: the same offers always give the same answer.
 func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (RecommendOutput, error) {
 	n := in.Alternatives
 	switch {
@@ -161,9 +167,6 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 	}
 	// A requested GTIN identifies the item; otherwise the title has to.
 	byTitle := strings.TrimSpace(in.GTIN) == ""
-	if byTitle {
-		out.Caveats = append(out.Caveats, CaveatRelevance)
-	}
 	if _, _, priced := terms(in.Query); priced && in.MaxPrice == "" {
 		out.Caveats = append(out.Caveats, CaveatQueryPrice)
 	}
@@ -172,12 +175,27 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 	if in.NewOnly {
 		query += " novo"
 	}
+	var said map[string]resolve.Sameness
+	if byTitle {
+		var err error
+		said, err = s.meanings(ctx, query, res.Offers)
+		switch {
+		case err != nil:
+			out.Caveats = append(out.Caveats, CaveatRelevance, CaveatNoMeaning)
+		case said != nil:
+			out.Method += MeaningMethod
+			out.Caveats = append(out.Caveats, CaveatMeaning)
+		default:
+			out.Caveats = append(out.Caveats, CaveatRelevance)
+		}
+	}
 	type cand struct {
 		offer    commerce.Offer
 		price    commerce.Money
 		kind     string
 		shipping *commerce.ShippingQuote
 		cost     commerce.Money // what the ranking compares
+		opinion  bool           // only a model says that it is the product
 	}
 	groups := map[string][]cand{}
 	var order []string
@@ -188,6 +206,18 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 		// An offer that states a GTIN passed the constraint on it.
 		if byTitle || !strings.HasPrefix(o.VariantID, "gtin:") {
 			match = titleRelevance(query, o.Title)
+		}
+		opinion, words := "", match
+		if o.Title != nil && o.Title.Value != nil {
+			opinion = string(said[*o.Title.Value])
+		}
+		switch resolve.Sameness(opinion) {
+		case resolve.Same:
+			match = relevanceMatch
+		case resolve.Different:
+			match = relevanceOther
+		case resolve.Unclear:
+			match = relevanceSilent
 		}
 		// Offers that do not state the part number asked for stop below, at
 		// the constraints. For the others it says what the title leaves out.
@@ -219,7 +249,11 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 			out.ToCheck = append(out.ToCheck, ToCheck{Offer: o, Code: CheckProduct, Reason: "the source gives no title, so the product is not confirmed"})
 			continue
 		case match == relevanceSilent:
-			out.ToCheck = append(out.ToCheck, ToCheck{Offer: o, Code: CheckProduct, Reason: "the title does not say whether it is wired or wireless; a part number (mpn) would settle it"})
+			reason := "the title does not say whether it is wired or wireless; a part number (mpn) would settle it"
+			if opinion != "" {
+				reason = "a model says that the title leaves out something that was asked for"
+			}
+			out.ToCheck = append(out.ToCheck, ToCheck{Offer: o, Code: CheckProduct, Reason: reason})
 			continue
 		}
 		cost, stated := p, (*commerce.ShippingQuote)(nil)
@@ -252,7 +286,7 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 		if _, seen := groups[key]; !seen {
 			order = append(order, key)
 		}
-		groups[key] = append(groups[key], cand{o, p, kind, stated, cost})
+		groups[key] = append(groups[key], cand{o, p, kind, stated, cost, opinion == string(resolve.Same) && words != relevanceMatch})
 	}
 
 	better := func(a, b cand) int {
@@ -290,6 +324,9 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 		}
 		if g[0].kind == "pix" {
 			c.Reasons = append(c.Reasons, reasonPix)
+		}
+		if g[0].opinion {
+			c.Uncertain = append(c.Uncertain, uncertainMeaning)
 		}
 		if f := g[0].offer.Condition; f == nil || f.Value == nil {
 			c.Uncertain = append(c.Uncertain, uncertainCondition)
@@ -365,6 +402,36 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 		out.Caveats = append(out.Caveats, CaveatPartial)
 	}
 	return out, nil
+}
+
+// meanings asks which titles name the product, each once. Nil without a model.
+func (s *Service) meanings(ctx context.Context, query string, offers []commerce.Offer) (map[string]resolve.Sameness, error) {
+	if s.Meaning == nil {
+		return nil, nil
+	}
+	var titles []string
+	for _, o := range offers {
+		gone := confirmed(o.Stock.Status) && o.Stock.Value != nil && !inStock(o)
+		if !gone && o.Title != nil && o.Title.Value != nil && !slices.Contains(titles, *o.Title.Value) {
+			titles = append(titles, *o.Title.Value)
+		}
+	}
+	said := map[string]resolve.Sameness{}
+	if len(titles) == 0 {
+		return said, nil
+	}
+	slices.Sort(titles) // the same offers are the same question
+	as, err := s.Meaning.Compare(ctx, SearchTerms(query), titles)
+	if err != nil {
+		return nil, err
+	}
+	if len(as) != len(titles) {
+		return nil, errors.New("not every title was answered")
+	}
+	for i, t := range titles {
+		said[t] = as[i]
+	}
+	return said, nil
 }
 
 // bestConfirmedPrice is the lower of the confirmed Pix and list prices.

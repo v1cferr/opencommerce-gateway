@@ -232,10 +232,7 @@ func (g *Guard) sum(f *os.File) (Spent, error) {
 		s.Calls++
 		s.ByTask[e.Task] += e.MicroUSD
 		s.callsByTask[e.Task]++
-		s.Usage.Input += e.Usage.Input
-		s.Usage.CacheWrite += e.Usage.CacheWrite
-		s.Usage.CacheRead += e.Usage.CacheRead
-		s.Usage.Output += e.Usage.Output
+		s.Usage.add(e.Usage)
 	}
 	return s, nil
 }

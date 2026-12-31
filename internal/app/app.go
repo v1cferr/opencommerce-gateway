@@ -16,6 +16,7 @@ import (
 	"github.com/v1cferr/opencommerce-gateway/internal/provider/lomadee"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider/melhorenvio"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider/sitemap"
+	"github.com/v1cferr/opencommerce-gateway/internal/resolve"
 	"github.com/v1cferr/opencommerce-gateway/internal/service"
 )
 
@@ -31,6 +32,9 @@ type Options struct {
 	Gap time.Duration
 	// SearchTimeout replaces the time one store has to answer a search.
 	SearchTimeout time.Duration
+	// Meaning lets a model say which offers are the product asked for. No
+	// setting of the gateway turns it on: only the benchmark passes one.
+	Meaning resolve.Meaning
 }
 
 func (o Options) fetcher(c egress.Config) jsonld.Fetcher {
@@ -105,7 +109,7 @@ func NewService(cfg config.Config, logger *slog.Logger, o Options) (*service.Ser
 	if err != nil {
 		return nil, nil, err
 	}
-	svc := &service.Service{Searcher: router, Now: o.Now}
+	svc := &service.Service{Searcher: router, Now: o.Now, Meaning: o.Meaning}
 	if len(cfg.EgressAllowedDomains) > 0 {
 		svc.Verifier = jsonld.New(o.fetcher(egress.Config{AllowedDomains: cfg.EgressAllowedDomains}))
 	}

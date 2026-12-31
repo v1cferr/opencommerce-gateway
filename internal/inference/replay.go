@@ -32,7 +32,7 @@ func (c *Replay) Complete(ctx context.Context, r Request) (Response, error) {
 		if err := json.Unmarshal(b, &res); err != nil {
 			return res, fmt.Errorf("inference: kept answer: %w", err)
 		}
-		res.Replayed, res.CostMicroUSD = true, 0
+		res.Replayed = true
 		return res, nil
 	}
 	if !errors.Is(err, os.ErrNotExist) {

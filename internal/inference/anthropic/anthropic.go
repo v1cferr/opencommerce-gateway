@@ -90,7 +90,8 @@ func failure(err error) error {
 	if !errors.As(err, &e) {
 		return errors.New("anthropic: no answer from the API")
 	}
-	if e.StatusCode >= 400 && e.StatusCode < 500 {
+	switch e.StatusCode {
+	case 400, 401, 402, 403, 404, 413, 429: // refused before the model ran
 		return fmt.Errorf("%w: anthropic: status %d, request %s", inference.ErrNotSent, e.StatusCode, e.RequestID)
 	}
 	return fmt.Errorf("anthropic: status %d, request %s", e.StatusCode, e.RequestID)

@@ -215,7 +215,7 @@ func TestConcurrentCallsShareTheBudget(t *testing.T) {
 func TestReplay(t *testing.T) {
 	dir := t.TempDir()
 	calls := 0
-	live := &Replay{Dir: dir, Next: Func(func(c context.Context, r Request) (Response, error) { calls++; return answer(c, r) })}
+	live := &Replay{Dir: dir, Next: guard(t, limits(), func(c context.Context, r Request) (Response, error) { calls++; return answer(c, r) })}
 	first, err := live.Complete(context.Background(), request())
 	if err != nil || first.Replayed {
 		t.Fatalf("%+v, %v", first, err)
@@ -224,7 +224,7 @@ func TestReplay(t *testing.T) {
 	r := request()
 	r.Task = "another" // does not change the question
 	again, err := offline.Complete(context.Background(), r)
-	if err != nil || !again.Replayed || again.CostMicroUSD != 0 || string(again.Output) != string(first.Output) || calls != 1 {
+	if err != nil || !again.Replayed || again.CostMicroUSD != 150 || string(again.Output) != string(first.Output) || calls != 1 {
 		t.Errorf("%+v, %v, %d calls", again, err, calls)
 	}
 	for _, change := range []func(*Request){

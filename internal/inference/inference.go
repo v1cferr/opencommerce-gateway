@@ -30,6 +30,13 @@ type Usage struct {
 	Output     int64 `json:"output"`
 }
 
+func (u *Usage) add(v Usage) {
+	u.Input += v.Input
+	u.CacheWrite += v.CacheWrite
+	u.CacheRead += v.CacheRead
+	u.Output += v.Output
+}
+
 // Response is the answer of a model. It is a guess, even when its form is
 // right.
 type Response struct {
@@ -37,7 +44,8 @@ type Response struct {
 	Output       json.RawMessage `json:"output"`
 	Usage        Usage           `json:"usage"`
 	CostMicroUSD int64           `json:"cost_micro_usd"`
-	// Replayed answers were paid for before, and cost nothing now.
+	// Replayed answers cost nothing now. CostMicroUSD is what they cost when
+	// the question was new.
 	Replayed bool `json:"-"`
 }
 
