@@ -330,3 +330,41 @@ func TestRedirectTargetNeedsRobotsPermission(t *testing.T) {
 		}
 	}
 }
+
+func TestMicrodataInsidePageItems(t *testing.T) {
+	product := func(attrs, price string) string {
+		return `<div itemscope itemtype="https://schema.org/Product"` + attrs + `><span itemprop="name">X</span>
+			<div itemprop="offers" itemscope itemtype="https://schema.org/Offer">
+			<meta itemprop="price" content="` + price + `"><meta itemprop="priceCurrency" content="BRL"></div></div>`
+	}
+	want, _ := commerce.Parse("199.90", commerce.BRL)
+	for _, wrapper := range []string{"WebPage", "ItemPage"} {
+		for _, attrs := range []string{"", ` itemprop="mainEntity"`} {
+			o := lookupPage(t, `<body itemscope itemtype="https://schema.org/`+wrapper+`">`+product(` itemprop="relatedItem"`, "9.90")+
+				product(attrs, "199.90")+
+				`<div itemscope itemtype="https://schema.org/ItemList">`+product("", "5.00")+`</div></body>`)
+			if o.ListPrice.Status != commerce.StatusVerified || *o.ListPrice.Value != want {
+				t.Errorf("%s%s: price = %+v", wrapper, attrs, o.ListPrice)
+			}
+		}
+	}
+}
+
+func TestMicrodataPriceRange(t *testing.T) {
+	page := func(low, high string) string {
+		return `<div itemscope itemtype="https://schema.org/Product"><div itemprop="offers" itemscope itemtype="https://schema.org/AggregateOffer">
+			<meta itemprop="lowPrice" content="` + low + `"><meta itemprop="highPrice" content="` + high + `"><meta itemprop="priceCurrency" content="BRL"></div></div>`
+	}
+	for _, tc := range []struct {
+		low, high string
+		want      commerce.Status
+	}{
+		{"99.90", "499.90", commerce.StatusConflicting},
+		{"99.90", "99.90", commerce.StatusVerified},
+		{"99.90", "", commerce.StatusUnknown},
+	} {
+		if o := lookupPage(t, page(tc.low, tc.high)); o.ListPrice.Status != tc.want {
+			t.Errorf("%s to %s: status %s, want %s", tc.low, tc.high, o.ListPrice.Status, tc.want)
+		}
+	}
+}
