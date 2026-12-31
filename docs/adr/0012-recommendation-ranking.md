@@ -27,6 +27,7 @@ deterministic rules, named `confirmed_price_v1`:
      an iPhone 15;
    - no version word may follow the model: a Galaxy S24 FE is not a Galaxy
      S24;
+   - a part or a game that names a device or a console is not that device;
    - an offer without a title is only to check.
 2. **Grouping.** Offers of the same item, the same GTIN, form one choice.
    The choice is represented by its cheapest merchant and reports how many
