@@ -22,9 +22,13 @@ type Result struct {
 	Revision  string    `json:"revision"`
 	StartedAt time.Time `json:"started_at"`
 	Requests  int       `json:"requests"`
-	Verdicts  []Verdict `json:"verdicts,omitempty"`
-	Answers   []Answer  `json:"answers"`
-	Given     []Given   `json:"given,omitempty"`
+	// CaseVersion is the version of the right answers.
+	CaseVersion int              `json:"case_version"`
+	Split       string           `json:"split"`
+	Verdicts    []Verdict        `json:"verdicts,omitempty"`
+	Criteria    []CriterionState `json:"criteria,omitempty"`
+	Answers     []Answer         `json:"answers"`
+	Given       []Given          `json:"given,omitempty"`
 	// Metrics cover the whole run, ByQuery each way of asking.
 	Metrics Metrics            `json:"metrics"`
 	ByQuery map[string]Metrics `json:"by_query"`
@@ -95,7 +99,7 @@ type Metrics struct {
 }
 
 func newResult(c Case, mode string) Result {
-	r := Result{Case: c.ID, Mode: mode, Extractor: jsonld.Version, Revision: "unknown", StartedAt: time.Now().UTC(), Answers: []Answer{}}
+	r := Result{Case: c.ID, CaseVersion: c.Version, Split: c.Split, Mode: mode, Extractor: jsonld.Version, Revision: "unknown", StartedAt: time.Now().UTC(), Answers: []Answer{}}
 	if b, ok := debug.ReadBuildInfo(); ok {
 		dirty := ""
 		for _, s := range b.Settings {

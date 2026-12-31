@@ -7,31 +7,103 @@ package bench
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
-	"regexp"
+	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 
-	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
+	"github.com/google/jsonschema-go/jsonschema"
+	"go.yaml.in/yaml/v3"
+
+	commercebench "github.com/v1cferr/opencommerce-gateway/benchmarks/commercebench-br"
 	"github.com/v1cferr/opencommerce-gateway/internal/config"
 	"github.com/v1cferr/opencommerce-gateway/internal/monitor"
 	"github.com/v1cferr/opencommerce-gateway/internal/service"
 )
 
-// Case is one shopping request.
+// Case is one real need of a person, how to ask the gateway for it, and how to
+// tell whether it was met. The format is in
+// benchmarks/commercebench-br/schema.
 type Case struct {
-	ID      string `json:"id"`
+	SchemaVersion string `json:"schema_version"`
+	ID            string `json:"id"`
+	// Version goes up when the right answers change.
+	Version  int    `json:"version"`
+	Status   string `json:"status"` // "ready" or "backlog"
+	Domain   string `json:"domain"`
+	Category string `json:"category"`
+	// Split says what the case may be used for: see the format.
+	Split   string `json:"split,omitempty"`
 	Title   string `json:"title"`
 	Request string `json:"request"` // in the words of the person
+	// OpenQuestions keep a backlog case from being ready.
+	OpenQuestions []string    `json:"open_questions,omitempty"`
+	Acceptance    []Criterion `json:"acceptance,omitempty"`
 	// Queries are ways to ask the gateway for it. The first is the one whose
 	// pick the scenarios judge.
-	Queries []Query            `json:"queries"`
-	Watch   service.WatchInput `json:"watch"`
+	Queries []Query            `json:"queries,omitempty"`
+	Watch   service.WatchInput `json:"watch,omitzero"`
 	// Given are pages that somebody pointed to. The gateway did not find them,
 	// and reading them says nothing about its search.
 	Given     []string   `json:"given,omitempty"`
-	Scenarios []Scenario `json:"scenarios"`
+	Scenarios []Scenario `json:"scenarios,omitempty"`
+}
+
+// Splits of the cases.
+const (
+	Development = "development"
+	Validation  = "validation"
+	HeldOut     = "held_out"
+)
+
+// Ready says whether the case can be run.
+func (c Case) Ready() bool { return c.Status == "ready" }
+
+// Criterion is one condition for the need to be met. Scenarios prove it, or
+// it needs real stores or a person.
+type Criterion struct {
+	ID        string   `json:"id"`
+	Text      string   `json:"text"`
+	Scenarios []string `json:"scenarios,omitempty"`
+	Needs     string   `json:"needs,omitempty"`
+}
+
+// CriterionState is what a run says about a criterion: "met", "not met",
+// "not measured", "needs live" or "needs human".
+type CriterionState struct {
+	ID    string `json:"id"`
+	Text  string `json:"text"`
+	State string `json:"state"`
+}
+
+func (c Case) criteria(vs []Verdict) []CriterionState {
+	var out []CriterionState
+	for _, a := range c.Acceptance {
+		s := CriterionState{ID: a.ID, Text: a.Text, State: "met"}
+		if a.Needs != "" {
+			s.State = "needs " + a.Needs
+		}
+		for _, name := range a.Scenarios {
+			ran := false
+			for _, v := range vs {
+				if v.Scenario == name {
+					ran = true
+					if !v.Pass {
+						s.State = "not met"
+					}
+				}
+			}
+			if !ran && s.State == "met" {
+				s.State = "not measured"
+			}
+		}
+		out = append(out, s)
+	}
+	return out
 }
 
 // Query is one way to ask for the product.
@@ -42,8 +114,10 @@ type Query struct {
 
 // Scenario is a market that changes, a day per step, while a watch runs.
 type Scenario struct {
-	Name  string `json:"name"`
-	Steps []Step `json:"steps"`
+	Name string `json:"name"`
+	// RegressionOf is the real mistake that this scenario repeats.
+	RegressionOf string `json:"regression_of,omitempty"`
+	Steps        []Step `json:"steps"`
 }
 
 // Step is the market on one day and the right answer to it.
@@ -56,45 +130,120 @@ type Step struct {
 	Alerts []monitor.AlertKind `json:"alerts,omitempty"`
 }
 
-var caseID = regexp.MustCompile(`^[A-Z0-9]+(-[A-Z0-9]+)+$`)
-
-// Load reads a case. Unknown fields are errors: a misspelled expectation
-// would be one that never fails.
-func Load(path string) (Case, error) {
-	var c Case
-	b, err := os.ReadFile(path) //nolint:gosec // G304: the operator chooses the case.
-	if err != nil {
-		return c, fmt.Errorf("bench: %w", err)
+// format is the schema of the cases, ready to validate with.
+var format = sync.OnceValues(func() (*jsonschema.Resolved, error) {
+	var s jsonschema.Schema
+	if err := json.Unmarshal(commercebench.CaseV1, &s); err != nil {
+		return nil, fmt.Errorf("bench: the schema of the cases: %w", err)
 	}
-	d := json.NewDecoder(bytes.NewReader(b))
-	d.DisallowUnknownFields()
-	if err := d.Decode(&c); err != nil {
+	return s.Resolve(nil)
+})
+
+// Load reads a case and checks it against the format. A misspelled
+// expectation would be one that never fails, so anything unknown is an error.
+func Load(path string) (Case, error) {
+	c, err := load(path)
+	if err != nil {
 		return c, fmt.Errorf("bench: %s: %w", path, err)
 	}
-	if !caseID.MatchString(c.ID) || c.Request == "" || len(c.Queries) == 0 {
-		return c, fmt.Errorf("bench: %s: a case needs an id, a request and a query", path)
+	return c, nil
+}
+
+func load(path string) (c Case, err error) {
+	b, err := os.ReadFile(path) //nolint:gosec // G304: the operator chooses the case.
+	if err != nil {
+		return c, err
 	}
+	d := yaml.NewDecoder(bytes.NewReader(b))
+	var doc map[string]any
+	if err := d.Decode(&doc); err != nil {
+		return c, err
+	}
+	if err := d.Decode(new(any)); !errors.Is(err, io.EOF) {
+		return c, errors.New("one file has one case")
+	}
+	// Through JSON, the schema and the types see the same values.
+	b, err = json.Marshal(doc)
+	if err != nil {
+		return c, err
+	}
+	var plain any
+	if err := json.Unmarshal(b, &plain); err != nil {
+		return c, err
+	}
+	schema, err := format()
+	if err != nil {
+		return c, err
+	}
+	if err := schema.Validate(plain); err != nil {
+		return c, err
+	}
+	j := json.NewDecoder(bytes.NewReader(b))
+	j.DisallowUnknownFields()
+	if err := j.Decode(&c); err != nil {
+		return c, err
+	}
+	if want := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)); c.ID != want {
+		return c, fmt.Errorf("the id is %s: it must be the name of the file", c.ID)
+	}
+	return c, c.check()
+}
+
+var alertKinds = []monitor.AlertKind{monitor.AlertBelowTarget, monitor.AlertItemBelowTarget, monitor.AlertPriceDrop, monitor.AlertBackInStock}
+
+// check finds what the schema cannot.
+func (c Case) check() error {
+	names := map[string]bool{} // and whether a criterion needs it
 	for _, s := range c.Scenarios {
-		if s.Name == "" || len(s.Steps) == 0 {
-			return c, fmt.Errorf("bench: %s: a scenario needs a name and a step", path)
+		if _, twice := names[s.Name]; twice {
+			return fmt.Errorf("two scenarios are called %q", s.Name)
 		}
+		names[s.Name] = false
 		for _, st := range s.Steps {
 			if st.Pick != "" && !slices.ContainsFunc(st.Offers, func(o Offer) bool { return o.Page == st.Pick && o.Match }) {
-				return c, fmt.Errorf("bench: %s: %s: the pick is not an offer that matches", path, s.Name)
+				return fmt.Errorf("%s: the pick is not an offer that matches", s.Name)
 			}
-			for _, o := range st.Offers {
-				for _, m := range []*string{&o.Price, o.Shipping} {
-					if m == nil {
-						continue
-					}
-					if _, err := commerce.Parse(*m, commerce.BRL); err != nil {
-						return c, fmt.Errorf("bench: %s: %s: %q is not a price", path, s.Name, *m)
-					}
+			for _, a := range st.Alerts {
+				if !slices.Contains(alertKinds, a) {
+					return fmt.Errorf("%s: there is no alert %q", s.Name, a)
 				}
 			}
 		}
 	}
-	return c, nil
+	for _, a := range c.Acceptance {
+		for _, n := range a.Scenarios {
+			if _, ok := names[n]; !ok {
+				return fmt.Errorf("criterion %s: there is no scenario %q", a.ID, n)
+			}
+			names[n] = true
+		}
+	}
+	for n, needed := range names {
+		if !needed {
+			return fmt.Errorf("no criterion needs the scenario %q", n)
+		}
+	}
+	return nil
+}
+
+// LoadAll reads every case of a folder, in the order of their ids.
+func LoadAll(dir string) ([]Case, error) {
+	paths, err := filepath.Glob(filepath.Join(dir, "*.yaml"))
+	if err != nil {
+		return nil, fmt.Errorf("bench: %w", err)
+	}
+	if len(paths) == 0 {
+		return nil, fmt.Errorf("bench: there are no cases in %s", dir)
+	}
+	out := make([]Case, 0, len(paths))
+	for _, p := range paths { // sorted, and named like their ids
+		c, err := Load(p)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, nil
 }
 
 // SetCEP replaces the public CEP of the case with another.

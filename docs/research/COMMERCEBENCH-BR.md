@@ -6,7 +6,7 @@ It is not answered yet. There is one case, no comparison with other systems and 
 
 ## The first case: OCB-BR-HW-001
 
-A person wants a Razer DeathAdder V3, the wired one, black, new, part number `RZ01-04640100`, delivered to São Carlos, SP, for less than R$ 300 in total. The case is [a JSON file](../../benchmarks/commercebench-br/cases/OCB-BR-HW-001.json), and uses a public CEP of the city, not anybody's address. It has:
+A person wants a Razer DeathAdder V3, the wired one, black, new, part number `RZ01-04640100`, delivered to São Carlos, SP, for less than R$ 300 in total. The case is [a YAML file](../../benchmarks/commercebench-br/cases/OCB-BR-HW-001.yaml), and uses a public CEP of the city, not anybody's address. It has:
 
 - three ways to ask: with the part number and the delivered price, with the part number and the item's price, and with words only;
 - 19 scenarios (22 days) of invented stores with a known answer: totals just under, at and over the target; other models, an accessory, a used one; sold out, expired and contradictory prices; delivery not stated, or stated for another place; a coupon, instalments, a duplicate; a price that rises and falls again; a store that is down; a page that gives orders;

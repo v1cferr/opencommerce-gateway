@@ -32,7 +32,7 @@ import (
 // PostgreSQL keeps it, and REST gives the alerts back. Only the stores and the
 // clock are invented. The process restarts between the days of a scenario.
 func TestReferenceCaseEndToEnd(t *testing.T) {
-	c, err := bench.Load("../../benchmarks/commercebench-br/cases/OCB-BR-HW-001.json")
+	c, err := bench.Load("../../benchmarks/commercebench-br/cases/OCB-BR-HW-001.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}

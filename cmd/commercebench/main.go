@@ -30,7 +30,7 @@ import (
 	"github.com/v1cferr/opencommerce-gateway/internal/provider/jsonld"
 )
 
-const defaultCase = "benchmarks/commercebench-br/cases/OCB-BR-HW-001.json"
+const defaultCase = "benchmarks/commercebench-br/cases/OCB-BR-HW-001.yaml"
 
 func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)

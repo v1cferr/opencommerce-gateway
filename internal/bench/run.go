@@ -108,6 +108,7 @@ func Deterministic(ctx context.Context, c Case, logger *slog.Logger) (Result, er
 			return res, fmt.Errorf("bench: %s: %w", s.Name, err)
 		}
 	}
+	res.Criteria = c.criteria(res.Verdicts)
 	res.finish()
 	return res, nil
 }
