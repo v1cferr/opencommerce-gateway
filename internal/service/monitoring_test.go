@@ -284,6 +284,7 @@ func TestSamePage(t *testing.T) {
 		"https://loja.example/":                                     false,
 		"https://loja.example/Produto/fone-bluetooth?id=1":          true,
 		"https://loja.example/produtos":                             false,
+		"https://loja.example/produto/outro-fone":                   false,
 	} {
 		if got := samePage(page, raw); got != want {
 			t.Errorf("%s: %v, want %v", raw, got, want)

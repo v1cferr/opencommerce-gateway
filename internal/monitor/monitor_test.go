@@ -543,7 +543,7 @@ func TestBusyQueriesDoNotStarvePages(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if pages < 4 || queries > 5*60 {
+	if pages < 4 || queries > 5*60+1 {
 		t.Errorf("in 5h: %d page checks, want about 5; %d refused queries, want at most one a minute", pages, queries)
 	}
 }

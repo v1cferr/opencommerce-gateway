@@ -45,7 +45,8 @@ const (
 	DefaultHostGap      = 30 * time.Second
 	DefaultCheckTimeout = 30 * time.Second
 	// BusyDelay is how soon a watch that met a rate limit is tried again.
-	BusyDelay = time.Minute
+	// It is below the tick interval, so that no tick finds nothing due.
+	BusyDelay = 50 * time.Second
 )
 
 func (s *Scheduler) now() time.Time {

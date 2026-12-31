@@ -356,9 +356,10 @@ func (s *Service) CheckWatch(ctx context.Context, w monitor.Watch) (monitor.Resu
 }
 
 // samePage reports whether a page still shows what it did at its watched
-// address: the same path, maybe with a name added to it, and no query
-// parameter with another value, as in ?id=1 and ?id=2. Case does not count,
-// nor do parameters that only track visits.
+// address: the same path and no query parameter with another value, as in
+// ?id=1 and ?id=2. A name may be added to the path if no parameter is lost,
+// since ?id=1 may be what identified the product. Case does not count, nor do
+// parameters that only track visits.
 func samePage(watched, now string) bool {
 	a, b := strings.ToLower(resolve.CanonicalURL(watched)), strings.ToLower(resolve.CanonicalURL(now))
 	x, errA := url.Parse(watched)
@@ -372,7 +373,10 @@ func samePage(watched, now string) bool {
 	}
 	other := y.Query()
 	for k, v := range x.Query() {
-		if w, ok := other[k]; ok && !slices.Equal(v, w) && !strings.HasPrefix(k, "utm_") && !slices.Contains(tracking, k) {
+		if strings.HasPrefix(k, "utm_") || slices.Contains(tracking, k) {
+			continue
+		}
+		if w, ok := other[k]; ok && !slices.Equal(v, w) || !ok && named {
 			return false
 		}
 	}
