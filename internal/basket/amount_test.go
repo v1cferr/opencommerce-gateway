@@ -38,6 +38,13 @@ func TestSizeOfATitle(t *testing.T) {
 		"Café 500g 100% Arábica":                     "500 g",
 		"Leite 1L 3,5% de gordura":                   "1000 ml",
 		// It cannot be told, so nothing is said.
+		"12 Leite Integral 1L":                     "",
+		"4 Iogurtes Morango 170g":                  "",
+		"Leite (12) 1L":                            "",
+		"Leite 6/1L":                               "",
+		"Leite condensado 395g duo":                "",
+		"Leite 1L+1L":                              "",
+		"Leite 1L dz":                              "",
 		"Gelatina Lume 20g 12 envelopes":           "",
 		"Sabonete Lume 90g 6 barras":               "",
 		"Leite 1L engradado 12":                    "",

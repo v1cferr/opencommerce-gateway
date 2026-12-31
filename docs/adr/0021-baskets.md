@@ -59,10 +59,11 @@ app. Nothing in the plan knows which service it is.
 
 ## Consequences
 
-- A list has up to 14 needs and is split over up to three markets. The largest
-  takes a second or two. When there are too many packs to try every
-  combination, the plan is still one that the markets accept, and the answer
-  says that there may be a better one.
+- A list has up to 14 needs and is split over up to three markets. The longest
+  one, with 20 offers of each thing, takes one or two seconds for three markets
+  and about nine for 20 markets. It can be cancelled.
+- When there are too many packs to try every combination, the plan is still one
+  that the markets accept, and the answer says that there may be a better one.
 - A market whose minimum order the list does not reach is not used, and the
   answer says why.
 - The words of a query may be apart in a title, because brands and "UHT" stand

@@ -335,12 +335,15 @@ func newMarket(ctx context.Context, name string, t Terms, os []Option, r Request
 		if asked[k.need] && k.substitute != "" {
 			continue // what was asked for comes before any substitute
 		}
-		cs := []choice{cheapest(g)}
+		cs := []choice{cheapest(ctx, g)}
 		if limit > 0 {
 			if all, ok := covers(ctx, g, limit); ok {
 				cs = all
 			} else {
 				m.limited = true
+				for _, o := range g { // one kind of pack may reach a mark
+					cs = append(cs, cheapest(ctx, []Option{o}))
+				}
 			}
 		}
 		m.choices[k.need] = append(m.choices[k.need], cs...)
@@ -546,7 +549,7 @@ func (m *market) about(open []int, x int64) (sum int64, picked []int) {
 
 // cheapest is the cheapest way to have at least what is needed, and among
 // those the one with the least left over.
-func cheapest(os []Option) choice {
+func cheapest(ctx context.Context, os []Option) choice {
 	os = slices.SortedFunc(slices.Values(os), func(a, b Option) int { return cmp.Compare(a.ID, b.ID) })
 	want := os[0].Want.N
 	type state struct {
@@ -555,6 +558,11 @@ func cheapest(os []Option) choice {
 	}
 	best := make([]state, want+1) // for each amount still needed
 	for n := int64(1); n <= want; n++ {
+		if n%1024 == 0 && ctx.Err() != nil {
+			counts := make([]int64, len(os))
+			counts[0] = 1
+			return newChoice(os, counts) // nobody will see it
+		}
 		best[n].option = -1
 		for i, o := range os {
 			rest := best[max(n-o.Size.N, 0)]
