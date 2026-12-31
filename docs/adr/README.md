@@ -21,5 +21,8 @@ supersedes it.
 | [0012](0012-recommendation-ranking.md) | Recommendation ranking                                  | Accepted |
 | [0013](0013-price-monitoring.md)       | Price monitoring                                        | Accepted |
 | [0014](0014-merge-gate.md)             | One required check and an image smoke test              | Accepted |
+| [0015](0015-sitemap-discovery.md)      | Product discovery through store sitemaps                | Accepted |
+| [0016](0016-delivered-price.md)        | Prices delivered to a CEP                               | Accepted |
+| [0017](0017-commercebench.md)          | CommerceBench-BR runs the gateway itself                | Accepted |
 
 Template: Context, Decision, Alternatives considered, Consequences.

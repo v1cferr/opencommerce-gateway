@@ -297,3 +297,11 @@ func TestWordsOfAnAddress(t *testing.T) {
 		}
 	}
 }
+
+// What follows a bad byte in the same file is read too.
+func TestBadByteLosesNothing(t *testing.T) {
+	_, pages, err := parse([]byte(urlset(base+"/caf\xe9", base+"/p/1/mouse-viper-m3")))
+	if err != nil || len(pages) != 2 || pages[1] != base+"/p/1/mouse-viper-m3" {
+		t.Errorf("%q, %v", pages, err)
+	}
+}

@@ -42,6 +42,15 @@ the source; fields past their freshness window come back `stale`.
   `caveats`. The ranking weighs confirmed price only, so compare
   specifications and condition with the person. Offers under `to_check`
   are not confirmed: never present them as the best price.
+- To compare what is paid at the door, ask for the person's CEP and pass
+  `price_basis: delivered`. Most stores do not state the delivery cost: those
+  offers come under `to_check` with the code `delivery`. Give the link and say
+  that the total is not confirmed. Never add an estimate up as a price.
+- Give `mpn` when the person wants one exact model. A title often leaves out
+  what matters, such as "wired".
+- `target_price` is inclusive. For "less than R$ 300" give `299.99`.
+- `below_target` in a delivered watch means that the total is confirmed.
+  `item_below_target` means that only the item is within the target.
 
 ## Claude Code
 
@@ -61,6 +70,26 @@ claude mcp add --transport http opencommerce http://127.0.0.1:8080/mcp
 # with OCG_API_TOKEN_FILE set on the gateway, add:
 #   --header "Authorization: Bearer $(cat secrets/api_token)"
 ```
+
+### Find products by itself, and watch them
+
+Watches need the database, so use the running gateway. In `.env`:
+
+```sh
+# Read each store's terms first. The gateway checks robots.txt, not terms.
+OCG_EGRESS_ALLOWED_DOMAINS=kabum.com.br,patoloco.com.br
+OCG_DISCOVERY_STORES=www.kabum.com.br,patoloco.com.br
+```
+
+```sh
+docker compose up -d --build --wait
+claude mcp add --transport http opencommerce http://127.0.0.1:8080/mcp
+```
+
+Then ask in your own words: "Monitore o Razer DeathAdder V3 com fio, modelo
+RZ01-04640100, com entrega no CEP ..., e me avise quando o total ficar abaixo
+de R$ 300." The agent calls `watch_product`, and `list_alerts` when you ask
+for news. Alerts are not pushed.
 
 ## Claude Desktop and other stdio clients
 

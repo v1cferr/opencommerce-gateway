@@ -29,6 +29,7 @@ func TestDeliveryAsThePageStatesIt(t *testing.T) {
 		"another country":         {one(rate(`0`, `"shippingDestination":{"addressCountry":"PT"}`)), -1},
 		"no destination":          {one(`,"shippingDetails":{"shippingRate":{"value":0,"currency":"BRL"}}`), -1},
 		"negative":                {one(rate(`"-5"`, br)), -1},
+		"another currency":        {one(`,"shippingDetails":{"shippingRate":{"value":5,"currency":"USD"},` + br + `}`), -1},
 		"no rate":                 {one(`,"shippingDetails":{` + br + `}`), -1},
 		"sellers that differ":     {`[` + one(rate(`0`, br)) + `,` + one(rate(`"15.90"`, br)) + `]`, -1},
 		"a seller that is silent": {`[` + one(rate(`0`, br)) + `,` + one(``) + `]`, -1},

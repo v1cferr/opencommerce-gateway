@@ -1,0 +1,52 @@
+# ADR 0016: Prices delivered to a CEP
+
+Status: Accepted (V1C-142). Amends ADR 0012 (what a budget is compared with)
+and ADR 0013 (alerts and what identifies a watch).
+
+## Context
+
+People compare what they pay at the door. An item of R$ 270 with R$ 40 of
+delivery is worse than one of R$ 290 delivered for free, and the gateway
+preferred the first. Most Brazilian stores do not publish the delivery cost on
+the page: it appears after the CEP is typed in a form.
+
+## Decision
+
+- **`price_basis: delivered` with a `cep`** ranks, limits and watches the item
+  plus its delivery. `item` stays the default, so existing clients and watches
+  do not change.
+- **Only a cost that the store states counts.** It is read from schema.org
+  `OfferShippingDetails` when it is valid in all of Brazil. A cost for a state
+  or for postal codes is left out, because it may not be for this person. Text
+  such as "frete grátis acima de R$ 199" is not a cost.
+- **An estimate is shown and never added up as a fact.** Offers with an
+  estimated or a missing cost are listed under `to_check` with the code
+  `delivery`.
+- **Two alerts, so that silence does not hide an offer.**
+  - `below_target`: the total is confirmed and within the target.
+  - `item_below_target`: the item alone is within the target, and the store
+    does not state the delivery. The person has to check it.
+- **A watch is identified by kind, target, basis, CEP, part number and
+  condition.** The same product for two addresses is two watches.
+- **A budget is compared with the lower of the list and the Pix price.** ADR
+  0012 used the list price. In Brazil the advertised price is mostly the Pix
+  one, and `price_kind` says which it is.
+- **A price past its `priceValidUntil` is `stale`.**
+- **The CEP is personal.** It is stored with the watch and nowhere else, shown
+  back as `13560-***`, and removed from offers before they are recorded.
+
+## Alternatives considered
+
+- **Adding the carrier's estimate (Melhor Envio):** it needs the origin,
+  weight and size of the parcel, which stores do not publish. Inventing them
+  would invent the price.
+- **Typing the CEP in the store's form:** it means calling internal endpoints
+  of the store, which none offers to robots.
+- **Raising `below_target` for the item alone:** it would promise a total that
+  nobody confirmed.
+
+## Consequences
+
+- With most stores today the answer is "the item costs this, check the
+  delivery". That is a limit of the sources, and the answer says so.
+- Going back to the old schema stops the watches that it cannot represent.
