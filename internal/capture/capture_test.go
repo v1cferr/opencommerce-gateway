@@ -93,3 +93,13 @@ func TestReplaysWhatWasRecorded(t *testing.T) {
 		t.Error("opened a manifest that points outside its folder")
 	}
 }
+
+func TestDescribe(t *testing.T) {
+	p := Describe(Entry{URL: "https://loja.example/p", SHA256: "x"}, []byte(`<title> Mouse </title><link rel="canonical" href="https://loja.example/mouse">
+<meta property="og:title" content="Mouse M3"><meta name="description" content="Com fio"><meta property="og:title" content="outro">
+<script type="application/ld+json">{ "@type": "Product" }</script><script type="application/ld+json">{ broken</script><span itemprop="sku"> 9 </span>`))
+	if p.Title != "Mouse" || p.Canonical != "https://loja.example/mouse" || p.Meta["og:title"] != "Mouse M3" || p.Meta["description"] != "Com fio" ||
+		len(p.JSONLD) != 1 || string(p.JSONLD[0]) != `{"@type":"Product"}` || p.BrokenBlock != 1 || p.Microdata["sku"] != "9" {
+		t.Errorf("%+v", p)
+	}
+}
