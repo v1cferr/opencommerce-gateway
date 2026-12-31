@@ -34,7 +34,8 @@ financial or state-changing capability.
   cross-origin browser requests, reads included, because a search spends
   the user's provider quota. Without a token they also answer only to
   `localhost`, IP addresses and `OCG_ALLOWED_HOSTS`, which stops DNS
-  rebinding. The gateway checks this itself: the SDK's protection looks
+  rebinding. `Origin` must pass the same test, because a reverse proxy may
+  replace `Host` with a local address. The gateway checks this itself: the SDK's protection looks
   for a loopback connection, and in a container there is none. POST
   bodies must be `application/json`, which a page cannot send elsewhere
   without permission. Browsers do not name the calling site on plain HTTP

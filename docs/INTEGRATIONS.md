@@ -97,7 +97,8 @@ Errors are `{"error": "..."}` with fixed messages:
 - 400: invalid input;
 - 401: token required;
 - 403: request from another site's page, or to a host name that is not
-  `localhost`, an IP address or in `OCG_ALLOWED_HOSTS`;
+  `localhost`, an IP address or in `OCG_ALLOWED_HOSTS`. Behind a reverse
+  proxy, list its public name there or use a token;
 - 404: not found;
 - 415: the body is not declared as `application/json`;
 - 422: refused by the allowlist, robots.txt or the carrier;
