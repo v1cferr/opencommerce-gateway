@@ -183,6 +183,10 @@ func text(n *html.Node) string {
 	var walk func(*html.Node)
 	walk = func(n *html.Node) {
 		if n.Type == html.TextNode {
+			// 1999<sup>90</sup> is not 199990.
+			if s := b.String(); s != "" && n.Data != "" && isDigit(s[len(s)-1]) && isDigit(n.Data[0]) {
+				b.WriteByte(' ')
+			}
 			b.WriteString(n.Data[:min(len(n.Data), maxText+1)])
 		}
 		for c := n.FirstChild; c != nil && b.Len() <= maxText; c = c.NextSibling {

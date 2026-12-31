@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -401,12 +402,12 @@ func toOffer(p ldProduct, resp egress.Response, method commerce.Method) commerce
 	// Prices: one distinct value is verified; several distinct values on
 	// the same page are reported as a conflict, never silently picked.
 	// A price that cannot be read may differ from the ones that can, so it
-	// leaves the price unknown.
+	// leaves the price unknown. The same goes for stock.
 	// With several sellers (one that is not named counts) the offer belongs
 	// to none of them, and it states only what all of them state: the price
 	// of one next to the stock of another is an offer nobody makes.
 	var prices []commerce.Money
-	unreadable := false
+	unreadable, unreadableStock := false, false
 	var stock []commerce.StockState
 	sellers, priced, stocked := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, of := range p.offers {
@@ -431,6 +432,8 @@ func toOffer(p ldProduct, resp egress.Response, method commerce.Method) commerce
 		if s, ok := availability(of.availability); ok {
 			stock = append(stock, s)
 			stocked[seller] = true
+		} else if of.availability != "" {
+			unreadableStock = true
 		}
 	}
 	switch {
@@ -447,7 +450,7 @@ func toOffer(p ldProduct, resp egress.Response, method commerce.Method) commerce
 	if len(sellers) > 1 {
 		o.Merchant.Name = host
 	}
-	if len(stock) > 0 && allSame(stock) && len(stocked) == len(sellers) {
+	if !unreadableStock && len(stock) > 0 && allSame(stock) && len(stocked) == len(sellers) {
 		o.Stock = commerce.Known(commerce.StatusVerified, stock[0], evidenceID)
 	}
 	return o
@@ -515,45 +518,74 @@ func choose(ps []ldProduct, page *url.URL) (ldProduct, error) {
 			return ldProduct{}, ErrAmbiguous
 		}
 		if len(found) > 0 {
-			return combine(found[0], ps, match)
+			return combine(found[0], ps, page, match)
 		}
 	}
 	return ldProduct{}, ErrAmbiguous
 }
 
 // combine joins the blocks that describe the chosen product: those with its
-// SKU that match the page like it does or name no page at all. Themes and SEO plugins often
-// describe one product twice. Every offer counts, so blocks that disagree on
-// the price become a conflict. Blocks with different GTINs are not one item.
-func combine(chosen ldProduct, ps []ldProduct, match func(ldProduct) bool) (ldProduct, error) {
-	if chosen.sku == "" {
+// SKU or GTIN that match the page like it does or name no other page. Themes
+// and SEO plugins often describe one product twice. Every offer counts, so
+// blocks that disagree on the price become a conflict. Blocks with different
+// GTINs are not one item.
+func combine(chosen ldProduct, ps []ldProduct, page *url.URL, match func(ldProduct) bool) (ldProduct, error) {
+	if chosen.sku == "" && !commerce.ValidGTIN(chosen.gtin) {
 		return chosen, nil
 	}
 	p := chosen
 	p.offers, p.gtin = nil, ""
-	for _, x := range ps {
-		if x.sku != chosen.sku || !match(x) && x.namesPage() {
-			continue
+	skus, gtin := map[string]bool{}, ""
+	if chosen.sku != "" {
+		skus[chosen.sku] = true
+	}
+	if commerce.ValidGTIN(chosen.gtin) {
+		gtin = gtin14(chosen.gtin)
+	}
+	// One block may have only the SKU, another the SKU and the GTIN, and a
+	// third only the GTIN: blocks join until none is left to add. There is
+	// one GTIN at most, so this takes a few passes however long the page is.
+	joined := make([]bool, len(ps))
+	for added := true; added; {
+		added = false
+		for i, x := range ps {
+			g := ""
+			if commerce.ValidGTIN(x.gtin) {
+				g = gtin14(x.gtin)
+			}
+			if joined[i] || !skus[x.sku] && (g == "" || g != gtin) || !match(x) && x.namesOtherPage(page) {
+				continue
+			}
+			joined[i], added = true, true
+			p.offers = append(p.offers, x.offers...)
+			if p.name == "" {
+				p.name = x.name
+			}
+			if x.sku != "" {
+				skus[x.sku] = true
+			}
+			if g == "" {
+				continue
+			}
+			if gtin != "" && g != gtin {
+				return ldProduct{}, ErrAmbiguous
+			}
+			p.gtin, gtin = x.gtin, g
 		}
-		p.offers = append(p.offers, x.offers...)
-		if p.name == "" {
-			p.name = x.name
-		}
-		if !commerce.ValidGTIN(x.gtin) {
-			continue
-		}
-		if p.gtin != "" && gtin14(p.gtin) != gtin14(x.gtin) {
-			return ldProduct{}, ErrAmbiguous
-		}
-		p.gtin = x.gtin
 	}
 	return p, nil
 }
 
 func gtin14(g string) string { return strings.Repeat("0", 14-len(g)) + g }
 
-func (p ldProduct) namesPage() bool {
-	return p.url != "" || slices.ContainsFunc(p.offers, func(o ldOffer) bool { return o.url != "" })
+// namesOtherPage reports whether p is about another page. The url of an offer
+// often only adds a parameter to the page's own, so there only another path
+// counts.
+func (p ldProduct) namesOtherPage(page *url.URL) bool {
+	return p.url != "" && !sameURL(p.url, page) || slices.ContainsFunc(p.offers, func(o ldOffer) bool {
+		u, err := page.Parse(o.url)
+		return o.url != "" && (err != nil || pagePath(u) != pagePath(page))
+	})
 }
 
 func (p ldProduct) pointsTo(page *url.URL) bool {
@@ -573,10 +605,23 @@ func sameURL(raw string, page *url.URL) bool {
 	if raw == "" || err != nil {
 		return false
 	}
-	norm := func(u *url.URL) string {
-		return strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.") + strings.TrimSuffix(u.EscapedPath(), "/") + "?" + u.RawQuery
+	return pagePath(u) == pagePath(page) && pageQuery(u) == pageQuery(page)
+}
+
+// pageQuery is u's query without the parameters that only track visits.
+func pageQuery(u *url.URL) string {
+	q, err := url.ParseQuery(u.RawQuery)
+	if err != nil { // it leaves out what it cannot parse, as in ?cor=azul;tam=42
+		return u.RawQuery
 	}
-	return norm(u) == norm(page)
+	maps.DeleteFunc(q, func(k string, _ []string) bool {
+		return strings.HasPrefix(k, "utm_") || slices.Contains([]string{"gclid", "fbclid", "srsltid", "msclkid", "gad_source"}, k)
+	})
+	return q.Encode()
+}
+
+func pagePath(u *url.URL) string {
+	return strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.") + strings.TrimSuffix(u.EscapedPath(), "/")
 }
 
 // skuInPath reports whether sku appears in path right after a

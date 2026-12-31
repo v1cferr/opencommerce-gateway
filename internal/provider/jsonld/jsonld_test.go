@@ -364,6 +364,38 @@ func TestBlocksOfOneProductAreCombined(t *testing.T) {
 	if err != nil || o.ListPrice.Status != commerce.StatusVerified {
 		t.Errorf("block of another page: %+v %v", o.ListPrice, err)
 	}
+	// An offer's own url with a parameter is still this page.
+	variant := `<script type="application/ld+json">{"@type":"Product","sku":"135891",
+		"offers":{"@type":"Offer","price":"90.00","priceCurrency":"BRL","url":"%s"}}</script>`
+	for u, want := range map[string]commerce.Status{
+		"?variant=1":                     commerce.StatusConflicting,
+		"https://loja.example/p/outro/7": commerce.StatusVerified,
+	} {
+		o, err = lookupAt(t, pageURL, "", other+block("135891", `,"url":"`+pageURL+`"`, "100.00")+strings.Replace(variant, "%s", u, 1))
+		if err != nil || o.ListPrice.Status != want {
+			t.Errorf("offer url %s: %+v %v, want %s", u, o.ListPrice, err, want)
+		}
+	}
+	// One GTIN is one product, whatever SKU each block gives it.
+	const gtin = `,"gtin":"7891234567895"`
+	o, err = lookupAt(t, pageURL, "", other+block("135891", gtin+`,"url":"`+pageURL+`"`, "100.00")+block("fone-preto", gtin, "90.00"))
+	if err != nil || o.ListPrice.Status != commerce.StatusConflicting {
+		t.Errorf("two SKUs for one GTIN: %+v %v", o.ListPrice, err)
+	}
+	// Blocks joined by a third one: SKU only, both, GTIN only.
+	o, err = lookupAt(t, pageURL, "", other+block("135891", `,"url":"`+pageURL+`"`, "100.00")+block("", gtin, "90.00")+block("135891", gtin, "100.00"))
+	if err != nil || o.ListPrice.Status != commerce.StatusConflicting {
+		t.Errorf("blocks joined by a third: %+v %v", o.ListPrice, err)
+	}
+	// A visit from an ad is a visit to the same page.
+	o, err = lookupAt(t, pageURL+"?utm_source=x", "", other+block("135891", gtin, "100.00")+block("fone-preto", gtin+`,"url":"`+pageURL+`"`, "90.00"))
+	if err != nil || o.ListPrice.Status != commerce.StatusConflicting {
+		t.Errorf("tracking parameter: %+v %v", o.ListPrice, err)
+	}
+	// Parameters that cannot be parsed still tell variants apart.
+	if o, err := lookupAt(t, "https://loja.example/p/fone?cor=azul;tam=42", "", block("azul-42", "", "100.00")+block("preto-42", `,"url":"?cor=preto;tam=42"`, "90.00")); !errors.Is(err, ErrAmbiguous) {
+		t.Errorf("another variant was picked: %+v %v", o.ListPrice, err)
+	}
 	// A placeholder GTIN does not hide a valid one, and two valid ones that
 	// differ are two items.
 	const zero, valid, otherGTIN = `,"gtin":"0000000000000"`, `,"gtin":"7891234567895"`, `,"gtin":"7891234567888"`
@@ -615,6 +647,44 @@ func TestHostileMicrodataIsCheap(t *testing.T) {
 	o := lookupPage(t, offer+`<meta itemprop="priceCurrency" content="BRL"><b itemprop="price">`+strings.Repeat(" ", maxText-3)+`1999.90</b></div></div>`)
 	if o.ListPrice.Status != commerce.StatusUnknown {
 		t.Errorf("cut price: %+v", o.ListPrice)
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("took %s", d)
+	}
+}
+
+func TestWhatCannotBeReadIsNotGuessed(t *testing.T) {
+	offers := func(availability string) string {
+		return `<script type="application/ld+json">{"@type":"Product","name":"Fone","offers":[
+			{"@type":"Offer","price":"100.00","priceCurrency":"BRL","availability":"https://schema.org/InStock"},
+			{"@type":"Offer","price":"100.00","priceCurrency":"BRL","availability":"` + availability + `"}]}</script>`
+	}
+	if o := lookupPage(t, offers("Esgotado")); o.Stock.Status != commerce.StatusUnknown {
+		t.Errorf("one availability not understood: %+v", o.Stock)
+	}
+	if o := lookupPage(t, offers("InStock")); o.Stock.Status != commerce.StatusVerified {
+		t.Errorf("both in stock: %+v", o.Stock)
+	}
+	price := func(markup string) commerce.Field[commerce.Money] {
+		return lookupPage(t, `<div itemscope itemtype="https://schema.org/Product"><b itemprop="name">Fone</b>
+			<div itemprop="offers" itemscope itemtype="https://schema.org/Offer"><meta itemprop="priceCurrency" content="BRL">
+			<span itemprop="price">`+markup+`</span></div></div>`).ListPrice
+	}
+	if p := price("1999<sup>90</sup>"); p.Status != commerce.StatusUnknown {
+		t.Errorf("cents in their own element: %+v", p)
+	}
+	if p := price("1999<sup>.90</sup>"); p.Status != commerce.StatusVerified || p.Value.AmountMinor != 199990 {
+		t.Errorf("price in two elements: %+v", p)
+	}
+}
+
+// The page is untrusted: thousands of blocks must not cost quadratic time.
+func TestManyBlocksOfOneProductAreCheap(t *testing.T) {
+	const pageURL = "https://loja.example/p/fone/135891/"
+	body := strings.Repeat(`<script type="application/ld+json">{"@type":"Product","sku":"135891","gtin":"7891234567895"}</script>`, 15000)
+	start := time.Now()
+	if _, err := lookupAt(t, pageURL, "", body); err != nil {
+		t.Fatal(err)
 	}
 	if d := time.Since(start); d > 5*time.Second {
 		t.Errorf("took %s", d)

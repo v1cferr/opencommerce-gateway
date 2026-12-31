@@ -220,3 +220,50 @@ func TestChangeWithTheSameObservationTime(t *testing.T) {
 		}
 	}
 }
+
+// The history holds changes of value, not of how well a value is known.
+func TestHistoryIgnoresWhatIsNotAChange(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	id := fmt.Sprintf("nochange:%d", time.Now().UnixNano())
+	at := time.Now().UTC().Truncate(time.Microsecond).Add(-24 * time.Hour)
+	t.Cleanup(func() {
+		_, _ = s.pool.Exec(ctx, `DELETE FROM commerce.offer_observations WHERE offer_id = $1`, id)
+	})
+	rows := func() (n int) {
+		t.Helper()
+		if err := s.pool.QueryRow(ctx, `SELECT count(*) FROM commerce.offer_observations WHERE offer_id = $1`, id).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	stale := observed(id, at, 10000, commerce.StockInStock)
+	stale.PixPrice.Status, stale.Stock.Status = commerce.StatusStale, commerce.StatusStale
+	for i, o := range []commerce.Offer{
+		observed(id, at, 10000, commerce.StockInStock),
+		stale, // the same observation, seen again when it is old
+		observed(id, at.Add(-time.Hour), 10000, commerce.StockInStock), // arrives late
+	} {
+		if err := s.RecordOffers(ctx, []commerce.Offer{o}); err != nil {
+			t.Fatal(err)
+		}
+		if n := rows(); n != 1 {
+			t.Fatalf("after observation %d: %d rows", i, n)
+		}
+	}
+	unknown := observed(id, at.Add(time.Hour), 10000, commerce.StockInStock)
+	unknown.Stock = commerce.Unknown[commerce.StockState]()
+	if err := s.RecordOffers(ctx, []commerce.Offer{unknown}); err != nil {
+		t.Fatal(err)
+	}
+	if n := rows(); n != 2 {
+		t.Errorf("a stock no longer stated is a change: %d rows", n)
+	}
+	// Late news of the first state, from before it was last confirmed.
+	if err := s.RecordOffers(ctx, []commerce.Offer{observed(id, at.Add(-2*time.Hour), 10000, commerce.StockInStock)}); err != nil {
+		t.Fatal(err)
+	}
+	if n := rows(); n != 2 {
+		t.Errorf("a late observation of a known state added a row: %d rows", n)
+	}
+}

@@ -11,6 +11,9 @@ linters:
     - revive
     - unconvert
   settings:
+    misspell:
+      ignore-rules: # Portuguese words in product titles
+        - refrigerador
     revive:
       rules:
         - name: exported
