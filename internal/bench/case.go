@@ -53,6 +53,16 @@ type Case struct {
 	Scenarios []Scenario `json:"scenarios,omitempty"`
 }
 
+// Stricter is the split that allows less. What was kept from a case is not
+// freer to use than the case, nor the other way around.
+func Stricter(a, b string) string {
+	order := []string{Development, Validation, HeldOut}
+	if slices.Index(order, a) > slices.Index(order, b) {
+		return a
+	}
+	return b
+}
+
 // Splits of the cases.
 const (
 	Development = "development"
@@ -200,8 +210,16 @@ func (c Case) check() error {
 		}
 		names[s.Name] = false
 		for _, st := range s.Steps {
-			if st.Pick != "" && !slices.ContainsFunc(st.Offers, func(o Offer) bool { return o.Page == st.Pick && o.Match }) {
-				return fmt.Errorf("%s: the pick is not an offer that matches", s.Name)
+			if st.Pick != "" && !slices.ContainsFunc(st.Offers, func(o Offer) bool {
+				t := o.truth()
+				return o.Page == st.Pick && t.Match && !t.Hidden && !slices.Contains(st.Down, o.host())
+			}) {
+				return fmt.Errorf("%s: the pick is not an offer that matches and is on sale", s.Name)
+			}
+			for _, h := range st.Down {
+				if !slices.Contains(s.Hosts(), h) {
+					return fmt.Errorf("%s: %s is down, and sells nothing on any day", s.Name, h)
+				}
 			}
 			for _, a := range st.Alerts {
 				if !slices.Contains(alertKinds, a) {

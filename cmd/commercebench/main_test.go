@@ -59,15 +59,16 @@ func TestLiveIsNeverAnAccident(t *testing.T) {
 
 func discard() *slog.Logger { return slog.New(slog.DiscardHandler) }
 
-// Record, replay, review, score: with pages of an invented store.
-func TestReplayAndReview(t *testing.T) {
+// keepOnePage records the pages of an invented store in dir, as a live run
+// would, and returns the one that is known to be right.
+func keepOnePage(t *testing.T, dir string) string {
+	t.Helper()
 	c, err := bench.Load(referenceCase)
 	if err != nil {
 		t.Fatal(err)
 	}
 	at := time.Now().UTC()
 	s := c.Scenarios[0]
-	dir := filepath.Join(t.TempDir(), "run")
 	rec, err := capture.NewRecorder(bench.NewMarket(s, func() time.Time { return at }), dir, 100)
 	if err != nil {
 		t.Fatal(err)
@@ -88,8 +89,15 @@ func TestReplayAndReview(t *testing.T) {
 	if err := save(dir, "truth.json", truth); err != nil {
 		t.Fatal(err)
 	}
+	return c.Given[0]
+}
+
+// Record, replay, review, score: with pages of an invented store.
+func TestReplayAndReview(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "run")
+	page := keepOnePage(t, dir)
 	out, err := command(t, "run", "-cases", casesDir, "-case", "OCB-BR-HW-001", "-mode", "replay", "-dir", dir)
-	u, _ := url.Parse(c.Given[0])
+	u, _ := url.Parse(page)
 	if err != nil || !strings.Contains(out, "1. Mouse Gamer Razer") || !strings.Contains(out, u.Host) || !strings.Contains(out, "P@1 1.00") {
 		t.Fatalf("%v\n%s", err, out)
 	}
@@ -98,6 +106,20 @@ func TestReplayAndReview(t *testing.T) {
 	}
 	if _, err := command(t, "review", "-dir", dir); err == nil {
 		t.Error("a second review replaced the first, which may have answers")
+	}
+	// A new key would give the answers in the old sheet to other offers.
+	sheet, away := filepath.Join(dir, "review.csv"), filepath.Join(dir, "review-1.csv")
+	if err := os.Rename(sheet, away); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := command(t, "review", "-dir", dir); err == nil {
+		t.Error("a second review replaced the key of the first")
+	}
+	if _, err := os.Stat(sheet); err == nil {
+		t.Error("a sheet without a key was left behind")
+	}
+	if err := os.Rename(away, sheet); err != nil {
+		t.Fatal(err)
 	}
 	if out, err := command(t, "score", "-dir", dir); err != nil || !strings.Contains(out, `"reviewed": 0`) {
 		t.Errorf("%v\n%s", err, out)
@@ -173,9 +195,46 @@ func TestHeldOutIsUsedOnPurposeAndOnRecord(t *testing.T) {
 	if err != nil || bytes.Contains(kept, []byte("279 + 15")) {
 		t.Errorf("the kept result has the details: %v", err)
 	}
-	log, err := os.ReadFile(filepath.Join(top, "held-out-log.jsonl"))
-	if err != nil || !bytes.Contains(log, []byte("release 0.1")) || bytes.Count(log, []byte("\n")) != 1 {
-		t.Errorf("%v\n%s", err, log)
+	uses := func(want int, reason string) {
+		t.Helper()
+		log, err := os.ReadFile(filepath.Join(top, "held-out-log.jsonl"))
+		if err != nil || !bytes.Contains(log, []byte(reason)) || !bytes.Contains(log, []byte(`"strategy":"A"`)) || bytes.Count(log, []byte("\n")) != want {
+			t.Errorf("%v\n%s", err, log)
+		}
+	}
+	uses(1, "release 0.1")
+
+	// Neither pages kept for development nor a sheet filled in by hand make a
+	// held-out case free to look at.
+	dir = t.TempDir()
+	keepOnePage(t, dir)
+	replay := []string{"run", "-cases", cases, "-case", "OCB-BR-HW-001", "-mode", "replay", "-dir", dir}
+	if _, err := command(t, replay...); err == nil {
+		t.Error("a held-out case was replayed without a reason")
+	}
+	out, err = command(t, append(replay, "-reason", "release 0.2")...)
+	if err != nil || !strings.Contains(out, "held_out") || strings.Contains(out, "Mouse Gamer") {
+		t.Errorf("%v\n%s", err, out)
+	}
+	uses(2, "release 0.2")
+	_, err = command(t, "run", "-cases", cases, "-case", "OCB-BR-HW-001", "-mode", "live", "-dir", t.TempDir(), "-stores", "loja.example", "-max-requests", "1")
+	if err == nil || !strings.Contains(err.Error(), "-reason") {
+		t.Errorf("a held-out case went live without a reason: %v", err)
+	}
+	filled := "case: OCB-BR-HW-001\nstrategy: G\nsystem: somebody\nhuman_minutes: 20\noffers:\n  - {url: 'https://loja.example/p', item_price: '400.00'}\n"
+	if err := os.WriteFile(filepath.Join(dir, "answers-G.yaml"), []byte(filled), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	record := []string{"record", "-cases", cases, "-case", "OCB-BR-HW-001", "-strategy", "G", "-dir", dir}
+	if _, err := command(t, record...); err == nil {
+		t.Error("a held-out case was recorded without a reason")
+	}
+	if out, err := command(t, append(record, "-reason", "release 0.3")...); err != nil {
+		t.Errorf("%v\n%s", err, out)
+	}
+	uses(3, "release 0.3")
+	if kept, err := os.ReadFile(filepath.Join(dir, "result-G.json")); err != nil || bytes.Contains(kept, []byte("loja.example")) {
+		t.Errorf("the kept answers have the details: %v", err)
 	}
 }
 
@@ -207,6 +266,15 @@ func TestRecordCompareReport(t *testing.T) {
 	out, err := command(t, "compare", g, a)
 	if err != nil || !strings.Contains(out, "Minutes of a person saved: 17") || strings.Contains(out, "Money saved") {
 		t.Errorf("%v\n%s", err, out)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "result-other.json"), []byte(`{"case": "OCB-BR-HW-007"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := command(t, "report", "-cases", casesDir, "-dir", dir); err == nil {
+		t.Error("the results of two cases became one report")
+	}
+	if err := os.Remove(filepath.Join(dir, "result-other.json")); err != nil {
+		t.Fatal(err)
 	}
 	out, err = command(t, "report", "-cases", casesDir, "-dir", dir)
 	if err != nil || !strings.Contains(out, "# OCB-BR-HW-001") || !strings.Contains(out, "a person searching") || !strings.Contains(out, "not judged by a person") {

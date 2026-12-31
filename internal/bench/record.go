@@ -1,6 +1,7 @@
 package bench
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"io"
@@ -80,6 +81,7 @@ func ReadAnswers(r io.Reader, c Case, truth []Truth) (Result, error) {
 		res.StartedAt = in.At.UTC()
 	}
 	res.Effort = Effort{HumanMinutes: in.HumanMinutes, Interventions: in.Interventions}
+	res.Effort.CostUnknown = in.CostUSD == ""
 	if in.CostUSD != "" {
 		usd, err := ParseMicroUSD(in.CostUSD)
 		if err != nil {
@@ -87,14 +89,15 @@ func ReadAnswers(r io.Reader, c Case, truth []Truth) (Result, error) {
 		}
 		res.Effort.CostMicroUSD = usd
 	}
+	// It is judged by what the case asks for, like the first query.
 	a := Answer{Query: "recorded", Truth: truth, Output: service.RecommendOutput{PriceBasis: service.BasisItem}}
+	if len(c.Queries) > 0 {
+		a.MaxPrice, a.Output.PriceBasis = c.Queries[0].MaxPrice, cmp.Or(c.Queries[0].PriceBasis, service.BasisItem)
+	}
 	for i, o := range in.Offers {
 		ch, err := choiceOf(o.URL, o.Title, o.ItemPrice, o.Shipping, o.InStock)
 		if err != nil {
 			return fail("offer %d: %w", i+1, err)
-		}
-		if ch.Total != nil {
-			a.Output.PriceBasis = service.BasisDelivered
 		}
 		if i == 0 {
 			a.Output.Pick = &ch

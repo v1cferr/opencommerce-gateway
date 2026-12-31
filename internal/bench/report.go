@@ -85,16 +85,18 @@ func Report(w io.Writer, c Case, r Result) error {
 			m.Price.Right, m.Price.Of, m.Stock.Right, m.Stock.Of, m.Shipping.Right, m.Shipping.Of, m.Total.Right, m.Total.Of,
 			m.Instalments.Right, m.Instalments.Of, m.Abstained.Right, m.Abstained.Of)
 	}
-	p("  %-28s p50 %.1f ms, p95 %.1f ms", "time per query", m.LatencyP50, m.LatencyP95)
-	if m.FirstUseful != nil {
-		p("  %-28s %.1f ms", "first useful answer", *m.FirstUseful)
+	if !Recorded(r.Strategy) {
+		p("  %-28s p50 %.1f ms, p95 %.1f ms", "time per query", m.LatencyP50, m.LatencyP95)
+		if m.FirstUseful != nil {
+			p("  %-28s %.1f ms", "first useful answer", *m.FirstUseful)
+		}
+		p("  %-28s %d (paid: %d)", "requests", r.Requests, m.PaidRequests)
+		p("  %-28s %.1f MiB of heap, %.2f s of CPU", "resources", m.HeapMiB, m.CPUSeconds)
 	}
-	p("  %-28s %d (paid: %d)", "requests", r.Requests, m.PaidRequests)
 	if u := r.Inference; u != nil {
 		p("  %-28s %s, effort %s: %d questions, %d tokens in and %d out, %s", "inference", u.Model, u.Effort, u.Calls,
 			u.Tokens.Input+u.Tokens.CacheWrite+u.Tokens.CacheRead, u.Tokens.Output, usd(u.CostMicroUSD))
 	}
-	p("  %-28s %.1f MiB of heap, %.2f s of CPU", "resources", m.HeapMiB, m.CPUSeconds)
 	// Stores write the titles: keep them from driving the terminal.
 	_, err := io.WriteString(w, printable(b.String()))
 	return err
