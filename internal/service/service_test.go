@@ -104,6 +104,24 @@ func TestCompareOffers(t *testing.T) {
 		t.Errorf("cheapest %q gtin %q", out.Cheapest, out.GTIN)
 	}
 
+	// A sold-out offer keeps its place by price but is not the cheapest one
+	// to buy; neither is one whose stock is not confirmed.
+	soldOut := offer("lomadee", "gtin:7891234567895", "a.example", 100, commerce.StatusVerified)
+	soldOut.Stock = commerce.Known(commerce.StatusVerified, commerce.StockOutOfStock, "e1")
+	unsure := offer("lomadee", "gtin:7891234567895", "b.example", 200, commerce.StatusVerified)
+	unsure.Stock = commerce.Unknown[commerce.StockState]()
+	buyable := offer("lomadee", "gtin:7891234567895", "c.example", 300, commerce.StatusVerified)
+	for want, offers := range map[string][]commerce.Offer{
+		buyable.ID: {soldOut, unsure, buyable},
+		"":         {soldOut, unsure},
+	} {
+		s, _ := svc(offers...)
+		out, err := s.CompareOffers(context.Background(), CompareInput{Query: "fone", GTIN: "7891234567895"})
+		if err != nil || out.Cheapest != want || out.Offers[0].ID != soldOut.ID {
+			t.Errorf("cheapest = %q, want %q; err = %v", out.Cheapest, want, err)
+		}
+	}
+
 	onlyStale, _ := svc(stale)
 	out, _ = onlyStale.CompareOffers(context.Background(), CompareInput{Query: "fone", GTIN: "7891234567895"})
 	if out.Cheapest != "" {

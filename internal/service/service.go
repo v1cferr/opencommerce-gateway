@@ -187,8 +187,8 @@ type CompareOutput struct {
 	Sources []federation.SourceReport `json:"sources"`
 	Partial bool                      `json:"partial"`
 	// Cheapest is the offer ID with the lowest verified or corroborated
-	// list price, or empty when no price can be trusted. Stale, inferred,
-	// unknown and conflicting prices never win.
+	// list price among offers confirmed in stock, or empty when there is
+	// none. Stale, inferred, unknown and conflicting values never win.
 	Cheapest string `json:"cheapest,omitempty"`
 }
 
@@ -227,20 +227,30 @@ func (s *Service) CompareOffers(ctx context.Context, in CompareInput) (CompareOu
 		}
 		return 0
 	})
-	if len(out.Offers) > 0 {
-		if _, ok := trustedPrice(out.Offers[0]); ok {
-			out.Cheapest = out.Offers[0].ID
+	for _, o := range out.Offers {
+		if _, ok := trustedPrice(o); ok && inStock(o) {
+			out.Cheapest = o.ID
+			break
 		}
 	}
 	return out, nil
 }
 
+func confirmed(s commerce.Status) bool {
+	return s == commerce.StatusVerified || s == commerce.StatusCorroborated
+}
+
 func trustedPrice(o commerce.Offer) (commerce.Money, bool) {
-	f := o.ListPrice
-	if (f.Status == commerce.StatusVerified || f.Status == commerce.StatusCorroborated) && f.Value != nil {
+	if f := o.ListPrice; confirmed(f.Status) && f.Value != nil {
 		return *f.Value, true
 	}
 	return commerce.Money{}, false
+}
+
+// inStock reports whether the offer is confirmed as purchasable now.
+func inStock(o commerce.Offer) bool {
+	f := o.Stock
+	return confirmed(f.Status) && f.Value != nil && (*f.Value == commerce.StockInStock || *f.Value == commerce.StockLimited)
 }
 
 // --- verify_offer ---
