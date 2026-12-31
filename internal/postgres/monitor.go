@@ -28,7 +28,8 @@ var _ monitor.Store = (*MonitorStore)(nil)
 const watchColumns = `id, kind, target, target_price_minor, active, created_at,
 	base_interval, current_interval, next_run_at, last_run_at, last_success_at,
 	last_confirmed_at, failures, coalesce(last_error, ''), last_offer_id, last_item,
-	last_price_minor, last_available, last_target_met, lease_until`
+	last_price_minor, last_available, last_target_met, lease_until,
+	price_basis, cep, mpn, new_only, last_item_target_met`
 
 func scanWatch(row pgx.Row) (monitor.Watch, error) {
 	var (
@@ -43,7 +44,8 @@ func scanWatch(row pgx.Row) (monitor.Watch, error) {
 	err := row.Scan(&w.ID, &kind, &w.Target, &target, &w.Active, &w.CreatedAt,
 		&base, &current, &w.NextRunAt, &lastRun, &lastSuccess,
 		&confirmed, &w.Failures, &w.LastError, &offerID, &item,
-		&last, &w.Last.Available, &w.Last.TargetMet, &lease)
+		&last, &w.Last.Available, &w.Last.TargetMet, &lease,
+		&w.PriceBasis, &w.CEP, &w.MPN, &w.NewOnly, &w.Last.ItemTargetMet)
 	if err != nil {
 		return w, err
 	}
@@ -89,7 +91,7 @@ func minorPtr(m *commerce.Money) *int64 {
 }
 
 // CreateWatch inserts a watch, or returns the active one with the same
-// kind and target (watching twice is the same watch). A different target
+// kind, target and context (watching twice is the same watch). A different target
 // price replaces the old one and ends the lease of a check in progress,
 // which was judging the old one.
 func (s *MonitorStore) CreateWatch(ctx context.Context, w monitor.Watch, limit int) (monitor.Watch, error) {
@@ -99,9 +101,11 @@ func (s *MonitorStore) CreateWatch(ctx context.Context, w monitor.Watch, limit i
 		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, createWatchLock); err != nil {
 			return err
 		}
+		basis := cmp.Or(w.PriceBasis, "item")
+		target := []any{string(w.Kind), w.Target, basis, string(w.CEP), w.MPN, w.NewOnly}
 		var active, same int
-		if err := tx.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE kind = $1 AND target = $2) FROM commerce.watches WHERE active`,
-			string(w.Kind), w.Target).Scan(&active, &same); err != nil {
+		if err := tx.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE `+sameTarget+`) FROM commerce.watches WHERE active`,
+			target...).Scan(&active, &same); err != nil {
 			return err
 		}
 		if same == 0 && limit > 0 && active >= limit {
@@ -109,16 +113,16 @@ func (s *MonitorStore) CreateWatch(ctx context.Context, w monitor.Watch, limit i
 		}
 		var err error
 		got, err = scanWatch(tx.QueryRow(ctx, `
-INSERT INTO commerce.watches (kind, target, target_price_minor, base_interval, current_interval, next_run_at)
-VALUES ($1, $2, $3, $4, $4, $5)
-ON CONFLICT (kind, target) WHERE active DO UPDATE SET
-    target_price_minor = EXCLUDED.target_price_minor, last_target_met = false,
+INSERT INTO commerce.watches (kind, target, price_basis, cep, mpn, new_only, target_price_minor, base_interval, current_interval, next_run_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $8, $9)
+ON CONFLICT (kind, target, price_basis, cep, mpn, new_only) WHERE active DO UPDATE SET
+    target_price_minor = EXCLUDED.target_price_minor, last_target_met = false, last_item_target_met = false,
     next_run_at = EXCLUDED.next_run_at, lease_until = NULL
 WHERE EXCLUDED.target_price_minor IS NOT NULL
   AND watches.target_price_minor IS DISTINCT FROM EXCLUDED.target_price_minor
-RETURNING `+watchColumns, string(w.Kind), w.Target, minorPtr(w.TargetPrice), w.BaseInterval, w.NextRunAt))
+RETURNING `+watchColumns, append(slices.Clone(target), minorPtr(w.TargetPrice), w.BaseInterval, w.NextRunAt)...))
 		if errors.Is(err, pgx.ErrNoRows) {
-			got, err = scanWatch(tx.QueryRow(ctx, `SELECT `+watchColumns+` FROM commerce.watches WHERE kind = $1 AND target = $2 AND active`, string(w.Kind), w.Target))
+			got, err = scanWatch(tx.QueryRow(ctx, `SELECT `+watchColumns+` FROM commerce.watches WHERE `+sameTarget+` AND active`, target...))
 		}
 		return err
 	})
@@ -127,6 +131,9 @@ RETURNING `+watchColumns, string(w.Kind), w.Target, minorPtr(w.TargetPrice), w.B
 	}
 	return got, nil
 }
+
+// sameTarget selects the watches that monitor.SameTarget matches.
+const sameTarget = `kind = $1 AND target = $2 AND price_basis = $3 AND cep = $4 AND mpn = $5 AND new_only = $6`
 
 // createWatchLock is an arbitrary key for the lock in CreateWatch.
 const createWatchLock = 7_305_512
@@ -233,10 +240,11 @@ UPDATE commerce.watches SET
     current_interval = $2, next_run_at = $3, lease_until = NULL,
     last_run_at = $4, last_success_at = $5, failures = $6, last_error = $7,
     last_offer_id = $8, last_price_minor = $9, last_available = $10,
-    last_confirmed_at = $11, last_item = $12, last_target_met = $13
+    last_confirmed_at = $11, last_item = $12, last_target_met = $13,
+    last_item_target_met = $15
 WHERE id = $1 AND lease_until = $14`, w.ID, w.CurrentInterval, w.NextRunAt, w.LastRunAt, w.LastSuccessAt, w.Failures, text(clip(w.LastError, 500)),
 		text(w.Last.OfferID), minorPtr(w.Last.Price), w.Last.Available,
-		w.LastConfirmedAt, text(w.Last.Item), w.Last.TargetMet, w.LeaseUntil)
+		w.LastConfirmedAt, text(w.Last.Item), w.Last.TargetMet, w.LeaseUntil, w.Last.ItemTargetMet)
 	if err != nil {
 		return fmt.Errorf("postgres: complete watch: %w", err)
 	}
@@ -260,8 +268,9 @@ ON CONFLICT (dedup_key) DO NOTHING`, a.WatchID, string(a.Kind), a.OfferID, minor
 // ListAlerts returns alerts after afterID, oldest first.
 func (s *MonitorStore) ListAlerts(ctx context.Context, afterID int64, limit int) ([]monitor.Alert, error) {
 	rows, err := s.pool.Query(ctx, `
-SELECT id, watch_id, kind, offer_id, price_minor, previous_price_minor, observed_at, created_at
-FROM commerce.alerts WHERE id > $1 ORDER BY id LIMIT $2`, afterID, limit)
+SELECT a.id, a.watch_id, a.kind, a.offer_id, a.price_minor, a.previous_price_minor, a.observed_at, a.created_at, w.price_basis
+FROM commerce.alerts a JOIN commerce.watches w ON w.id = a.watch_id
+WHERE a.id > $1 ORDER BY a.id LIMIT $2`, afterID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("postgres: list alerts: %w", err)
 	}
@@ -273,7 +282,7 @@ FROM commerce.alerts WHERE id > $1 ORDER BY id LIMIT $2`, afterID, limit)
 			kind        string
 			price, prev *int64
 		)
-		if err := rows.Scan(&a.ID, &a.WatchID, &kind, &a.OfferID, &price, &prev, &a.ObservedAt, &a.CreatedAt); err != nil {
+		if err := rows.Scan(&a.ID, &a.WatchID, &kind, &a.OfferID, &price, &prev, &a.ObservedAt, &a.CreatedAt, &a.PriceBasis); err != nil {
 			return nil, fmt.Errorf("postgres: list alerts: %w", err)
 		}
 		a.Kind, a.Price, a.PreviousPrice = monitor.AlertKind(kind), brlPtr(price), brlPtr(prev)

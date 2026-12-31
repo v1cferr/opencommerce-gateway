@@ -37,7 +37,7 @@ func (s *Service) record(ctx context.Context, offers []commerce.Offer) {
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 	defer cancel()
-	if err := s.Store.RecordOffers(ctx, offers); err != nil && s.OnStoreError != nil {
+	if err := s.Store.RecordOffers(ctx, withoutShipping(offers)); err != nil && s.OnStoreError != nil {
 		s.OnStoreError(err)
 	}
 }

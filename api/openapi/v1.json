@@ -287,6 +287,19 @@
             }
           },
           {
+            "name": "price_basis",
+            "in": "query",
+            "required": false,
+            "description": "item (default) ranks and limits by the item's price; delivered adds the delivery cost to cep, which is then required, as the shop states it",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "item",
+                "delivered"
+              ]
+            }
+          },
+          {
             "name": "alternatives",
             "in": "query",
             "required": false,
@@ -450,6 +463,11 @@
                     "type": "string",
                     "maxLength": 2048,
                     "pattern": "^https://"
+                  },
+                  "cep": {
+                    "type": "string",
+                    "pattern": "^[0-9]{5}-?[0-9]{3}$",
+                    "description": "Adds what the page states about delivery to it"
                   }
                 }
               }
@@ -1071,6 +1089,12 @@
               "type": "string"
             },
             "description": "What a buyer may care about and the source does not state"
+          },
+          "total": {
+            "$ref": "../schemas/v1/commerce.schema.json#/$defs/money"
+          },
+          "shipping": {
+            "$ref": "../schemas/v1/commerce.schema.json#/$defs/shippingQuote"
           }
         }
       },
@@ -1078,7 +1102,8 @@
         "type": "object",
         "required": [
           "offer",
-          "reason"
+          "reason",
+          "code"
         ],
         "properties": {
           "offer": {
@@ -1086,6 +1111,20 @@
           },
           "reason": {
             "type": "string"
+          },
+          "code": {
+            "type": "string",
+            "enum": [
+              "constraint",
+              "price",
+              "stock",
+              "product",
+              "delivery"
+            ],
+            "description": "What is missing"
+          },
+          "estimated_total": {
+            "$ref": "../schemas/v1/commerce.schema.json#/$defs/money"
           }
         }
       },
@@ -1101,7 +1140,8 @@
           "partial",
           "rejected_by_constraints",
           "unavailable",
-          "other_products"
+          "other_products",
+          "price_basis"
         ],
         "properties": {
           "notice": {
@@ -1157,6 +1197,13 @@
             "type": "integer",
             "minimum": 0,
             "description": "Offers whose title does not clearly name the product; counted, not listed"
+          },
+          "price_basis": {
+            "type": "string",
+            "enum": [
+              "item",
+              "delivered"
+            ]
           }
         }
       },
@@ -1178,7 +1225,30 @@
           "target_price": {
             "type": "string",
             "pattern": "^[0-9]+(\\.[0-9]{1,2})?$",
-            "description": "BRL decimal string"
+            "description": "BRL decimal string. Inclusive: for less than 300 give 299.99"
+          },
+          "price_basis": {
+            "type": "string",
+            "enum": [
+              "item",
+              "delivered"
+            ],
+            "description": "delivered compares the item plus the delivery to cep, as the shop states it"
+          },
+          "cep": {
+            "type": "string",
+            "pattern": "^[0-9]{5}-?[0-9]{3}$",
+            "description": "Required with price_basis delivered. Kept in the gateway's database and shown back only in part"
+          },
+          "mpn": {
+            "type": "string",
+            "minLength": 5,
+            "maxLength": 60,
+            "description": "With query: manufacturer part number that offers must state"
+          },
+          "new_only": {
+            "type": "boolean",
+            "description": "With query: leave out offers stated as used or refurbished"
           }
         }
       },
@@ -1192,7 +1262,8 @@
           "created_at",
           "next_run_at",
           "failures",
-          "last"
+          "last",
+          "price_basis"
         ],
         "properties": {
           "id": {
@@ -1264,6 +1335,23 @@
           "stale": {
             "type": "boolean",
             "description": "Nothing confirmed for more than twice the current interval, even if checks succeed"
+          },
+          "price_basis": {
+            "type": "string",
+            "enum": [
+              "item",
+              "delivered"
+            ]
+          },
+          "destination": {
+            "type": "string",
+            "description": "The first five digits of the CEP"
+          },
+          "mpn": {
+            "type": "string"
+          },
+          "new_only": {
+            "type": "boolean"
           }
         }
       },
@@ -1311,7 +1399,8 @@
           "kind",
           "offer_id",
           "observed_at",
-          "created_at"
+          "created_at",
+          "price_basis"
         ],
         "properties": {
           "id": {
@@ -1325,8 +1414,10 @@
             "enum": [
               "price_drop",
               "below_target",
-              "back_in_stock"
-            ]
+              "back_in_stock",
+              "item_below_target"
+            ],
+            "description": "item_below_target: the item alone is within the target of a delivered watch, and the shop does not state the delivery cost"
           },
           "offer_id": {
             "type": "string"
@@ -1344,6 +1435,14 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "price_basis": {
+            "type": "string",
+            "enum": [
+              "item",
+              "delivered"
+            ],
+            "description": "With delivered, prices include delivery, except in item_below_target"
           }
         }
       },

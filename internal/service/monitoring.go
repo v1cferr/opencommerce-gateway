@@ -71,7 +71,11 @@ func (s *Service) monitorStore() (monitor.Store, error) {
 type WatchInput struct {
 	URL         string `json:"url,omitempty" jsonschema:"https product page on an allowed domain; give url or query, not both"`
 	Query       string `json:"query,omitempty" jsonschema:"product query whose best confirmed price is followed; give url or query, not both"`
-	TargetPrice string `json:"target_price,omitempty" jsonschema:"optional price in BRL (decimal string) that raises a below_target alert when reached"`
+	TargetPrice string `json:"target_price,omitempty" jsonschema:"optional price in BRL (decimal string) that raises an alert when the price is at or below it: for less than 300 give 299.99"`
+	PriceBasis  string `json:"price_basis,omitempty" jsonschema:"item (default) compares the price of the item; delivered adds the delivery cost to cep, as the shop states it"`
+	CEP         string `json:"cep,omitempty" jsonschema:"Brazilian postal code (8 digits), required with price_basis delivered; kept in the gateway's database and shown back only in part"`
+	MPN         string `json:"mpn,omitempty" jsonschema:"with query: manufacturer part number that offers must state"`
+	NewOnly     bool   `json:"new_only,omitempty" jsonschema:"with query: leave out offers stated as used or refurbished"`
 }
 
 // WatchOutput is the watch, new or existing: watching twice is one watch,
@@ -88,12 +92,28 @@ func (s *Service) WatchProduct(ctx context.Context, in WatchInput) (WatchOutput,
 	if err != nil {
 		return WatchOutput{}, err
 	}
-	w := monitor.Watch{BaseInterval: s.watchInterval(), CurrentInterval: s.watchInterval(), NextRunAt: s.now()}
+	basis, cep, err := parseBasis(in.PriceBasis, in.CEP)
+	if err != nil {
+		return WatchOutput{}, err
+	}
+	if cep != "" && basis != BasisDelivered {
+		return WatchOutput{}, invalid("cep is only used with price_basis delivered")
+	}
+	w := monitor.Watch{
+		PriceBasis: basis, CEP: cep, MPN: strings.ToUpper(strings.TrimSpace(in.MPN)), NewOnly: in.NewOnly,
+		BaseInterval: s.watchInterval(), CurrentInterval: s.watchInterval(), NextRunAt: s.now(),
+	}
+	if (resolve.Constraints{MPN: w.MPN}).Validate() != nil {
+		return WatchOutput{}, invalid("mpn needs 5 to 40 letters and digits with at least one digit")
+	}
 	rawURL, query := strings.TrimSpace(in.URL), strings.TrimSpace(in.Query)
 	switch {
 	case (rawURL == "") == (query == ""):
 		return WatchOutput{}, invalid("give exactly one of url or query")
 	case rawURL != "":
+		if w.MPN != "" || w.NewOnly {
+			return WatchOutput{}, invalid("mpn and new_only go with query: a url already names the item")
+		}
 		if s.Verifier == nil {
 			return WatchOutput{}, fmt.Errorf("%w: page watches need OCG_EGRESS_ALLOWED_DOMAINS", ErrDisabled)
 		}
@@ -122,6 +142,7 @@ func (s *Service) WatchProduct(ctx context.Context, in WatchInput) (WatchOutput,
 	if err != nil {
 		return WatchOutput{}, err
 	}
+	got.Destination = got.CEP.Masked()
 	return WatchOutput{Watch: got}, nil
 }
 
@@ -162,7 +183,7 @@ func (s *Service) ListWatches(ctx context.Context, _ ListWatchesInput) (ListWatc
 			since = *w.LastConfirmedAt
 		}
 		stale := now.Sub(since) > 2*interval
-		w.Target = clean(w.Target)
+		w.Target, w.Destination = clean(w.Target), w.CEP.Masked()
 		out.Watches = append(out.Watches, WatchStatus{Watch: w, Stale: stale})
 	}
 	return out, nil
@@ -302,57 +323,24 @@ func (s *Service) PriceHistory(ctx context.Context, in PriceHistoryInput) (Price
 func (s *Service) CheckWatch(ctx context.Context, w monitor.Watch) (monitor.Result, error) {
 	switch w.Kind {
 	case monitor.KindPage:
-		out, err := s.VerifyOffer(ctx, VerifyInput{URL: w.Target})
-		if err != nil {
-			return monitor.Result{}, err
-		}
-		o := out.Offer
-		item := ""
-		if g, ok := strings.CutPrefix(o.VariantID, "gtin:"); ok {
-			if g14, ok := resolve.GTIN14(g); ok {
-				item = "gtin:" + g14
-			}
-		}
-		// A shop that drops a product often redirects its page to another
-		// one, whose price is not news about this product.
-		moved := !samePage(w.Target, o.URL)
-		known := w.Last.Item != "" && item != ""
-		if known && item != w.Last.Item || moved && !known {
-			return monitor.Result{}, ErrItemChanged
-		}
-		r := monitor.Result{OfferID: o.ID, Item: item, ObservedAt: o.ObservedAt}
-		if p, _, ok := bestConfirmedPrice(o); ok {
-			r.Price = &p
-		}
-		if confirmed(o.Stock.Status) && o.Stock.Value != nil {
-			v := inStock(o)
-			r.Available = &v
-		}
-		return r, nil
+		return s.checkPage(ctx, w)
 	case monitor.KindQuery:
-		out, err := s.RecommendProducts(ctx, RecommendInput{Query: w.Target, Alternatives: 1})
-		if err != nil {
-			return monitor.Result{}, err
-		}
-		if out.Pick == nil {
-			if len(out.Sources) == 0 || allFailed(out.Sources) {
-				// Watches share the providers' limits with each other and
-				// with the person's own searches, and one watch's failures
-				// pause a provider for all of them.
-				if slices.ContainsFunc(out.Sources, func(r federation.SourceReport) bool {
-					return r.Outcome == federation.OutcomeRateLimited || r.Outcome == federation.OutcomeCircuitOpen
-				}) {
-					return monitor.Result{}, monitor.ErrBusy
-				}
-				return monitor.Result{}, fmt.Errorf("%w: no provider answered", provider.ErrUnavailable)
-			}
-			return monitor.Result{ObservedAt: s.now()}, nil // nothing confirmed: no alert, state kept
-		}
-		p := out.Pick.Price
-		avail := true
-		return monitor.Result{OfferID: out.Pick.Offer.ID, Price: &p, Available: &avail, ObservedAt: out.Pick.Offer.ObservedAt}, nil
+		return s.checkQuery(ctx, w)
 	}
 	return monitor.Result{}, fmt.Errorf("unknown watch kind %q", w.Kind)
+}
+
+// sourcesError says why no provider answered a query watch.
+func sourcesError(rs []federation.SourceReport) error {
+	// Watches share the providers' limits with each other and with the
+	// person's own searches, and one watch's failures pause a provider for
+	// all of them.
+	if slices.ContainsFunc(rs, func(r federation.SourceReport) bool {
+		return r.Outcome == federation.OutcomeRateLimited || r.Outcome == federation.OutcomeCircuitOpen
+	}) {
+		return monitor.ErrBusy
+	}
+	return fmt.Errorf("%w: no provider answered", provider.ErrUnavailable)
 }
 
 // samePage reports whether a page still shows what it did at its watched

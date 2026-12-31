@@ -70,11 +70,13 @@ type Searcher interface {
 	Search(ctx context.Context, q SearchQuery) ([]commerce.Offer, error)
 }
 
-// OfferRef identifies an offer at its provider.
+// OfferRef identifies an offer at its provider. CEP, when set, asks for the
+// delivery to it as well.
 type OfferRef struct {
 	ProviderID string
 	ExternalID string
 	URL        string
+	CEP        commerce.CEP
 }
 
 // OfferLookup refreshes one known offer (live verification).

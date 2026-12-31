@@ -118,6 +118,7 @@ func (v *Verifier) LookupOffer(ctx context.Context, ref provider.OfferRef) (comm
 		return commerce.Offer{}, err
 	}
 	o := toOffer(p, resp, method)
+	addShipping(&o, p, ref.CEP)
 	addVisible(&o, resp.Body, namesSeller(p))
 	return o, o.Validate()
 }
@@ -222,6 +223,7 @@ type ldOffer struct {
 	seller       string
 	url          string
 	condition    string
+	shipping     []ldShipping
 }
 
 func extractProducts(page []byte) ([]ldProduct, error) {
@@ -346,6 +348,7 @@ func product(m map[string]any) ldProduct {
 			price: m2num(om["price"]), currency: str(om["priceCurrency"]),
 			availability: str(om["availability"]), seller: str(om["seller"]),
 			url: str(om["url"]), condition: str(om["itemCondition"]),
+			shipping: shippingDetails(om["shippingDetails"]),
 		}
 		if hasType(om, "AggregateOffer") {
 			p.offers = append(p.offers, priceRange(of, m2num(om["lowPrice"]), m2num(om["highPrice"]))...)
