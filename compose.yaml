@@ -47,7 +47,12 @@ services:
       OCG_LOG_LEVEL: ${OCG_LOG_LEVEL:-info}
       OCG_INFERENCE_MODE: ${OCG_INFERENCE_MODE:-mock}
       OCG_PAYMENTS_ENABLED: ${OCG_PAYMENTS_ENABLED:-false}
-    secrets: [ocg_db_password]
+      OCG_COUNTRY: ${OCG_COUNTRY:-}
+      OCG_LOCALE: ${OCG_LOCALE:-}
+      # Optional credentials: in .env the variable is a path on the host;
+      # here it becomes the path where Compose mounts that file, or empty.
+      OCG_LOMADEE_API_KEY_FILE: ${OCG_LOMADEE_API_KEY_FILE:+/run/secrets/ocg_lomadee_api_key}
+    secrets: [ocg_db_password, ocg_lomadee_api_key]
     ports:
       - "127.0.0.1:${OCG_HTTP_PORT:-8080}:8080"
     healthcheck:
@@ -71,3 +76,6 @@ secrets:
     file: ${OCG_SECRETS_DIR:-./secrets}/ocg_postgres_admin_password
   ocg_db_password:
     file: ${OCG_SECRETS_DIR:-./secrets}/ocg_db_password
+  # /dev/null stands in for an optional credential that is not configured.
+  ocg_lomadee_api_key:
+    file: ${OCG_LOMADEE_API_KEY_FILE:-/dev/null}
