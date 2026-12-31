@@ -277,6 +277,8 @@ type claim[T comparable] struct {
 // tier count: a fresh price is not "in conflict" with last week's price.
 // Agreement between two or more providers is corroborated; disagreement is
 // conflicting with every candidate kept; nothing is averaged or picked.
+// Inferred or outdated values that disagree say nothing current, and
+// conflicting is read as current, so they leave the field unknown.
 // Members whose claim is behind a current result are marked in used.
 func mergeField[T comparable](fs []commerce.Field[T], remap []map[string]string, providerOf map[string]string, used []bool) commerce.Field[T] {
 	var claims []claim[T]
@@ -300,15 +302,22 @@ func mergeField[T comparable](fs []commerce.Field[T], remap []map[string]string,
 	}
 	var values []T
 	byValue := map[T][]string{}
+	var behind []int
 	for _, c := range claims {
 		if c.tier != best {
 			continue
 		}
-		used[c.member] = used[c.member] || best > 0
+		behind = append(behind, c.member)
 		if _, seen := byValue[c.value]; !seen {
 			values = append(values, c.value)
 		}
 		byValue[c.value] = appendUnique(byValue[c.value], c.evidence...)
+	}
+	if len(values) > 1 && best < 2 {
+		return commerce.Unknown[T]()
+	}
+	for _, i := range behind {
+		used[i] = used[i] || best > 0
 	}
 	if len(values) > 1 {
 		f := commerce.Field[T]{Status: commerce.StatusConflicting}

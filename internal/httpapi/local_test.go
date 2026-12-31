@@ -30,6 +30,7 @@ func TestDNSRebindingIsRefused(t *testing.T) {
 	for host, want := range map[string]int{
 		"localhost:8080": http.StatusOK, "LOCALHOST": http.StatusOK, "127.0.0.1:8080": http.StatusOK,
 		"[::1]:8080": http.StatusOK, "192.168.0.10:8080": http.StatusOK, "gateway:8080": http.StatusOK,
+		"0.0.0.0:8080": http.StatusForbidden, "[::]:8080": http.StatusForbidden,
 		"evil.example:8080": http.StatusForbidden, "localhost.evil.example": http.StatusForbidden,
 		"127.0.0.1.evil.example:8080": http.StatusForbidden, "sub.gateway": http.StatusForbidden,
 	} {
@@ -77,6 +78,9 @@ func TestOtherSitesCannotUseTheAPI(t *testing.T) {
 		{"page calling MCP", http.MethodPost, "/mcp", with("Sec-Fetch-Site", "cross-site"), http.StatusForbidden},
 		{"form without preflight", http.MethodPost, "/v1/shipping/quote", map[string]string{"Content-Type": "text/plain"}, http.StatusUnsupportedMediaType},
 		{"no content type", http.MethodPost, "/v1/shipping/quote", nil, http.StatusUnsupportedMediaType},
+		{"reading without Sec-Fetch-Site", http.MethodGet, "/v1/search?q=x", with("Origin", "http://evil.example"), http.StatusForbidden},
+		{"sandboxed frame", http.MethodGet, "/v1/search?q=x", with("Origin", "null"), http.StatusForbidden},
+		{"same origin", http.MethodGet, "/v1/search?q=x", with("Origin", "http://localhost:8080"), http.StatusOK},
 		{"typed address", http.MethodGet, "/v1/search?q=x", map[string]string{"Sec-Fetch-Site": "none"}, http.StatusOK},
 		{"command line", http.MethodPost, "/v1/shipping/quote", jsonBody, http.StatusNotImplemented}, // reached the service
 	}

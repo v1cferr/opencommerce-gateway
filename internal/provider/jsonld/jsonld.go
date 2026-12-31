@@ -401,11 +401,16 @@ func toOffer(p ldProduct, resp egress.Response, method commerce.Method) commerce
 	// the same page are reported as a conflict, never silently picked.
 	// A price that cannot be read may differ from the ones that can, so it
 	// leaves the price unknown.
+	// With several sellers (one that is not named counts) the offer belongs
+	// to none of them, and it states only what all of them state: the price
+	// of one next to the stock of another is an offer nobody makes.
 	var prices []commerce.Money
 	unreadable := false
 	var stock []commerce.StockState
+	sellers, priced, stocked := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, of := range p.offers {
-		if of.seller != "" && o.Merchant.Name == host {
+		seller := strings.ToLower(strings.Join(strings.Fields(of.seller), " "))
+		if sellers[seller] = true; of.seller != "" {
 			o.Merchant.Name = of.seller
 		}
 		if of.currency == string(commerce.BRL) {
@@ -418,13 +423,17 @@ func toOffer(p ldProduct, resp egress.Response, method commerce.Method) commerce
 			case m.AmountMinor > 0 && !containsMoney(prices, m):
 				prices = append(prices, m)
 			}
+			if err == nil {
+				priced[seller] = true
+			}
 		}
 		if s, ok := availability(of.availability); ok {
 			stock = append(stock, s)
+			stocked[seller] = true
 		}
 	}
 	switch {
-	case unreadable || len(prices) == 0:
+	case unreadable || len(prices) == 0 || len(priced) < len(sellers):
 	case len(prices) == 1:
 		o.ListPrice = commerce.Known(commerce.StatusVerified, prices[0], evidenceID)
 	default:
@@ -434,7 +443,10 @@ func toOffer(p ldProduct, resp egress.Response, method commerce.Method) commerce
 		}
 		o.ListPrice = f
 	}
-	if len(stock) > 0 && allSame(stock) {
+	if len(sellers) > 1 {
+		o.Merchant.Name = host
+	}
+	if len(stock) > 0 && allSame(stock) && len(stocked) == len(sellers) {
 		o.Stock = commerce.Known(commerce.StatusVerified, stock[0], evidenceID)
 	}
 	return o
@@ -498,31 +510,46 @@ func choose(ps []ldProduct, page *url.URL) (ldProduct, error) {
 				found = append(found, p)
 			}
 		}
-		switch {
-		case len(found) == 1:
-			return found[0], nil
-		case len(found) > 1 && allSameSKU(found) && found[0].sku != "":
-			// One product described by several blocks, say by the theme and
-			// by an SEO plugin. Every offer counts, so blocks that disagree
-			// on the price become a conflict.
-			p := found[0]
-			p.offers = nil
-			for _, f := range found {
-				p.offers = append(p.offers, f.offers...)
-				if p.gtin == "" {
-					p.gtin = f.gtin
-				}
-				if p.name == "" {
-					p.name = f.name
-				}
-			}
-			return p, nil
-		case len(found) > 1:
+		if len(found) > 1 && (found[0].sku == "" || !allSameSKU(found)) {
 			return ldProduct{}, ErrAmbiguous
+		}
+		if len(found) > 0 {
+			return combine(found[0], ps)
 		}
 	}
 	return ldProduct{}, ErrAmbiguous
 }
+
+// combine joins the blocks that describe the chosen product: those with its
+// SKU that name this page or no page at all. Themes and SEO plugins often
+// describe one product twice. Every offer counts, so blocks that disagree on
+// the price become a conflict. Blocks with different GTINs are not one item.
+func combine(chosen ldProduct, ps []ldProduct) (ldProduct, error) {
+	if chosen.sku == "" {
+		return chosen, nil
+	}
+	p := chosen
+	p.offers, p.gtin = nil, ""
+	for _, x := range ps {
+		if x.sku != chosen.sku || x.url != chosen.url && x.url != "" && chosen.url != "" {
+			continue
+		}
+		p.offers = append(p.offers, x.offers...)
+		if p.name == "" {
+			p.name = x.name
+		}
+		if !commerce.ValidGTIN(x.gtin) {
+			continue
+		}
+		if p.gtin != "" && gtin14(p.gtin) != gtin14(x.gtin) {
+			return ldProduct{}, ErrAmbiguous
+		}
+		p.gtin = x.gtin
+	}
+	return p, nil
+}
+
+func gtin14(g string) string { return strings.Repeat("0", 14-len(g)) + g }
 
 func (p ldProduct) pointsTo(page *url.URL) bool {
 	if sameURL(p.url, page) {

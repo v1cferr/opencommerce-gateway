@@ -9,6 +9,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+# Settings exported in the caller's shell must not reach the test: it would
+# call live providers with real keys.
+for v in ${!OCG_@}; do unset "$v"; done
+
 project="ocg-smoke-$$"
 OCG_SECRETS_DIR="$(mktemp -d)" # mktemp makes it 0700
 export OCG_SECRETS_DIR

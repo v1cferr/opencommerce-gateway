@@ -125,14 +125,17 @@ func adapt[In, Out any](op func(context.Context, In) (Out, error)) mcp.ToolHandl
 
 // HTTPHandler serves the MCP streamable HTTP transport. It is stateless
 // (no session to hijack), answers with plain JSON, bounds request bodies,
-// and rejects cross-origin browser requests. The SDK's DNS-rebinding check
-// covers loopback connections only; httpapi checks Host for every request.
+// and rejects cross-origin browser requests. DNS rebinding is refused by
+// httpapi, for every route and with the configured hosts; the SDK's own check
+// covers loopback connections only and does not know those hosts.
 func HTTPHandler(s *mcp.Server, logger *slog.Logger) http.Handler {
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{
 		Stateless:           true,
 		JSONResponse:        true,
 		Logger:              logger,
 		MaxRequestBodyBytes: maxRequestBytes,
+
+		DisableLocalhostProtection: true,
 	})
 	return http.NewCrossOriginProtection().Handler(h)
 }

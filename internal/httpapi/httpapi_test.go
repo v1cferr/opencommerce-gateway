@@ -428,7 +428,7 @@ func TestWatchEndpoints(t *testing.T) {
 	}
 	del := func(path string) int {
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, path, nil))
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "http://localhost"+path, nil))
 		return rec.Code
 	}
 	if code := del("/v1/watches/x"); code != http.StatusBadRequest {

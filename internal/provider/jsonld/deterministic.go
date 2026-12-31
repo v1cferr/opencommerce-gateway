@@ -3,6 +3,7 @@ package jsonld
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -55,23 +56,31 @@ func isType(n *html.Node, want string) bool {
 	return false
 }
 
-// microdata returns the page's own Product scopes: top-level ones, and those
-// directly inside an item that describes the page itself, as when <body> is
-// a WebPage. A Product nested inside any other item (a "related products"
-// carousel, say) is not the page's product and is ignored.
+// microdata returns the page's own Product scopes: the ones marked as its
+// main entity or, when none is, the ones that are not a property of another
+// item. It looks at the top level and directly inside an item that describes
+// the page itself, as when <body> is a WebPage. A Product nested inside any
+// other item (a "related products" carousel, say) is ignored.
 func microdata(n *html.Node) []ldProduct {
-	var out []ldProduct
+	var main, plain []*html.Node
 	var walk func(*html.Node)
 	walk = func(n *html.Node) {
 		if n.Type == html.ElementNode {
+			names := propNames(n)
 			if isType(n, "Product") {
-				if name, ok := attr(n, "itemprop"); !ok || strings.EqualFold(name, "mainEntity") {
-					out = append(out, microProduct(n))
+				switch {
+				case slices.ContainsFunc(names, func(s string) bool { return strings.EqualFold(s, "mainEntity") }):
+					main = append(main, n)
+				case len(names) == 0:
+					plain = append(plain, n)
 				}
 				return
 			}
-			if _, scope := attr(n, "itemscope"); scope && !isType(n, "WebPage") && !isType(n, "ItemPage") {
-				return // some other item: its contents belong to it
+			// Any other item owns its contents, a page that is only linked
+			// from this one included.
+			page := isType(n, "WebPage") || isType(n, "ItemPage")
+			if _, scope := attr(n, "itemscope"); scope && (!page || len(names) > 0) {
+				return
 			}
 		}
 		for c := n.FirstChild; c != nil; c = c.NextSibling {
@@ -79,6 +88,13 @@ func microdata(n *html.Node) []ldProduct {
 		}
 	}
 	walk(n)
+	if len(main) == 0 {
+		main = plain
+	}
+	out := make([]ldProduct, 0, len(main))
+	for _, n := range main {
+		out = append(out, microProduct(n))
+	}
 	return out
 }
 
@@ -88,21 +104,37 @@ type prop struct {
 	scope bool
 }
 
+// propNames are the distinct names in n's itemprop.
+func propNames(n *html.Node) []string {
+	raw, _ := attr(n, "itemprop")
+	var out []string
+	seen := map[string]bool{}
+	for _, name := range strings.Fields(raw) {
+		if !seen[name] {
+			seen[name] = true
+			out = append(out, name)
+		}
+	}
+	return out
+}
+
+// maxProps bounds the work one item can cause. No real one comes close; an
+// item over it is not read at all, because part of it could mislead.
+const maxProps = 1000
+
 // props lists the itemprops that belong to scope itself, without
 // descending into nested items.
 func props(scope *html.Node) []prop {
 	var out []prop
 	var walk func(*html.Node)
 	walk = func(n *html.Node) {
-		for c := n.FirstChild; c != nil; c = c.NextSibling {
+		for c := n.FirstChild; c != nil && len(out) <= maxProps; c = c.NextSibling {
 			if c.Type != html.ElementNode {
 				continue
 			}
 			_, nested := attr(c, "itemscope")
-			if names, ok := attr(c, "itemprop"); ok {
-				for _, name := range strings.Fields(names) {
-					out = append(out, prop{name, c, nested})
-				}
+			for _, name := range propNames(c) {
+				out = append(out, prop{name, c, nested})
 			}
 			if !nested {
 				walk(c)
@@ -110,6 +142,9 @@ func props(scope *html.Node) []prop {
 		}
 	}
 	walk(scope)
+	if len(out) > maxProps {
+		return nil
+	}
 	return out
 }
 
@@ -135,15 +170,22 @@ func value(n *html.Node) string {
 	return strings.Join(strings.Fields(text(n)), " ")
 }
 
+// maxText bounds the text read for one value.
+const maxText = 1 << 10
+
 func text(n *html.Node) string {
-	if n.Type == html.TextNode {
-		return n.Data
-	}
 	var b strings.Builder
-	for c := n.FirstChild; c != nil; c = c.NextSibling {
-		b.WriteString(text(c))
+	var walk func(*html.Node)
+	walk = func(n *html.Node) {
+		if n.Type == html.TextNode {
+			b.WriteString(n.Data[:min(len(n.Data), maxText)])
+		}
+		for c := n.FirstChild; c != nil && b.Len() < maxText; c = c.NextSibling {
+			walk(c)
+		}
 	}
-	return b.String()
+	walk(n)
+	return strings.ToValidUTF8(b.String(), "")
 }
 
 func microProduct(scope *html.Node) ldProduct {
@@ -183,29 +225,54 @@ func scopeName(pr prop) string {
 	return ""
 }
 
+// microOffer reads one offer. A property may be repeated, and repeats that
+// differ are all kept: several prices, or a price and the ends of a range,
+// become one offer each, so toOffer sees the disagreement.
 func microOffer(scope *html.Node) []ldOffer {
-	var o ldOffer
-	var low, high string
+	got := map[string][]string{}
 	for _, pr := range props(scope) {
+		var v string
 		switch pr.name {
-		case "price":
-			o.price = json.Number(value(pr.node))
-		case "lowPrice":
-			low = value(pr.node)
-		case "highPrice":
-			high = value(pr.node)
-		case "priceCurrency":
-			o.currency = value(pr.node)
-		case "availability":
-			o.availability = value(pr.node)
+		case "price", "lowPrice", "highPrice", "priceCurrency", "availability":
+			v = value(pr.node)
 		case "seller":
-			o.seller = scopeName(pr)
+			v = scopeName(pr)
+		}
+		if v != "" && !slices.Contains(got[pr.name], v) {
+			got[pr.name] = append(got[pr.name], v)
 		}
 	}
-	if isType(scope, "AggregateOffer") {
-		return priceRange(o, json.Number(low), json.Number(high))
+	only := func(name string) string { // "" when the repeats disagree
+		if len(got[name]) == 1 {
+			return got[name][0]
+		}
+		return ""
 	}
-	return []ldOffer{o}
+	base := ldOffer{currency: only("priceCurrency"), seller: only("seller")}
+	prices := got["price"]
+	if isType(scope, "AggregateOffer") {
+		low, high := got["lowPrice"], got["highPrice"]
+		if (len(low) == 0) != (len(high) == 0) {
+			prices = nil // half a range: see priceRange
+		} else {
+			prices = slices.Concat(prices, low, high)
+		}
+	}
+	out := make([]ldOffer, 0, len(prices)+len(got["availability"]))
+	for _, p := range prices {
+		of := base
+		of.price = json.Number(p)
+		out = append(out, of)
+	}
+	for _, a := range got["availability"] {
+		of := base
+		of.availability = a
+		out = append(out, of)
+	}
+	if len(out) == 0 {
+		out = append(out, base)
+	}
+	return out
 }
 
 // --- OpenGraph product meta tags ---

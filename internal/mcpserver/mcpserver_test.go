@@ -169,6 +169,21 @@ func TestStreamableHTTP(t *testing.T) {
 	if resp.StatusCode != http.StatusForbidden {
 		t.Errorf("cross-origin request: %d, want 403", resp.StatusCode)
 	}
+
+	// Host is checked by httpapi, which knows the configured names. A second
+	// check here would refuse them behind a proxy on the same machine.
+	req, _ = http.NewRequest(http.MethodPost, srv.URL, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	req.Host = "gw.lan"
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("configured host behind a local proxy: %d, want 200", resp.StatusCode)
+	}
 }
 
 type memStore map[string]commerce.Offer

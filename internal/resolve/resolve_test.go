@@ -377,3 +377,24 @@ func TestMergedOfferIsAsOldAsItsOldestCurrentValue(t *testing.T) {
 		t.Errorf("observed_at = %s, want %s", m.ObservedAt, now)
 	}
 }
+
+func TestOutdatedDisagreementIsNotAConflict(t *testing.T) {
+	for _, status := range []commerce.Status{commerce.StatusStale, commerce.StatusInferred} {
+		a := offer("lomadee", "gtin:7891234567895", now.Add(-10*24*time.Hour))
+		b := offer("jsonld-verifier", "gtin:7891234567895", now.Add(-2*24*time.Hour))
+		a.ListPrice, b.ListPrice = price(status, 10000), price(status, 12000)
+		a.Stock = commerce.Known(status, commerce.StockInStock, "e1")
+		b.Stock = commerce.Known(status, commerce.StockLimited, "e1")
+		m := one(t, a, b)
+		valid(t, m)
+		if m.ListPrice.Status != commerce.StatusUnknown || m.Stock.Status != commerce.StatusUnknown {
+			t.Errorf("%s: price %s, stock %s; want unknown", status, m.ListPrice.Status, m.Stock.Status)
+		}
+		for _, limit := range []int64{5000, 20000} {
+			l := brl(limit)
+			if v := Check(m, Constraints{MaxPrice: &l, InStock: true}).Verdict; v != Unverified {
+				t.Errorf("%s, limit %d: verdict %s, want unverified", status, limit, v)
+			}
+		}
+	}
+}

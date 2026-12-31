@@ -1,11 +1,14 @@
 package postgres
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -32,18 +35,37 @@ WITH latest AS (
 ), confirmed AS (
     UPDATE commerce.offer_observations o SET observed_at = $2, document = $10
     FROM latest
-    WHERE o.id = latest.id AND latest.substance = $9 AND latest.observed_at < $2
+    WHERE o.id = latest.id AND latest.substance = $9 AND o.observed_at < $2
 )
 INSERT INTO commerce.offer_observations
     (offer_id, observed_at, merchant_domain, url, list_price_minor, pix_price_minor, currency, stock, substance, document)
 SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
-WHERE NOT EXISTS (SELECT 1 FROM latest WHERE latest.substance = $9)`
+WHERE NOT EXISTS (SELECT 1 FROM latest WHERE latest.substance = $9)
+  AND NOT EXISTS ( -- the same observation, delivered again
+    SELECT 1 FROM commerce.offer_observations
+    WHERE offer_id = $1 AND observed_at = $2 AND substance = $9)`
+
+// lockOffer makes concurrent recordings of one offer take turns, so each
+// sees the row the other wrote. The batch is one transaction: the lock is
+// held until it ends.
+const lockOffer = `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`
+
+// distinct returns the newest observation of each offer, sorted by ID.
+// Recordings that overlap then lock their offers in the same order and
+// cannot deadlock.
+func distinct(offers []commerce.Offer) []commerce.Offer {
+	out := slices.Clone(offers)
+	slices.SortStableFunc(out, func(a, b commerce.Offer) int {
+		return cmp.Or(strings.Compare(a.ID, b.ID), b.ObservedAt.Compare(a.ObservedAt))
+	})
+	return slices.CompactFunc(out, func(a, b commerce.Offer) bool { return a.ID == b.ID })
+}
 
 // RecordOffers appends one observation per changed offer and refreshes the
 // unchanged ones, in one batch.
 func (s *OfferStore) RecordOffers(ctx context.Context, offers []commerce.Offer) error {
 	b := &pgx.Batch{}
-	for _, o := range offers {
+	for _, o := range distinct(offers) {
 		doc, err := json.Marshal(o)
 		if err != nil {
 			return fmt.Errorf("postgres: encode offer: %w", err)
@@ -63,6 +85,7 @@ func (s *OfferStore) RecordOffers(ctx context.Context, offers []commerce.Offer) 
 			v := string(*o.Stock.Value)
 			stock = &v
 		}
+		b.Queue(lockOffer, o.ID)
 		b.Queue(insertObservation, o.ID, o.ObservedAt, o.Merchant.Domain, o.URL, list, pix, cur, stock, sub[:], doc)
 	}
 	if err := s.pool.SendBatch(ctx, b).Close(); err != nil {
