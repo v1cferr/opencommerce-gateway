@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"math"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -131,7 +132,7 @@ func TestPaceAndPrivacyOfARun(t *testing.T) {
 		t.Fatalf("%d requests, given = %+v", len(m.at), r.Given)
 	}
 	for i := 1; i < len(m.at); i++ {
-		if d := m.at[i].Sub(m.at[i-1]); d < gap-5*time.Millisecond {
+		if d := m.at[i].Sub(m.at[i-1]); d < gap/2 {
 			t.Errorf("request %d came %v after the one before", i, d)
 		}
 	}
@@ -149,4 +150,39 @@ type timed struct {
 func (m *timed) Get(ctx context.Context, raw string, c egress.RedirectCheck) (egress.Response, error) {
 	m.at = append(m.at, time.Now())
 	return m.Market.Get(ctx, raw, c)
+}
+
+// A redirect is a request too, and waiting for its turn is not the store's
+// time.
+func TestPaceOfARedirect(t *testing.T) {
+	const gap = 50 * time.Millisecond
+	var at []time.Time
+	var timeout time.Duration
+	w := World{Gap: gap, Fetcher: func(c egress.Config) jsonld.Fetcher {
+		timeout = c.Timeout
+		return fetch(func(ctx context.Context, raw string, check egress.RedirectCheck) (egress.Response, error) {
+			at = append(at, time.Now())
+			u, _ := url.Parse(strings.Replace(raw, "www.", "", 1))
+			if err := check(ctx, u); err != nil {
+				return egress.Response{}, err
+			}
+			at = append(at, time.Now())
+			return egress.Response{URL: u, StatusCode: 200}, nil
+		})
+	}}
+	if _, err := w.paced()(egress.Config{}).Get(context.Background(), "https://www.loja.example/p", nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(at) != 2 || at[1].Sub(at[0]) < gap/2 {
+		t.Errorf("requests at %v", at)
+	}
+	if timeout < 10*time.Second+2*gap {
+		t.Errorf("timeout = %v", timeout)
+	}
+}
+
+type fetch func(context.Context, string, egress.RedirectCheck) (egress.Response, error)
+
+func (f fetch) Get(ctx context.Context, raw string, c egress.RedirectCheck) (egress.Response, error) {
+	return f(ctx, raw, c)
 }

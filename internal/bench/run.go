@@ -1,6 +1,7 @@
 package bench
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -222,6 +223,20 @@ func (p paced) Get(ctx context.Context, raw string, onRedirect egress.RedirectCh
 	if err != nil {
 		return egress.Response{}, fmt.Errorf("bench: %w", err)
 	}
+	if err := p.wait(ctx, u); err != nil {
+		return egress.Response{}, err
+	}
+	return p.to.Get(ctx, raw, func(ctx context.Context, target *url.URL) error {
+		if onRedirect != nil {
+			if err := onRedirect(ctx, target); err != nil {
+				return err
+			}
+		}
+		return p.wait(ctx, target)
+	})
+}
+
+func (p *pacer) wait(ctx context.Context, u *url.URL) error {
 	host := strings.TrimPrefix(strings.ToLower(u.Host), "www.")
 	p.mu.Lock()
 	at := time.Now()
@@ -234,10 +249,10 @@ func (p paced) Get(ctx context.Context, raw string, onRedirect egress.RedirectCh
 	defer t.Stop()
 	select {
 	case <-ctx.Done():
-		return egress.Response{}, ctx.Err()
+		return ctx.Err()
 	case <-t.C:
+		return nil
 	}
-	return p.to.Get(ctx, raw, onRedirect)
 }
 
 // withoutCEP masks where the person lives in what a run keeps.
@@ -263,16 +278,26 @@ type World struct {
 	Truth []Truth
 }
 
+// paced is w.Fetcher that keeps the gap.
+func (w World) paced() func(egress.Config) jsonld.Fetcher {
+	if w.Gap <= 0 {
+		return w.Fetcher
+	}
+	p := &pacer{gap: w.Gap, next: map[string]time.Time{}}
+	return func(c egress.Config) jsonld.Fetcher {
+		// A redirect waits for its turn, and for that of robots.txt there,
+		// inside the first request.
+		c.Timeout = cmp.Or(c.Timeout, 10*time.Second) + 6*w.Gap
+		return paced{p, w.Fetcher(c)}
+	}
+}
+
 // Pages asks the queries of c in the pages of real stores. Finding a page and
 // reading one that was pointed to are reported apart.
 func Pages(ctx context.Context, c Case, w World, logger *slog.Logger) (Result, error) {
 	res := newResult(c, w.Mode)
 	hosts := slices.Clone(w.Stores)
-	fetcher := w.Fetcher
-	if w.Gap > 0 {
-		p := &pacer{gap: w.Gap, next: map[string]time.Time{}}
-		fetcher = func(c egress.Config) jsonld.Fetcher { return paced{p, w.Fetcher(c)} }
-	}
+	fetcher := w.paced()
 	svc, stores, err := app.NewService(Config(hosts, filepath.Join(w.Dir, "lists")), logger, app.Options{
 		Fetcher: fetcher, Now: w.Now, Gap: w.Gap, SearchTimeout: 5 * time.Minute,
 	})
