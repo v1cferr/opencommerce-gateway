@@ -50,6 +50,12 @@ func Report(w io.Writer, c Case, r Result) error {
 			}
 		}
 	}
+	for i, a := range c.Assumptions {
+		if i == 0 {
+			p("\nAssumed, and not confirmed by the person")
+		}
+		p("  %s", a)
+	}
 	if len(r.Criteria) > 0 {
 		p("\nAcceptance")
 		for _, a := range r.Criteria {

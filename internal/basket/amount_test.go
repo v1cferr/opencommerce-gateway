@@ -16,6 +16,7 @@ func TestSizeOfATitle(t *testing.T) {
 		"Leite Integral Vale 12x1L":                  "12000 ml",
 		"Leite Condensado Aurora 3 latas de 395 g":   "1185 g",
 		"Leite Condensado Aurora 3 unidades de 395g": "1185 g",
+		"Creme de Leite Leve Caixinha 200g":          "200 g", // light, not "take 3"
 		"Ovos Brancos Granja Sol 12 unidades":        "12 un",
 		"Ovos Brancos Granja Sol c/ 30 un.":          "30 un",
 		"Ovos Vermelhos 20 Ovos":                     "20 un",
@@ -29,6 +30,7 @@ func TestSizeOfATitle(t *testing.T) {
 		"Leite Condensado Aurora":                  "",
 		"Kit 3 Leite Condensado Aurora 395g":       "",
 		"Leve 3 Pague 2 Leite Condensado 395g":     "",
+		"Leite Condensado Aurora 395g Leve 3":      "",
 		"Leite Condensado Aurora 395g 27 unidades": "",
 		"Achocolatado Lume 370g grátis 40g":        "",
 		"Leite Condensado Aurora 395g fardo":       "",

@@ -67,6 +67,8 @@ func ReadAnswers(r io.Reader, c Case, truth []Truth) (Result, error) {
 	}
 	fail := func(f string, a ...any) (Result, error) { return Result{}, fmt.Errorf("bench: answers: "+f, a...) }
 	switch {
+	case c.Basket != nil:
+		return fail("a basket cannot be recorded by hand yet")
 	case in.Case != c.ID:
 		return fail("they are for %q, not %s", in.Case, c.ID)
 	case !Recorded(in.Strategy):

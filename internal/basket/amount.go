@@ -44,7 +44,7 @@ var (
 	pieces  = regexp.MustCompile(`\b(\d+) ?(?:un|und|unid|unidades?|ovos?|pe[cç]as?|pcs)\b`)
 	dozens  = regexp.MustCompile(`(?:\b(\d+|uma|meia) ?)?d[uú]zias?`)
 	// bundles hold a number of packs that the title may state in any way.
-	bundles = regexp.MustCompile(`\b(?:kit|combo|pack|fardo|leve|pague|gr[aá]tis|b[oô]nus|display)\b`)
+	bundles = regexp.MustCompile(`\b(?:kit|combo|pack|fardo|leve ?(?:mais|\d+)|pague|gr[aá]tis|b[oô]nus|display)\b`)
 	whole   = regexp.MustCompile(`^(?:` + number + ` ?` + measures + `|(\d+) ?un|(?:(?:\d+|uma|meia) )?d[uú]zias?)$`)
 )
 

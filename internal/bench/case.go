@@ -41,12 +41,16 @@ type Case struct {
 	Title   string `json:"title"`
 	Request string `json:"request"` // in the words of the person
 	// OpenQuestions keep a backlog case from being ready.
-	OpenQuestions []string    `json:"open_questions,omitempty"`
-	Acceptance    []Criterion `json:"acceptance,omitempty"`
+	OpenQuestions []string `json:"open_questions,omitempty"`
+	// Assumptions stand for what the person has not said.
+	Assumptions []string    `json:"assumptions,omitempty"`
+	Acceptance  []Criterion `json:"acceptance,omitempty"`
 	// Queries are ways to ask the gateway for it. The first is the one whose
 	// pick the scenarios judge.
 	Queries []Query            `json:"queries,omitempty"`
 	Watch   service.WatchInput `json:"watch,omitzero"`
+	// Basket is a list to buy together, in the place of Queries.
+	Basket *service.BasketInput `json:"basket,omitempty"`
 	// Given are pages that somebody pointed to. The gateway did not find them,
 	// and reading them says nothing about its search.
 	Given     []string   `json:"given,omitempty"`
@@ -117,7 +121,9 @@ type Scenario struct {
 	Name string `json:"name"`
 	// RegressionOf is the real mistake that this scenario repeats.
 	RegressionOf string `json:"regression_of,omitempty"`
-	Steps        []Step `json:"steps"`
+	// MaxMarkets replaces the one of the basket.
+	MaxMarkets int    `json:"max_markets,omitempty"`
+	Steps      []Step `json:"steps"`
 }
 
 // Step is the market on one day and the right answer to it.
@@ -128,6 +134,9 @@ type Step struct {
 	Pick string `json:"pick,omitempty"`
 	// Alerts are the ones to raise on this day.
 	Alerts []monitor.AlertKind `json:"alerts,omitempty"`
+	// Terms and Plan are of a basket. Without Plan there should be none.
+	Terms map[string]Terms `json:"terms,omitempty"`
+	Plan  *Plan            `json:"plan,omitempty"`
 }
 
 // format is the schema of the cases, ready to validate with.
@@ -199,6 +208,9 @@ func (c Case) check() error {
 			return fmt.Errorf("two scenarios are called %q", s.Name)
 		}
 		names[s.Name] = false
+		if err := c.checkBasket(s); err != nil {
+			return fmt.Errorf("%s: %w", s.Name, err)
+		}
 		for _, st := range s.Steps {
 			if st.Pick != "" && !slices.ContainsFunc(st.Offers, func(o Offer) bool { return o.Page == st.Pick && o.Match }) {
 				return fmt.Errorf("%s: the pick is not an offer that matches", s.Name)
@@ -253,6 +265,11 @@ func (c *Case) SetCEP(cep string) {
 		if c.Queries[i].CEP != "" {
 			c.Queries[i].CEP = cep
 		}
+	}
+	if c.Basket != nil && c.Basket.CEP != "" {
+		b := *c.Basket
+		b.CEP = cep
+		c.Basket = &b
 	}
 	if c.Watch.CEP != "" {
 		c.Watch.CEP = cep

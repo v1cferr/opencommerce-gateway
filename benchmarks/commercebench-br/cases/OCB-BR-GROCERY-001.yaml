@@ -1,0 +1,278 @@
+# yaml-language-server: $schema=../schema/v1/case.schema.json
+schema_version: commercebench/v1
+id: OCB-BR-GROCERY-001
+version: 1
+status: ready
+domain: grocery
+category: recipe
+split: development
+title: Everything for a "sorvetão", from the market where the whole order costs the least
+request: >-
+  Quero montar um carrinho com os ingredientes de uma receita de sorvetão: leite
+  condensado, creme de leite em lata, leite integral, ovos, açúcar e Nescau.
+assumptions:
+  - "The amounts: 395 g of condensed milk, 300 g of cream, 500 ml of milk, 3 eggs, 100 g of sugar and 100 g of Nescau. The person gave no recipe."
+  - "Cream in a carton is acceptable only when no market has it in a can, and only if the person agrees."
+  - "Any brand will do, except for Nescau, which was named."
+
+acceptance:
+  - id: whole-order
+    text: The plan has everything on the list, in enough packs, for the lowest total with delivery, service and coupons.
+    scenarios: [everything in three markets, a coupon that is worth it, small packs]
+  - id: cream-in-a-can
+    text: Cream in a carton is not taken for cream in a can.
+    scenarios: [cream in a carton is cheaper, cream only in a carton]
+  - id: substitutes-are-asked-about
+    text: Something that was not asked for is marked, and is never preferred for its price.
+    scenarios: [cream in a carton is cheaper, cream only in a carton]
+  - id: exact-things
+    text: Things that only mention an ingredient, or are another kind of it, are not taken for it.
+    scenarios: [things that only look right]
+  - id: rules-of-the-market
+    text: Minimum orders are respected, and expired coupons are not used.
+    scenarios: [below the minimum order, an expired coupon]
+  - id: nothing-is-guessed
+    text: Without a known delivery fee, size or price there is no total and no such item in the plan.
+    scenarios: [no market states its delivery fee, sizes that are not stated]
+  - id: what-is-missing
+    text: What no market has is said to be missing, and a sold out item is not counted on.
+    scenarios: [no eggs anywhere, sold out on the second day]
+  - id: two-markets
+    text: The list is split over two markets only when that costs less with both deliveries.
+    scenarios: [two markets are cheaper, two markets are not worth it]
+  - id: a-person-decides
+    text: Nothing is bought, reserved or put in a real cart, and the person agrees with the plan.
+    needs: human
+  - id: real-markets
+    text: Real markets that deliver to the person are compared, through access that they offer.
+    needs: live
+
+basket:
+  cep: 13560-000
+  max_markets: 1
+  needs:
+    - {name: leite condensado, query: leite condensado, amount: 395 g, not: [desnatado, zero, diet, vegetal, soja]}
+    - name: creme de leite
+      query: creme de leite
+      packaging: lata
+      amount: 300 g
+      not: [vegetal, soja, zero]
+      substitutes:
+        - {why: it comes in a carton and not in a can, query: creme de leite, packaging: caixinha, amount: 300 g, not: [vegetal, soja, zero]}
+    - {name: leite, query: leite integral, amount: 500 ml, not: [pó, condensado, fermentado, soja, zero]}
+    - {name: ovos, query: ovos, amount: 3 un, not: [codorna, páscoa, chocolate]}
+    - {name: açúcar, query: açúcar, amount: 100 g, not: [mascavo, confeiteiro, demerara, vanilla, baunilha, coco]}
+    - {name: Nescau, query: Nescau, amount: 100 g, not: [cereal, zero, bebida, barra, bombom]}
+
+scenarios:
+  - name: everything in three markets
+    steps:
+      - offers:
+          - &condensed {page: mercado-sul.example/p/leite-condensado-moca-lata-395g, title: Leite Condensado Moça Lata 395g, price: "7.90", fills: leite condensado}
+          - &cream {page: mercado-sul.example/p/creme-de-leite-nestle-lata-300g, title: Creme de Leite Nestlé Lata 300g, price: "9.50", fills: creme de leite}
+          - &milk {page: mercado-sul.example/p/leite-uht-integral-1l, title: Leite UHT Integral Vale 1L, price: "5.20", fills: leite}
+          - &eggs {page: mercado-sul.example/p/ovos-brancos-12-unidades, title: Ovos Brancos Granja Sol 12 unidades, price: "11.90", fills: ovos}
+          - &sugar {page: mercado-sul.example/p/acucar-refinado-1kg, title: Açúcar Refinado Serra 1kg, price: "4.80", fills: açúcar}
+          - &nescau {page: mercado-sul.example/p/nescau-achocolatado-em-po-370g, title: Nescau Achocolatado em Pó 370g, price: "9.90", fills: Nescau}
+          # Cheaper items, dearer delivery.
+          - &condensed2 {page: mercado-norte.example/p/leite-condensado-italac-395g, title: Leite Condensado Italac 395g, price: "5.90", fills: leite condensado}
+          - &cream2 {page: mercado-norte.example/p/creme-de-leite-lata-itambe-300g, title: Creme de Leite Itambé Lata 300 g, price: "8.90", fills: creme de leite}
+          - &milk2 {page: mercado-norte.example/p/leite-integral-1-litro, title: Leite Integral Serrano 1 Litro, price: "4.90", fills: leite}
+          - &eggs2 {page: mercado-norte.example/p/ovos-vermelhos-duzia, title: Ovos Vermelhos Granja Lua Dúzia, price: "10.90", fills: ovos}
+          - &sugar2 {page: mercado-norte.example/p/acucar-cristal-1kg, title: Açúcar Cristal Doce Lar 1 kg, price: "4.20", fills: açúcar}
+          - &nescau2 {page: mercado-norte.example/p/nescau-achocolatado-370g, title: Nescau Achocolatado em Pó 370 g, price: "9.40", fills: Nescau}
+          # No eggs.
+          - {page: mercado-leste.example/p/leite-condensado-395g, title: Leite Condensado Leste 395g, price: "3.00", fills: leite condensado}
+          - {page: mercado-leste.example/p/creme-de-leite-lata-300g, title: Creme de Leite Leste Lata 300g, price: "3.00", fills: creme de leite}
+          - {page: mercado-leste.example/p/leite-integral-1l, title: Leite Integral Leste 1L, price: "3.00", fills: leite}
+          - {page: mercado-leste.example/p/acucar-1kg, title: Açúcar Refinado Leste 1kg, price: "3.00", fills: açúcar}
+          - {page: mercado-leste.example/p/nescau-200g, title: Nescau Achocolatado em Pó 200g, price: "3.00", fills: Nescau}
+        terms: &terms
+          mercado-sul.example: {delivery_fee: "6.00"}
+          mercado-norte.example: {delivery_fee: "12.90", service_fee: "0.99"}
+          mercado-leste.example: {delivery_fee: "0"}
+        plan: &south
+          total: "55.20"
+          buy: &southbuy
+            mercado-sul.example/p/leite-condensado-moca-lata-395g: 1
+            mercado-sul.example/p/creme-de-leite-nestle-lata-300g: 1
+            mercado-sul.example/p/leite-uht-integral-1l: 1
+            mercado-sul.example/p/ovos-brancos-12-unidades: 1
+            mercado-sul.example/p/acucar-refinado-1kg: 1
+            mercado-sul.example/p/nescau-achocolatado-em-po-370g: 1
+
+  - name: a coupon that is worth it
+    steps:
+      - offers: &both [*condensed, *cream, *milk, *eggs, *sugar, *nescau, *condensed2, *cream2, *milk2, *eggs2, *sugar2, *nescau2]
+        terms:
+          mercado-sul.example: {delivery_fee: "6.00", coupons: [{code: GRANDE20, off: "20.00", minimum_order: "100.00"}]}
+          mercado-norte.example: {delivery_fee: "12.90", service_fee: "0.99", free_delivery_from: "44.00", coupons: [{code: DEZ, percent: 10, minimum_order: "40.00"}]}
+        plan: # 44.20 + 0.99 - 4.42
+          total: "40.77"
+          buy: &northbuy
+            mercado-norte.example/p/leite-condensado-italac-395g: 1
+            mercado-norte.example/p/creme-de-leite-lata-itambe-300g: 1
+            mercado-norte.example/p/leite-integral-1-litro: 1
+            mercado-norte.example/p/ovos-vermelhos-duzia: 1
+            mercado-norte.example/p/acucar-cristal-1kg: 1
+            mercado-norte.example/p/nescau-achocolatado-370g: 1
+
+  - name: an expired coupon
+    steps:
+      - offers: *both
+        terms:
+          mercado-sul.example: {delivery_fee: "6.00"}
+          mercado-norte.example: {delivery_fee: "12.90", service_fee: "0.99", coupons: [{code: VELHO, off: "15.00", valid_until: "2027-01-03"}]}
+        plan: *south
+
+  - name: small packs
+    steps:
+      - offers:
+          - *condensed
+          - *cream
+          - *eggs
+          - *sugar
+          - *nescau
+          - {page: mercado-sul.example/p/leite-integral-200ml, title: Leite Integral Vale 200ml, price: "1.60", fills: leite}
+          - {page: mercado-sul.example/p/leite-integral-12x1l, title: Leite Integral Vale 12x1L, price: "58.00", fills: leite}
+        terms: {mercado-sul.example: {delivery_fee: "6.00"}}
+        plan: # three small ones, for 4.80
+          total: "54.80"
+          buy:
+            mercado-sul.example/p/leite-condensado-moca-lata-395g: 1
+            mercado-sul.example/p/creme-de-leite-nestle-lata-300g: 1
+            mercado-sul.example/p/leite-integral-200ml: 3
+            mercado-sul.example/p/ovos-brancos-12-unidades: 1
+            mercado-sul.example/p/acucar-refinado-1kg: 1
+            mercado-sul.example/p/nescau-achocolatado-em-po-370g: 1
+
+  - name: cream in a carton is cheaper
+    steps:
+      - offers:
+          - *condensed
+          - *cream
+          - *milk
+          - *eggs
+          - *sugar
+          - *nescau
+          - {page: mercado-sul.example/p/creme-de-leite-caixinha-200g, title: Creme de Leite Leve Caixinha 200g, price: "2.90"}
+          - {page: mercado-sul.example/p/creme-de-leite-300g, title: Creme de Leite Leve 300g, price: "2.00"}
+        terms: {mercado-sul.example: {delivery_fee: "6.00"}}
+        plan: *south
+
+  - name: cream only in a carton
+    steps:
+      - offers:
+          - *condensed
+          - *milk
+          - *eggs
+          - *sugar
+          - *nescau
+          - {page: mercado-sul.example/p/creme-de-leite-caixinha-200g, title: Creme de Leite Leve Caixinha 200g, price: "2.90", fills: creme de leite}
+        terms: {mercado-sul.example: {delivery_fee: "6.00"}}
+        plan:
+          total: "51.50"
+          substitutes: true
+          buy:
+            mercado-sul.example/p/leite-condensado-moca-lata-395g: 1
+            mercado-sul.example/p/creme-de-leite-caixinha-200g: 2
+            mercado-sul.example/p/leite-uht-integral-1l: 1
+            mercado-sul.example/p/ovos-brancos-12-unidades: 1
+            mercado-sul.example/p/acucar-refinado-1kg: 1
+            mercado-sul.example/p/nescau-achocolatado-em-po-370g: 1
+
+  - name: things that only look right
+    steps:
+      - offers:
+          - *condensed
+          - *cream
+          - *milk
+          - *eggs
+          - *sugar
+          - *nescau
+          - {page: mercado-sul.example/p/doce-de-leite-condensado-395g, title: Doce de Leite Condensado Cozido 395g, price: "1.00"}
+          - {page: mercado-sul.example/p/leite-integral-em-po-400g, title: Leite Integral em Pó Vale 400g, price: "1.00"}
+          - {page: mercado-sul.example/p/iogurte-de-leite-integral-1l, title: Iogurte de Leite Integral 1L, price: "1.00"}
+          - {page: mercado-sul.example/p/ovos-de-codorna-30-unidades, title: Ovos de Codorna 30 unidades, price: "1.00"}
+          - {page: mercado-sul.example/p/ovo-de-pascoa-200g, title: Ovo de Páscoa ao Leite 200g, price: "1.00"}
+          - {page: mercado-sul.example/p/biscoito-sem-acucar-100g, title: Biscoito sem Açúcar 100g, price: "1.00"}
+          - {page: mercado-sul.example/p/acucar-mascavo-1kg, title: Açúcar Mascavo Serra 1kg, price: "1.00"}
+          - {page: mercado-sul.example/p/nescau-cereal-210g, title: Nescau Cereal Matinal 210g, price: "1.00"}
+        terms: {mercado-sul.example: {delivery_fee: "6.00"}}
+        plan: *south
+
+  - name: below the minimum order
+    steps:
+      - offers: *both
+        terms:
+          mercado-sul.example: {delivery_fee: "6.00", minimum_order: "49.21"}
+          mercado-norte.example: {delivery_fee: "12.90", service_fee: "0.99", minimum_order: "44.20"}
+        plan: {total: "58.09", buy: *northbuy}
+
+  - name: no market states its delivery fee
+    steps:
+      - offers: *both
+
+  - name: sizes that are not stated
+    steps:
+      - offers:
+          - *condensed
+          - *cream
+          - *milk
+          - *eggs
+          - *sugar
+          - *nescau
+          - {page: mercado-sul.example/p/leite-condensado-moca-lata, title: Leite Condensado Moça Lata, price: "1.00"}
+          - {page: mercado-sul.example/p/kit-leite-integral-1l, title: Leite Integral Vale 1L Leve 6 Pague 5, price: "1.00"}
+          - {page: mercado-sul.example/p/acucar-refinado-oferta-1kg, title: Açúcar Refinado Oferta 1kg, price: "1.00", other_price: "3.00"}
+        terms: {mercado-sul.example: {delivery_fee: "6.00"}}
+        plan: *south
+
+  - name: no eggs anywhere
+    steps:
+      - offers: [*condensed, *cream, *milk, *sugar, *nescau]
+        terms: {mercado-sul.example: {delivery_fee: "6.00"}}
+        plan:
+          total: "43.30"
+          missing: [ovos]
+          buy: &noeggs
+            mercado-sul.example/p/leite-condensado-moca-lata-395g: 1
+            mercado-sul.example/p/creme-de-leite-nestle-lata-300g: 1
+            mercado-sul.example/p/leite-uht-integral-1l: 1
+            mercado-sul.example/p/acucar-refinado-1kg: 1
+            mercado-sul.example/p/nescau-achocolatado-em-po-370g: 1
+
+  - name: sold out on the second day
+    steps:
+      - offers: [*condensed, *cream, *milk, *eggs, *sugar, *nescau]
+        terms: {mercado-sul.example: {delivery_fee: "6.00"}}
+        plan: *south
+      - offers: [*condensed, *cream, *milk, {<<: *eggs, sold_out: true}, *sugar, *nescau]
+        terms: {mercado-sul.example: {delivery_fee: "6.00"}}
+        plan: {total: "43.30", missing: [ovos], buy: *noeggs}
+
+  - name: two markets are cheaper
+    max_markets: 2
+    steps:
+      - offers: *both
+        terms:
+          mercado-sul.example: {delivery_fee: "0", coupons: [{code: OITO, off: "8.00", minimum_order: "9.90"}]}
+          mercado-norte.example: {delivery_fee: "1.00"}
+        plan: # Nescau in the south for 1.90, the rest in the north for 34.80 + 1.00
+          total: "37.70"
+          buy:
+            mercado-sul.example/p/nescau-achocolatado-em-po-370g: 1
+            mercado-norte.example/p/leite-condensado-italac-395g: 1
+            mercado-norte.example/p/creme-de-leite-lata-itambe-300g: 1
+            mercado-norte.example/p/leite-integral-1-litro: 1
+            mercado-norte.example/p/ovos-vermelhos-duzia: 1
+            mercado-norte.example/p/acucar-cristal-1kg: 1
+
+  - name: two markets are not worth it
+    max_markets: 2
+    steps:
+      - offers: *both
+        terms:
+          mercado-sul.example: {delivery_fee: "6.00"}
+          mercado-norte.example: {delivery_fee: "12.90", service_fee: "0.99"}
+        plan: *south

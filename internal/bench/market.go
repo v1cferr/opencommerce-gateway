@@ -40,6 +40,8 @@ type Offer struct {
 	Match       bool `json:"match,omitempty"`
 	Unconfirmed bool `json:"unconfirmed,omitempty"`
 	Duplicate   bool `json:"duplicate,omitempty"`
+	// Fills is the need of a basket that it fills.
+	Fills string `json:"fills,omitempty"`
 }
 
 // URL is the address of the page.

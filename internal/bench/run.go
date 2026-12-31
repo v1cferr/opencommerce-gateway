@@ -3,6 +3,7 @@ package bench
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -74,6 +75,9 @@ type Answer struct {
 	Error    string                  `json:"error,omitempty"`
 	Millis   float64                 `json:"millis"`
 	Truth    []Truth                 `json:"truth,omitempty"`
+	// Basket is the answer to a list, and Verdict what is right about it.
+	Basket  *service.BasketOutput `json:"basket,omitempty"`
+	Verdict *BasketVerdict        `json:"basket_verdict,omitempty"`
 }
 
 // Given is a page that somebody pointed to, as the gateway read it.
@@ -138,6 +142,11 @@ func (r *Result) scenario(ctx context.Context, c Case, s Scenario, m *inference.
 		if err := st.Refresh(ctx); err != nil {
 			return err
 		}
+	}
+	if c.Basket != nil {
+		r.basket(ctx, svc, *c.Basket, s, market, &clock)
+		r.Requests += market.Requests()
+		return nil
 	}
 	mem := monitor.NewMemoryStore()
 	svc.Monitor = mem
@@ -305,6 +314,9 @@ func (w World) paced() func(egress.Config) jsonld.Fetcher {
 // reading one that was pointed to are reported apart.
 func Pages(ctx context.Context, c Case, w World, logger *slog.Logger) (Result, error) {
 	res := newResult(c, w.Mode)
+	if c.Basket != nil {
+		return res, errors.New("bench: baskets run only in invented markets: no real one tells us its delivery fee yet")
+	}
 	hosts := slices.Clone(w.Stores)
 	fetcher := w.paced()
 	svc, stores, err := app.NewService(Config(hosts, filepath.Join(w.Dir, "lists")), logger, options(app.Options{
