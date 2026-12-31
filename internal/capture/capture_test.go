@@ -116,3 +116,40 @@ func TestDoesNotTakeOverAFolder(t *testing.T) {
 		t.Errorf(".gitignore = %q", b)
 	}
 }
+
+// hops redirects n times before it answers.
+type hops int
+
+func (h hops) Get(ctx context.Context, raw string, check egress.RedirectCheck) (egress.Response, error) {
+	to, _ := url.Parse(raw)
+	for range h {
+		if err := check(ctx, to); err != nil {
+			return egress.Response{}, err
+		}
+	}
+	return egress.Response{URL: to, StatusCode: 200}, nil
+}
+
+// The budget is what the stores see: a redirect is one more request.
+func TestRedirectsCount(t *testing.T) {
+	ctx := context.Background()
+	rec, err := NewRecorder(hops(2), t.TempDir(), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rec.Get(ctx, "https://loja.example/a", nil); err != nil || rec.Requests() != 3 {
+		t.Errorf("%d requests, %v", rec.Requests(), err)
+	}
+	if _, err := rec.Get(ctx, "https://loja.example/b", nil); !errors.Is(err, ErrBudget) || rec.Requests() != 4 {
+		t.Errorf("%d requests, %v", rec.Requests(), err)
+	}
+	// One that is refused is not made.
+	rec, err = NewRecorder(hops(1), t.TempDir(), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := errors.New("refused")
+	if _, err := rec.Get(ctx, "https://loja.example/a", func(context.Context, *url.URL) error { return refused }); !errors.Is(err, refused) || rec.Requests() != 1 {
+		t.Errorf("%d requests, %v", rec.Requests(), err)
+	}
+}

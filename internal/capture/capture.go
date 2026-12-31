@@ -85,17 +85,31 @@ func (r *Recorder) Requests() int {
 	return *r.used
 }
 
-// Get implements jsonld.Fetcher.
-func (r *Recorder) Get(ctx context.Context, raw string, onRedirect egress.RedirectCheck) (egress.Response, error) {
+// take spends one request.
+func (r *Recorder) take() error {
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	if *r.left <= 0 {
-		r.mu.Unlock()
-		return egress.Response{}, ErrBudget
+		return ErrBudget
 	}
 	*r.left--
 	*r.used++
-	r.mu.Unlock()
-	resp, err := r.next.Get(ctx, raw, onRedirect)
+	return nil
+}
+
+// Get implements jsonld.Fetcher. Each redirect is a request of its own.
+func (r *Recorder) Get(ctx context.Context, raw string, onRedirect egress.RedirectCheck) (egress.Response, error) {
+	if err := r.take(); err != nil {
+		return egress.Response{}, err
+	}
+	resp, err := r.next.Get(ctx, raw, func(ctx context.Context, to *url.URL) error {
+		if onRedirect != nil {
+			if err := onRedirect(ctx, to); err != nil {
+				return err
+			}
+		}
+		return r.take()
+	})
 	if err != nil {
 		return resp, err
 	}
