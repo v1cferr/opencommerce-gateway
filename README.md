@@ -2,7 +2,7 @@
 
 Source-available, local-first, Brazil-first agentic commerce infrastructure for reliable product and service discovery, price intelligence, continuous monitoring, and eventually human-authorized transactions.
 
-**Status: pre-alpha. Only the foundation exists: a local testbed with configuration, health checks and PostgreSQL migrations. No search, monitoring or payment features are claimed.**
+**Status: pre-alpha.** Search, product pages, recommendations and price monitoring work over REST and MCP, and are tested against synthetic fixtures. Reading product pages was also tried on a few real stores. The Lomadee search and Melhor Envio shipping APIs have not been called live yet. No claim is made about coverage or accuracy. There are no payment features. The [roadmap](docs/ROADMAP.md) says what exists and what does not.
 
 ## Quick start
 
@@ -29,7 +29,7 @@ See [Development](docs/DEVELOPMENT.md). In short: generate the two password file
 - [Contributing](CONTRIBUTING.md) and [continuous integration](docs/CI.md)
 - [Security](SECURITY.md)
 
-Stack: Go, PostgreSQL and Compose today; MCP, Python acquisition workers and others are added when a task needs them ([ADR 0007](docs/adr/0007-deferred-components.md)). No local LLM required.
+Stack: Go, PostgreSQL, REST, MCP and Compose today; Python acquisition workers and others are added when a task needs them ([ADR 0007](docs/adr/0007-deferred-components.md)). No local LLM required.
 
 ## License
 
