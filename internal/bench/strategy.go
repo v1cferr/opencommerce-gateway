@@ -37,4 +37,6 @@ type Effort struct {
 	HumanMinutes  *float64 `json:"human_minutes,omitempty"`
 	Interventions *int     `json:"interventions,omitempty"` // times a person had to step in
 	CostMicroUSD  int64    `json:"cost_micro_usd"`
+	// CostUnknown: nobody said what it cost, which is not the same as nothing.
+	CostUnknown bool `json:"cost_unknown,omitempty"`
 }

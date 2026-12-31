@@ -31,6 +31,9 @@ func TestLoadRefusesCasesThatCannotFail(t *testing.T) {
 		"a key that is there twice":            {"domain: goods", "domain: goods\ndomain: goods"},
 		"another id than the name of its file": {"id: OCB-BR-HW-001", "id: OCB-BR-HW-999"},
 		"two scenarios with one name":          {`name: "279 + 30 of delivery"`, `name: "279 + 21 of delivery"`},
+		"a store that is down and not there":   {"      - offers:\n", "      - down: [www.loja-nrote.example]\n        offers:\n"},
+		"a pick that is sold out":              {"            price: \"279.00\"\n", "            price: \"279.00\"\n            sold_out: true\n"},
+		"a pick whose store is down":           {"      - offers:\n", "      - down: [www.loja-norte.example]\n        offers:\n"},
 		"more than one document":               {"scenarios:\n", "scenarios:\n---\n"},
 	} {
 		p := filepath.Join(t.TempDir(), filepath.Base(reference))
