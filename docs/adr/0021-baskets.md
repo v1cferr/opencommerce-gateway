@@ -15,9 +15,12 @@ given us access yet.
 
 - **The plan is arithmetic.** `internal/basket` gets needs, packs with sizes
   and prices, and the terms of each market. It finds the cheapest way to cover
-  the list exactly, by trying every division of the needs over up to three
-  markets, and for each market the cheapest packs that reach the amount. A
-  test compares it with brute force.
+  the list exactly, dividing the needs over up to three markets. A dearer pack
+  is taken when it makes the whole order cheaper, because it reaches free
+  delivery, a minimum order or a coupon. A test compares it with brute force.
+- **Nothing is bought only to spend more.** No pack in a plan can be left out.
+  An extra item that would reach free delivery is not proposed, also when it
+  would cost less than the delivery: the person did not ask for it.
 - **Meaning is separate.** `internal/service` decides which offers fill a
   need, by the words of the title: the name of the product comes first, no
   word that was excluded is there, and the packaging is the one asked for. A
@@ -27,8 +30,8 @@ given us access yet.
   packaging that was asked for, the offer is one to check, not one in the plan.
   Prices and stock have to be confirmed, as for one product.
 - **Terms of a market come through a port,** `MarketTerms`. A market whose
-  delivery fee is not known has no total and is not compared. Unknown is never
-  zero.
+  delivery or service fee is not known has no total and is not compared.
+  Unknown is never zero: a market without fees has to say so.
 - **Substitutes are declared by the person,** with what is different. They are
   used only for what a market does not have, are marked, and a plan without
   them comes before a cheaper one with them.
@@ -56,7 +59,14 @@ app. Nothing in the plan knows which service it is.
 
 ## Consequences
 
-- A list has up to 14 needs and is split over up to three markets.
+- A list has up to 14 needs and is split over up to three markets. The largest
+  takes about a second for every three markets. When there are too many packs
+  to try every combination, the answer says that there may be a better one.
+- A market whose minimum order the list does not reach is not used, and the
+  answer says why.
+- The words of a query may be apart in a title, because brands and "UHT" stand
+  between them. So "Leite em Pó Integral 1L" is taken for "leite integral",
+  unless the list says that it does not want "pó".
 - Stores say that an item is available, not how many there are. The plan says
   so.
 - Offers sold by weight at the counter, and "take 3, pay 2", are not

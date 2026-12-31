@@ -3,6 +3,7 @@ package bench
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -67,7 +68,7 @@ func (m *Metrics) basket(v BasketVerdict) {
 		s.to.Of += s.from.Of
 	}
 	if !v.Wanted {
-		m.Abstained.add(!v.Planned)
+		m.Abstained.add(v.Right) // for the right reasons
 	} else if v.Planned {
 		m.Total.add(v.Total)
 	}
@@ -108,7 +109,7 @@ func (p posted) Terms(_ context.Context, market string, _ commerce.CEP) (basket.
 func (c Case) checkBasket(s Scenario) error {
 	for _, st := range s.Steps {
 		if c.Basket == nil {
-			if st.Terms != nil || st.Plan != nil || s.MaxMarkets != 0 || slices.ContainsFunc(st.Offers, func(o Offer) bool { return o.Fills != "" }) {
+			if st.Terms != nil || st.Plan != nil || st.NoPlan != nil || s.MaxMarkets != 0 || slices.ContainsFunc(st.Offers, func(o Offer) bool { return o.Fills != "" }) {
 				return fmt.Errorf("it has terms or a plan, and the case has no basket")
 			}
 			continue
@@ -116,15 +117,24 @@ func (c Case) checkBasket(s Scenario) error {
 		if st.Pick != "" || st.Alerts != nil {
 			return fmt.Errorf("a basket has a plan, not a pick or alerts")
 		}
+		if (st.Plan == nil) == (st.NoPlan == nil) {
+			return fmt.Errorf("a step of a basket has a plan, or says why there is none")
+		}
 		need := func(name string) bool {
 			return slices.ContainsFunc(c.Basket.Needs, func(n service.BasketNeed) bool { return n.Name == name })
 		}
-		fills := map[string]string{}
+		fills, sells := map[string]string{}, map[string]bool{}
 		for _, o := range st.Offers {
 			if o.Fills != "" && !need(o.Fills) {
 				return fmt.Errorf("%s fills %q, which is not on the list", o.Page, o.Fills)
 			}
 			fills[o.Page] = o.Fills
+			sells[o.Page] = !o.SoldOut && !o.Unconfirmed && !slices.Contains(st.Down, o.host())
+		}
+		for h := range st.NoPlan {
+			if !slices.ContainsFunc(st.Offers, func(o Offer) bool { return o.host() == h && o.Fills != "" && sells[o.Page] }) {
+				return fmt.Errorf("%s has nothing to compare", h)
+			}
 		}
 		for h := range st.Terms {
 			if !slices.ContainsFunc(st.Offers, func(o Offer) bool { return o.host() == h }) {
@@ -134,15 +144,18 @@ func (c Case) checkBasket(s Scenario) error {
 		if st.Plan == nil {
 			continue
 		}
-		for _, m := range st.Plan.Missing {
-			if !need(m) {
-				return fmt.Errorf("%q is missing, and is not on the list", m)
+		for i, m := range st.Plan.Missing {
+			if !need(m) || slices.Contains(st.Plan.Missing[:i], m) {
+				return fmt.Errorf("%q is missing, and is not on the list, or is there twice", m)
 			}
 		}
 		got := slices.Clone(st.Plan.Missing)
 		for page := range st.Plan.Buy {
 			if fills[page] == "" {
 				return fmt.Errorf("the plan has %s, which fills nothing", page)
+			}
+			if !sells[page] {
+				return fmt.Errorf("the plan has %s, which cannot be bought on that day", page)
 			}
 			if !slices.Contains(got, fills[page]) {
 				got = append(got, fills[page])
@@ -170,7 +183,7 @@ func (r *Result) basket(ctx context.Context, svc *service.Service, in service.Ba
 		if err != nil {
 			a.Error = err.Error()
 		}
-		want, got := st.Plan.text(), planned(out)
+		want, got := st.planText(), planned(out)
 		a.Verdict = judgeBasket(out, st, want == got)
 		if a.Error != "" {
 			got, a.Verdict.Right = "error: "+a.Error, false
@@ -212,16 +225,29 @@ func judgeBasket(out service.BasketOutput, st Step, right bool) *BasketVerdict {
 const noPlan = "no plan"
 
 // text and planned write a plan in the same words, to compare and to show.
-func (p *Plan) text() string {
+func (st Step) planText() string {
+	p := st.Plan
 	if p == nil {
-		return noPlan
+		return noPlanText(st.NoPlan)
 	}
 	return planText(p.Buy, reais(p.Total), p.Missing, p.Substitutes)
 }
 
+func noPlanText(why map[string][]string) string {
+	s := noPlan
+	for _, market := range slices.Sorted(maps.Keys(why)) {
+		s += "; " + market + ": " + strings.Join(slices.Sorted(slices.Values(why[market])), ", ")
+	}
+	return s
+}
+
 func planned(out service.BasketOutput) string {
 	if out.Best == nil {
-		return noPlan
+		why := map[string][]string{}
+		for _, p := range out.Markets {
+			why[p.Orders[0].Market] = p.Problems
+		}
+		return noPlanText(why)
 	}
 	buy := map[string]int64{}
 	var missing []string

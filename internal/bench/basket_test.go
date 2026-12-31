@@ -7,9 +7,17 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/v1cferr/opencommerce-gateway/internal/basket"
 )
 
 const groceries = "OCB-BR-GROCERY-001"
+
+// noPlanStep is where that case says why there is no plan.
+const noPlanStep = `        no_plan:
+          mercado-sul.example: &unknown [the delivery fee is not known, the service fee is not known]
+          mercado-norte.example: *unknown
+`
 
 func TestLoadRefusesBasketsThatCannotFail(t *testing.T) {
 	good, err := os.ReadFile(filepath.Join(casesDir, groceries+".yaml"))
@@ -22,6 +30,13 @@ func TestLoadRefusesBasketsThatCannotFail(t *testing.T) {
 		"a plan with a page that fills nothing":   {"            mercado-sul.example/p/ovos-brancos-12-unidades: 1\n", "            mercado-sul.example/p/ovos: 1\n"},
 		"a missing item that is not on the list":  {"missing: [ovos]", "missing: [pão]"},
 		"terms of a market that sells nothing":    {"mercado-leste.example: {delivery_fee", "mercado-oeste.example: {delivery_fee"},
+		"a missing item twice":                    {"missing: [ovos]", "missing: [ovos, ovos]"},
+		"a plan with a sold out page":             {"title: Leite Condensado Moça Lata 395g,", "sold_out: true, title: Leite Condensado Moça Lata 395g,"},
+		"a plan in a store that is down":          {"        terms: &terms\n", "        down: [mercado-sul.example]\n        terms: &terms\n"},
+		"neither a plan nor why there is none":    {noPlanStep, ""},
+		"no plan for a market that sells nothing": {"mercado-sul.example: &unknown", "mercado-oeste.example: &unknown"},
+		"no plan for a market that is down":       {"        no_plan:", "        down: [mercado-norte.example]\n        no_plan:"},
+		"a plan, and why there is none":           {"        plan: &south\n", "        no_plan: {mercado-sul.example: [the delivery fee is not known]}\n        plan: &south\n"},
 		"a pick":                                  {"        terms: &terms\n", "        pick: mercado-sul.example/p/x\n        terms: &terms\n"},
 		"a unit that is unknown":                  {"amount: 395 g", "amount: 395 oz"},
 		"a coupon without value":                  {`off: "20.00", `, ""},
@@ -82,7 +97,19 @@ func TestBasketVerdicts(t *testing.T) {
 	if m := run(); m.Abstained != (Share{0, 1}) || m.FalsePositives != 1 {
 		t.Errorf("a plan where there is none to make: %+v", m)
 	}
-	step.Plan, step.Terms = &right, nil
+	// No plan is right only for the right reason, and not when nothing works.
+	step.Terms = nil
+	fee := []string{basket.ProblemDelivery, basket.ProblemService}
+	step.NoPlan = map[string][]string{"mercado-sul.example": fee, "mercado-norte.example": fee, "mercado-leste.example": fee}
+	if m := run(); m.Success != (Share{1, 1}) || m.Abstained != (Share{1, 1}) {
+		t.Errorf("no plan, as expected: %+v", m)
+	}
+	step.Down = []string{"mercado-sul.example", "mercado-norte.example", "mercado-leste.example"}
+	if m := run(); m.Success != (Share{0, 1}) || m.Abstained != (Share{0, 1}) {
+		t.Errorf("no plan because no store answered: %+v", m)
+	}
+	step.Down, step.NoPlan = nil, nil
+	step.Plan = &right
 	if m := run(); m.Success != (Share{0, 1}) || m.FalseNegatives != 1 || m.FirstUseful != nil {
 		t.Errorf("no plan where there is one: %+v", m)
 	}
@@ -135,8 +162,14 @@ func TestBasketReport(t *testing.T) {
 func TestPlansThatDifferReadDifferently(t *testing.T) {
 	buy := map[string]int64{"b.example/p": 1, "a.example/p": 2}
 	seen := map[string]bool{}
+	fee := []string{"the delivery fee is not known"}
+	for _, why := range []map[string][]string{nil, {"a.example": fee}, {"b.example": fee}, {"a.example": {"the service fee is not known"}}} {
+		seen[Step{NoPlan: why}.planText()] = true
+	}
+	if len(seen) != 4 {
+		t.Errorf("%v", seen)
+	}
 	for _, p := range []*Plan{
-		nil,
 		{Total: "10.00", Buy: buy},
 		{Total: "10.01", Buy: buy},
 		{Total: "10.00", Buy: buy, Missing: []string{"ovos"}},
@@ -144,7 +177,7 @@ func TestPlansThatDifferReadDifferently(t *testing.T) {
 		{Total: "10.00", Buy: map[string]int64{"b.example/p": 2, "a.example/p": 2}},
 		{Total: "10.00", Buy: map[string]int64{"a.example/p": 2}},
 	} {
-		if s := p.text(); seen[s] {
+		if s := (Step{Plan: p}).planText(); seen[s] {
 			t.Errorf("two plans read %q", s)
 		} else {
 			seen[s] = true
