@@ -86,9 +86,13 @@ func Report(w io.Writer, c Case, r Result) error {
 			m.Instalments.Right, m.Instalments.Of, m.Abstained.Right, m.Abstained.Of)
 	}
 	if !Recorded(r.Strategy) {
-		p("  %-28s p50 %.1f ms, p95 %.1f ms", "time per query", m.LatencyP50, m.LatencyP95)
-		if m.FirstUseful != nil {
-			p("  %-28s %.1f ms", "first useful answer", *m.FirstUseful)
+		if r.Inference != nil && r.Inference.Replayed > 0 {
+			p("  %-28s not measured: %d of %d answers of the model were kept ones", "time per query", r.Inference.Replayed, r.Inference.Calls)
+		} else {
+			p("  %-28s p50 %.1f ms, p95 %.1f ms", "time per query", m.LatencyP50, m.LatencyP95)
+			if m.FirstUseful != nil {
+				p("  %-28s %.1f ms", "first useful answer", *m.FirstUseful)
+			}
 		}
 		p("  %-28s %d (paid: %d)", "requests", r.Requests, m.PaidRequests)
 		p("  %-28s %.1f MiB of heap, %.2f s of CPU", "resources", m.HeapMiB, m.CPUSeconds)

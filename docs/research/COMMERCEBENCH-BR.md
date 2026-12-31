@@ -91,6 +91,7 @@ Strategy D is the same gateway, with a model that says which titles are the prod
 ```sh
 export OCG_ANTHROPIC_API_KEY_FILE="$PWD/secrets/anthropic_api_key"  # made for this project only
 export OCG_INFERENCE_LEDGER=/full/path/to/ledger.jsonl              # one file for every worktree
+bench ledger -new "$OCG_INFERENCE_LEDGER"                           # once: a missing ledger is an error, not a new budget
 
 bench run -strategy D -case OCB-BR-HW-007 -dir "$D" -spend-up-to-usd 2.00
 bench run -strategy D -case OCB-BR-HW-007 -dir "$D"                 # again, offline and free
@@ -98,7 +99,7 @@ bench run -case OCB-BR-HW-007 -dir "$D"
 bench compare "$D/result-deterministic.json" "$D/result-deterministic-D.json"
 ```
 
-`-model`, `-effort`, `-max-calls` and `-day-limit-usd` narrow it further. The result has the model, the tokens and the cost. A question that comes back in a run counts once, and a kept answer counts what it cost when it was new. Kept answers are in `data/inference/answers`.
+`-model`, `-effort`, `-max-calls` and `-day-limit-usd` narrow it further. The result has the model, the tokens and the cost. A question that comes back in a run counts once, and a kept answer counts what it cost when it was new. Time is not measured in a run with kept answers, because they come back at once. Kept answers are in `data/inference/answers`.
 
 A failure of strategy D does not fail the command: it is what is being measured.
 
