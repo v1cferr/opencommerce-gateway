@@ -48,6 +48,7 @@ var (
 	devices = wordSet(`notebook laptop computador pc desktop celular smartphone tablet tv
 	iphone ipad macbook galaxy moto motorola redmi xiaomi echo kindle airpod
 	condicionado maquina lavadora geladeira impressora drone cama
+	ventilador climatizador microonda micro lava freezer refrigerador soundbar projetor portao berco
 	thinkpad ideapad inspiron vostro latitude vivobook aspire nitro
 	playstation ps4 ps5 xbox nintendo switch`)
 )
@@ -266,7 +267,7 @@ var spellings = []struct {
 	{regexp.MustCompile(`(\d)(?: ?["”]| ?''| ?pol(?:egadas?)?\b)`), "$1 polegada "},
 	{regexp.MustCompile(`(\d) ?(?:litros?|lts?|l)\b`), "$1 l "},
 	{regexp.MustCompile(`(\d) ?(?:metros?|mts?|m)\b`), "$1 m "},
-	{regexp.MustCompile(`\b(\d{1,3})\.(\d{3})\b`), "$1$2"},
+	{regexp.MustCompile(`\b(\d{1,3})\.(\d{3})(\D|$)`), "$1$2$3"},
 	// A decimal stays one word: an iPad 10.2 is not an iPad 10.
 	{regexp.MustCompile(`(\d)[.,](\d)`), "${1}d$2"},
 	{regexp.MustCompile(`\bmouse pads?\b`), "mousepad"},
