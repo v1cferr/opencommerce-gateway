@@ -146,7 +146,7 @@ func (r *Result) scenario(ctx context.Context, c Case, s Scenario, m *inference.
 		}
 	}
 	if c.Basket != nil {
-		r.basket(ctx, svc, *c.Basket, s, market, &clock)
+		r.basket(ctx, svc, *c.Basket, s, market, &clock, m)
 		r.Requests += market.Requests()
 		return nil
 	}

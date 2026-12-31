@@ -60,8 +60,9 @@ app. Nothing in the plan knows which service it is.
 ## Consequences
 
 - A list has up to 14 needs and is split over up to three markets. The largest
-  takes about a second for every three markets. When there are too many packs
-  to try every combination, the answer says that there may be a better one.
+  takes a second or two. When there are too many packs to try every
+  combination, the plan is still one that the markets accept, and the answer
+  says that there may be a better one.
 - A market whose minimum order the list does not reach is not used, and the
   answer says why.
 - The words of a query may be apart in a title, because brands and "UHT" stand
