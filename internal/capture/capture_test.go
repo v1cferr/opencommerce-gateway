@@ -103,3 +103,16 @@ func TestDescribe(t *testing.T) {
 		t.Errorf("%+v", p)
 	}
 }
+
+func TestDoesNotTakeOverAFolder(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("bin/\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewRecorder(site{}, dir, 1); err == nil {
+		t.Error("a folder of something else was used")
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, ".gitignore")); string(b) != "bin/\n" {
+		t.Errorf(".gitignore = %q", b)
+	}
+}

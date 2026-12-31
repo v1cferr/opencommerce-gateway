@@ -4,9 +4,12 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/app"
@@ -174,14 +177,75 @@ func (r *Result) scenario(ctx context.Context, c Case, s Scenario, logger *slog.
 	return nil
 }
 
+func hide(c *service.Choice) {
+	withoutCEP(&c.Offer)
+	if c.Shipping != nil {
+		q := *c.Shipping
+		q.DestinationCEP = commerce.CEP(q.DestinationCEP.Masked())
+		c.Shipping = &q
+	}
+}
+
 func ask(ctx context.Context, svc *service.Service, q Query) Answer {
 	start := time.Now()
 	out, err := svc.RecommendProducts(ctx, q.RecommendInput)
+	if out.Pick != nil {
+		hide(out.Pick)
+	}
+	for i := range out.Alternatives {
+		hide(&out.Alternatives[i])
+	}
+	for i := range out.ToCheck {
+		withoutCEP(&out.ToCheck[i].Offer)
+	}
 	a := Answer{Query: q.Name, Output: out, Millis: float64(time.Since(start).Microseconds()) / 1000}
 	if err != nil {
 		a.Error = err.Error()
 	}
 	return a
+}
+
+// pacer keeps a gap between two requests to one store, whoever makes them.
+type pacer struct {
+	gap  time.Duration
+	mu   sync.Mutex
+	next map[string]time.Time
+}
+
+type paced struct {
+	*pacer
+	to jsonld.Fetcher
+}
+
+func (p paced) Get(ctx context.Context, raw string, onRedirect egress.RedirectCheck) (egress.Response, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return egress.Response{}, fmt.Errorf("bench: %w", err)
+	}
+	host := strings.TrimPrefix(strings.ToLower(u.Host), "www.")
+	p.mu.Lock()
+	at := time.Now()
+	if n := p.next[host]; n.After(at) {
+		at = n
+	}
+	p.next[host] = at.Add(p.gap)
+	p.mu.Unlock()
+	t := time.NewTimer(time.Until(at))
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return egress.Response{}, ctx.Err()
+	case <-t.C:
+	}
+	return p.to.Get(ctx, raw, onRedirect)
+}
+
+// withoutCEP masks where the person lives in what a run keeps.
+func withoutCEP(o *commerce.Offer) {
+	o.Shipping = slices.Clone(o.Shipping)
+	for i, q := range o.Shipping {
+		o.Shipping[i].DestinationCEP = commerce.CEP(q.DestinationCEP.Masked())
+	}
 }
 
 // World is where Pages gets real pages from.
@@ -204,8 +268,13 @@ type World struct {
 func Pages(ctx context.Context, c Case, w World, logger *slog.Logger) (Result, error) {
 	res := newResult(c, w.Mode)
 	hosts := slices.Clone(w.Stores)
+	fetcher := w.Fetcher
+	if w.Gap > 0 {
+		p := &pacer{gap: w.Gap, next: map[string]time.Time{}}
+		fetcher = func(c egress.Config) jsonld.Fetcher { return paced{p, w.Fetcher(c)} }
+	}
 	svc, stores, err := app.NewService(Config(hosts, filepath.Join(w.Dir, "lists")), logger, app.Options{
-		Fetcher: w.Fetcher, Now: w.Now, Gap: w.Gap, SearchTimeout: 5 * time.Minute,
+		Fetcher: fetcher, Now: w.Now, Gap: w.Gap, SearchTimeout: 5 * time.Minute,
 	})
 	if err != nil {
 		return res, err
@@ -237,6 +306,7 @@ func Pages(ctx context.Context, c Case, w World, logger *slog.Logger) (Result, e
 		if err != nil {
 			g.Error = err.Error()
 		} else {
+			withoutCEP(&out.Offer)
 			g.Offer = &out.Offer
 		}
 		res.Given = append(res.Given, g)

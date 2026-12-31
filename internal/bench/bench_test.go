@@ -2,15 +2,19 @@ package bench
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"math"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
+	"github.com/v1cferr/opencommerce-gateway/internal/egress"
 	"github.com/v1cferr/opencommerce-gateway/internal/monitor"
+	"github.com/v1cferr/opencommerce-gateway/internal/provider/jsonld"
 	"github.com/v1cferr/opencommerce-gateway/internal/service"
 )
 
@@ -104,4 +108,45 @@ func TestMetrics(t *testing.T) {
 	if m != want || m.FirstUseful == nil || *m.FirstUseful != 40 {
 		t.Errorf("got  %+v\nwant %+v", m, want)
 	}
+}
+
+// Stores get one request at a time, whoever in the run makes it, and the
+// results do not repeat the CEP.
+func TestPaceAndPrivacyOfARun(t *testing.T) {
+	c, err := Load(reference)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := c.Scenarios[0]
+	m := &timed{Market: NewMarket(s, time.Now)}
+	c.Given = []string{s.Steps[0].Offers[0].URL()}
+	c.Queries = c.Queries[:1]
+	const gap = 60 * time.Millisecond
+	r, err := Pages(context.Background(), c, World{Mode: "live", Dir: t.TempDir(), Stores: s.Hosts(), Gap: gap, Refresh: time.Minute,
+		Fetcher: func(egress.Config) jsonld.Fetcher { return m }}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(m.at) < 4 || r.Given[0].Offer == nil || r.Answers[0].Output.Pick == nil {
+		t.Fatalf("%d requests, given = %+v", len(m.at), r.Given)
+	}
+	for i := 1; i < len(m.at); i++ {
+		if d := m.at[i].Sub(m.at[i-1]); d < gap-5*time.Millisecond {
+			t.Errorf("request %d came %v after the one before", i, d)
+		}
+	}
+	b, _ := json.Marshal(r)
+	if strings.Contains(string(b), "13560000") || strings.Contains(string(b), "13560-000") || !strings.Contains(string(b), "13560-***") {
+		t.Error("the result has the whole CEP, or none")
+	}
+}
+
+type timed struct {
+	*Market
+	at []time.Time
+}
+
+func (m *timed) Get(ctx context.Context, raw string, c egress.RedirectCheck) (egress.Response, error) {
+	m.at = append(m.at, time.Now())
+	return m.Market.Get(ctx, raw, c)
 }

@@ -56,11 +56,15 @@ type Recorder struct {
 
 // NewRecorder keeps in dir what next answers, for at most budget requests.
 func NewRecorder(next jsonld.Fetcher, dir string, budget int) (*Recorder, error) {
+	ignore := filepath.Join(dir, ".gitignore")
+	if b, err := os.ReadFile(ignore); err == nil && string(b) != "*\n" { //nolint:gosec // G304: the operator chooses the folder.
+		return nil, fmt.Errorf("capture: %s belongs to something else: it has a .gitignore of its own", dir)
+	}
 	if err := os.MkdirAll(filepath.Join(dir, "pages"), 0o700); err != nil {
 		return nil, fmt.Errorf("capture: %w", err)
 	}
 	// Even inside a repository that does not ignore this folder.
-	if err := os.WriteFile(filepath.Join(dir, ".gitignore"), []byte("*\n"), 0o600); err != nil {
+	if err := os.WriteFile(ignore, []byte("*\n"), 0o600); err != nil {
 		return nil, fmt.Errorf("capture: %w", err)
 	}
 	used := 0
