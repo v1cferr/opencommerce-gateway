@@ -29,7 +29,7 @@ Both passwords reach the containers as files under `/run/secrets`, never as
 environment variables, so `docker inspect` does not show them. The folder is
 `0700`; the files are world-readable inside it because the PostgreSQL and
 gateway containers run as different non-root users. `cp .env.example .env`
-is optional and only changes ports and log level. The init script that
+is optional: it changes ports and log level, and enables optional providers. The init script that
 creates the `ocg_app` role runs only on an empty volume: after changing
 `secrets/ocg_db_password`, run `docker compose down -v`.
 
@@ -80,7 +80,8 @@ gitleaks git .
 markdownlint-cli2 "**/*.md"
 ```
 
-CI runs the same checks on every pull request (`.github/workflows/ci.yml`).
+CI runs these checks and a few more on every pull request; see
+[Continuous integration](CI.md).
 
 ## Migrations
 

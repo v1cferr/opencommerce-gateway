@@ -106,7 +106,7 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer, read
 	svc.Monitor, svc.WatchInterval, svc.MaxWatches = postgres.NewMonitorStore(pool), cfg.WatchInterval, cfg.MaxWatches
 	background := startBackground(ctx, svc, offers, cfg, logger)
 	defer background.Wait()
-	opts := []httpapi.Option{httpapi.WithMCP(mcpserver.HTTPHandler(mcpserver.New(svc, version), logger))}
+	opts := []httpapi.Option{httpapi.WithAllowedHosts(cfg.AllowedHosts), httpapi.WithMCP(mcpserver.HTTPHandler(mcpserver.New(svc, version), logger))}
 	if tok := cfg.APIToken.Reveal(); tok != "" {
 		opts = append(opts, httpapi.WithAPIToken(tok))
 	} else if cfg.AllowNonLoopback {

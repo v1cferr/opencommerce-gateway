@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
+	"net/url"
 	"sort"
 	"sync"
 	"time"
@@ -156,15 +158,35 @@ func (r *Router) Search(ctx context.Context, q provider.SearchQuery) (Result, er
 	return res, nil
 }
 
+// withoutURL drops the request URL that net/http puts in its errors: it
+// carries the search text, which is never logged. Only network errors keep
+// their text; others, such as a malformed redirect, can quote the response,
+// which may echo the query.
+func withoutURL(err error) error {
+	var ue *url.Error
+	if !errors.As(err, &ue) {
+		return err
+	}
+	var ne net.Error
+	if errors.As(ue.Err, &ne) {
+		return fmt.Errorf("%s: %w", ue.Op, ue.Err)
+	}
+	return fmt.Errorf("%s failed (%T)", ue.Op, ue.Err)
+}
+
 func (r *Router) call(ctx context.Context, g *guarded, q provider.SearchQuery) (offers []commerce.Offer, rep SourceReport) {
 	id := g.p.Info().ID
 	rep.ProviderID = id
 	start := time.Now()
 	defer func() { rep.Duration = time.Since(start) }()
 
-	if !g.breaker.allow() {
+	ok, trial := g.breaker.allow()
+	if !ok {
 		rep.Outcome = OutcomeCircuitOpen
 		return nil, rep
+	}
+	if trial {
+		defer g.breaker.release()
 	}
 	if !g.limiter.Allow() {
 		// Never queue behind a third party's limit: answer without it.
@@ -207,14 +229,15 @@ func (r *Router) call(ctx context.Context, g *guarded, q provider.SearchQuery) (
 		rep.Outcome, rep.Error = OutcomeTimeout, "no answer within "+g.timeout.String()
 		return nil, rep
 	case errors.Is(res.err, provider.ErrRateLimited):
-		rep.Outcome, rep.Error = OutcomeRateLimited, res.err.Error()
+		rep.Outcome, rep.Error = OutcomeRateLimited, "the provider refused the request rate"
 		return nil, rep
 	default:
 		if !errors.Is(res.err, context.Canceled) {
 			g.breaker.failure()
 		}
-		rep.Outcome, rep.Error = OutcomeError, res.err.Error()
-		r.logger.WarnContext(ctx, "provider search failed", "provider", id, "error", res.err)
+		// The cause goes to the log only: it can name internal hosts.
+		rep.Outcome, rep.Error = OutcomeError, "the provider could not answer"
+		r.logger.WarnContext(ctx, "provider search failed", "provider", id, "error", withoutURL(res.err))
 		return nil, rep
 	}
 

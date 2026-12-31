@@ -14,8 +14,8 @@ import (
 // clients. It holds public offer data only: never the query, the CEP, a
 // token or who asked.
 type Store interface {
-	// RecordOffers appends observations. It may skip an offer whose
-	// substance has not changed since its latest observation.
+	// RecordOffers keeps observations. When the substance of an offer has
+	// not changed, it may refresh the latest one instead of adding another.
 	RecordOffers(ctx context.Context, offers []commerce.Offer) error
 	// LatestOffer returns the most recent observation of an offer, or an
 	// error matching provider.ErrNotFound.

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -24,11 +25,21 @@ type page struct {
 // fakeFetcher serves fixed pages and records which URLs were requested.
 type fakeFetcher struct {
 	pages     map[string]page
+	redirects map[string]string
 	requested []string
 }
 
-func (f *fakeFetcher) Get(_ context.Context, raw string) (egress.Response, error) {
+func (f *fakeFetcher) Get(ctx context.Context, raw string, onRedirect egress.RedirectCheck) (egress.Response, error) {
 	f.requested = append(f.requested, raw)
+	if to, ok := f.redirects[raw]; ok {
+		u, _ := url.Parse(to)
+		if onRedirect != nil {
+			if err := onRedirect(ctx, u); err != nil {
+				return egress.Response{}, err
+			}
+		}
+		return f.Get(ctx, to, onRedirect)
+	}
 	p, ok := f.pages[raw]
 	if !ok {
 		p = page{status: 404}
@@ -93,7 +104,8 @@ func TestRobotsTxt(t *testing.T) {
 		{"disallowed for everyone", page{200, "User-agent: *\nDisallow: /p/\n"}, ErrDisallowed},
 		{"disallowed for our bot", page{200, "User-agent: OpenCommerceGatewayBot\nDisallow: /\n\nUser-agent: *\nAllow: /\n"}, ErrDisallowed},
 		{"robots refused (403)", page{403, ""}, ErrDisallowed},
-		{"robots erroring (503)", page{503, ""}, ErrDisallowed},
+		{"robots erroring (503)", page{503, ""}, provider.ErrUnavailable},
+		{"robots throttled (429)", page{429, ""}, provider.ErrUnavailable},
 		{"no robots (404) allows", page{404, ""}, nil},
 	}
 	for _, tc := range cases {
@@ -169,7 +181,13 @@ func TestPriceEdgeCases(t *testing.T) {
 		{"numeric price", `{"@type":"Offer","price":19.9,"priceCurrency":"BRL"}`, commerce.StatusVerified},
 		{"two prices conflict", `[{"@type":"Offer","price":"10.00","priceCurrency":"BRL"},{"@type":"Offer","price":"12.00","priceCurrency":"BRL"}]`, commerce.StatusConflicting},
 		{"same price twice", `[{"@type":"Offer","price":"10.00","priceCurrency":"BRL"},{"@type":"Offer","price":"10.00","priceCurrency":"BRL"}]`, commerce.StatusVerified},
-		{"aggregate low price", `{"@type":"AggregateOffer","lowPrice":"99.00","priceCurrency":"BRL"}`, commerce.StatusVerified},
+		{"aggregate with one price", `{"@type":"AggregateOffer","lowPrice":"99.00","highPrice":"99.00","priceCurrency":"BRL"}`, commerce.StatusVerified},
+		{"aggregate range is not one price", `{"@type":"AggregateOffer","lowPrice":"99.90","highPrice":"499.90","priceCurrency":"BRL"}`, commerce.StatusConflicting},
+		{"aggregate range next to a price", `{"@type":"AggregateOffer","price":"99.90","lowPrice":"99.90","highPrice":"499.90","priceCurrency":"BRL"}`, commerce.StatusConflicting},
+		{"aggregate price that is one end of a range", `{"@type":"AggregateOffer","price":"99.90","lowPrice":"99.90","priceCurrency":"BRL"}`, commerce.StatusUnknown},
+		{"aggregate with an unreadable end", `{"@type":"AggregateOffer","lowPrice":"899.90","highPrice":"1,299.90","priceCurrency":"BRL"}`, commerce.StatusUnknown},
+		{"one readable and one unreadable price", `[{"@type":"Offer","price":"10.00","priceCurrency":"BRL"},{"@type":"Offer","price":"12,00","priceCurrency":"BRL"}]`, commerce.StatusUnknown},
+		{"aggregate \"from\" price alone", `{"@type":"AggregateOffer","lowPrice":"99.00","priceCurrency":"BRL"}`, commerce.StatusUnknown},
 		{"other currency", `{"@type":"Offer","price":"10.00","priceCurrency":"USD"}`, commerce.StatusUnknown},
 		{"comma decimal is not guessed", `{"@type":"Offer","price":"10,00","priceCurrency":"BRL"}`, commerce.StatusUnknown},
 		{"too many decimals", `{"@type":"Offer","price":"10.001","priceCurrency":"BRL"}`, commerce.StatusUnknown},
@@ -308,6 +326,24 @@ func TestVariantChosenByURL(t *testing.T) {
 	}
 }
 
+// Themes and SEO plugins often describe the same product twice.
+func TestBlocksOfOneProductAreCombined(t *testing.T) {
+	const pageURL = "https://loja.example/p/fone/135891/"
+	block := func(sku, extra, price string) string {
+		return `<script type="application/ld+json">{"@type":"Product","sku":"` + sku + `"` + extra + `,
+			"offers":{"@type":"Offer","price":"` + price + `","priceCurrency":"BRL"}}</script>`
+	}
+	other := block("99999", "", "5.00")
+	o, err := lookupAt(t, pageURL, "", other+block("135891", "", "199.90")+block("135891", "", "249.90"))
+	if err != nil || o.ListPrice.Status != commerce.StatusConflicting || len(o.ListPrice.Candidates) != 2 {
+		t.Errorf("blocks that disagree: %+v %v", o.ListPrice, err)
+	}
+	o, err = lookupAt(t, pageURL, "", other+block("135891", "", "199.90")+block("135891", `,"gtin":"7891234567895"`, "199.90"))
+	if err != nil || o.ListPrice.Status != commerce.StatusVerified || o.VariantID != "gtin:7891234567895" {
+		t.Errorf("blocks that agree: %s %+v %v", o.VariantID, o.ListPrice, err)
+	}
+}
+
 func TestSKUInPath(t *testing.T) {
 	for _, tc := range []struct {
 		sku, path string
@@ -348,8 +384,8 @@ func TestAIAgentOptOutIsHonored(t *testing.T) {
 // bot check, as a real marketplace did.
 type redirectFetcher struct{ fakeFetcher }
 
-func (f *redirectFetcher) Get(ctx context.Context, raw string) (egress.Response, error) {
-	resp, err := f.fakeFetcher.Get(ctx, raw)
+func (f *redirectFetcher) Get(ctx context.Context, raw string, onRedirect egress.RedirectCheck) (egress.Response, error) {
+	resp, err := f.fakeFetcher.Get(ctx, raw, onRedirect)
 	if raw == productURL {
 		resp.URL, _ = url.Parse("https://loja.example/gz/account-verification?go=x")
 		resp.StatusCode, resp.Body = 200, []byte("<html>confirme que você é humano</html>")
@@ -383,5 +419,88 @@ func TestOfferURLOutranksSKU(t *testing.T) {
 	o, err = lookupAt(t, "https://loja.example/p/notebook-t48/135891c/", "", body)
 	if err != nil || *o.Stock.Value != commerce.StockInStock {
 		t.Fatalf("offer URL must outrank the SKU: %+v %v", o.Stock, err)
+	}
+}
+
+// A deploy that breaks robots.txt for a moment must not block the shop for
+// as long as a real rule would.
+func TestRobotsServerErrorIsForgottenSoon(t *testing.T) {
+	const robots = "https://loja.example/robots.txt"
+	f := &fakeFetcher{pages: map[string]page{robots: {503, ""}, productURL: {200, fixture(t)}}}
+	now := fetchedAt
+	v := New(f)
+	v.now = func() time.Time { return now }
+	ref := provider.OfferRef{URL: productURL}
+	for range 2 { // the second answer comes from the cache
+		if _, err := v.LookupOffer(context.Background(), ref); !errors.Is(err, provider.ErrUnavailable) || errors.Is(err, ErrDisallowed) {
+			t.Fatalf("err = %v", err)
+		}
+	}
+	if len(f.requested) != 1 {
+		t.Fatalf("requests = %v", f.requested)
+	}
+	f.pages[robots] = page{200, ""}
+	now = now.Add(robotsRetry + time.Second)
+	if _, err := v.LookupOffer(context.Background(), ref); err != nil {
+		t.Fatalf("still blocked after the server recovered: %v", err)
+	}
+}
+
+func TestRedirectTargetNeedsRobotsPermission(t *testing.T) {
+	for _, target := range []string{"https://loja.example/interno/1", "https://outra.example/p/1"} {
+		f := &fakeFetcher{
+			pages: map[string]page{
+				"https://loja.example/robots.txt":  {200, "User-agent: *\nDisallow: /interno/\n"},
+				"https://outra.example/robots.txt": {200, "User-agent: *\nDisallow: /\n"},
+				target:                             {200, fixture(t)},
+			},
+			redirects: map[string]string{productURL: target},
+		}
+		if _, err := lookup(t, f, productURL); !errors.Is(err, ErrDisallowed) {
+			t.Errorf("%s: err = %v, want ErrDisallowed", target, err)
+		}
+		if slices.Contains(f.requested, target) {
+			t.Errorf("read %s, which robots.txt forbids", target)
+		}
+	}
+}
+
+func TestMicrodataInsidePageItems(t *testing.T) {
+	product := func(attrs, price string) string {
+		return `<div itemscope itemtype="https://schema.org/Product"` + attrs + `><span itemprop="name">X</span>
+			<div itemprop="offers" itemscope itemtype="https://schema.org/Offer">
+			<meta itemprop="price" content="` + price + `"><meta itemprop="priceCurrency" content="BRL"></div></div>`
+	}
+	want, _ := commerce.Parse("199.90", commerce.BRL)
+	for _, wrapper := range []string{"WebPage", "ItemPage"} {
+		for _, attrs := range []string{"", ` itemprop="mainEntity"`} {
+			o := lookupPage(t, `<body itemscope itemtype="https://schema.org/`+wrapper+`">`+product(` itemprop="relatedItem"`, "9.90")+
+				product(attrs, "199.90")+
+				`<div itemscope itemtype="https://schema.org/ItemList">`+product("", "5.00")+`</div></body>`)
+			if o.ListPrice.Status != commerce.StatusVerified || *o.ListPrice.Value != want {
+				t.Errorf("%s%s: price = %+v", wrapper, attrs, o.ListPrice)
+			}
+		}
+	}
+}
+
+func TestMicrodataPriceRange(t *testing.T) {
+	page := func(price, low, high string) string {
+		return `<div itemscope itemtype="https://schema.org/Product"><div itemprop="offers" itemscope itemtype="https://schema.org/AggregateOffer">
+			<meta itemprop="price" content="` + price + `"><meta itemprop="lowPrice" content="` + low + `"><meta itemprop="highPrice" content="` + high + `"><meta itemprop="priceCurrency" content="BRL"></div></div>`
+	}
+	for _, tc := range []struct {
+		price, low, high string
+		want             commerce.Status
+	}{
+		{"", "99.90", "499.90", commerce.StatusConflicting},
+		{"99.90", "99.90", "499.90", commerce.StatusConflicting},
+		{"", "99.90", "99.90", commerce.StatusVerified},
+		{"", "99.90", "", commerce.StatusUnknown},
+		{"", "899.90", "1,299.90", commerce.StatusUnknown},
+	} {
+		if o := lookupPage(t, page(tc.price, tc.low, tc.high)); o.ListPrice.Status != tc.want {
+			t.Errorf("%s, %s to %s: status %s, want %s", tc.price, tc.low, tc.high, o.ListPrice.Status, tc.want)
+		}
 	}
 }

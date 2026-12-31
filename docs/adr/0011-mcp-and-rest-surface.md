@@ -19,16 +19,27 @@ financial or state-changing capability.
   non-destructive. Tools whose capability is not configured are not
   advertised at all.
 - **`get_offer` reads stored observations.** Search and verify record
-  what they return in `commerce.offer_observations`, append-only and only
-  when an offer's prices, stock or URL change. `get_offer` returns the
+  what they return in `commerce.offer_observations`. A row is added only
+  when an offer's prices, stock or URL change; seeing the same values
+  again refreshes the latest row, so its age is the age of the last
+  confirmation. `get_offer` returns the
   latest row, re-assessed for freshness, without contacting the source.
   Offer ids embed URLs, so REST takes the id as a query parameter
   (`GET /v1/offers?id=`). Recording never fails a read.
 - **MCP through the official Go SDK**, over two transports:
   - stdio (`gateway mcp`): no port and no database, for local agents;
-  - streamable HTTP at `/mcp`: stateless with JSON responses, the SDK's
-    DNS-rebinding protection, standard-library cross-origin protection
-    and a 1 MiB body cap.
+  - streamable HTTP at `/mcp`: stateless with JSON responses and a
+    1 MiB body cap.
+- **Web pages cannot use the local API.** `/v1` and `/mcp` refuse
+  cross-origin browser requests, reads included, because a search spends
+  the user's provider quota. Without a token they also answer only to
+  `localhost`, IP addresses and `OCG_ALLOWED_HOSTS`, which stops DNS
+  rebinding. The gateway checks this itself: the SDK's protection looks
+  for a loopback connection, and in a container there is none. POST
+  bodies must be `application/json`, which a page cannot send elsewhere
+  without permission.
+- **`cheapest` can be bought.** `compare_offers` orders every offer by
+  trusted price but names as cheapest only one confirmed in stock.
 - **Untrusted content stays data.**
   - Results are structured JSON, and each one carries a notice that
     offer text is third-party data.

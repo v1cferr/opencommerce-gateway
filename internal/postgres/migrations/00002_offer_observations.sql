@@ -1,8 +1,9 @@
 -- +goose Up
--- Offers as the gateway returned them, append-only. Public offer data
+-- Offers as the gateway returned them. Public offer data
 -- only: no query, CEP, token or requester is stored. A new row is written
 -- when an offer's substance (prices, stock, URL and their statuses)
--- changes, so the table is also the price and stock history.
+-- changes, so the table is also the price and stock history. Seeing the
+-- same values again moves observed_at; recorded_at stays at the first time.
 CREATE TABLE commerce.offer_observations (
     id               bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     offer_id         text        NOT NULL CHECK (length(offer_id) BETWEEN 1 AND 4096),

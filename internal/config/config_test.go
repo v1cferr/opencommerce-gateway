@@ -60,6 +60,8 @@ func TestLoadRejects(t *testing.T) {
 		{"bad locale", map[string]string{"OCG_LOCALE": "pt_BR"}, "OCG_LOCALE"},
 		{"egress ip", map[string]string{"OCG_EGRESS_ALLOWED_DOMAINS": "loja.example,127.0.0.1"}, "127.0.0.1"},
 		{"egress localhost", map[string]string{"OCG_EGRESS_ALLOWED_DOMAINS": "localhost"}, "localhost"},
+		{"allowed host with port", map[string]string{"OCG_ALLOWED_HOSTS": "gateway:8080"}, "OCG_ALLOWED_HOSTS"},
+		{"allowed host wildcard", map[string]string{"OCG_ALLOWED_HOSTS": "*.example"}, "OCG_ALLOWED_HOSTS"},
 		{"bad timeout", map[string]string{"OCG_SHUTDOWN_TIMEOUT": "soon"}, "not a duration"},
 		{"zero timeout", map[string]string{"OCG_SHUTDOWN_TIMEOUT": "0s"}, "outside (0, 5m]"},
 	}
@@ -184,11 +186,13 @@ func TestOptionalCapabilities(t *testing.T) {
 		"OCG_MELHORENVIO_TOKEN_FILE": me,
 		"OCG_MELHORENVIO_USER_AGENT": "ocg (ops@example.invalid)",
 		"OCG_API_TOKEN_FILE":         token,
+		"OCG_ALLOWED_HOSTS":          " Gateway, ocg.lan. ,",
 	}))
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Join(cfg.EgressAllowedDomains, ",") != "loja.example,outra.example.com" ||
+		strings.Join(cfg.AllowedHosts, ",") != "gateway,ocg.lan" ||
 		cfg.MelhorEnvioToken.Reveal() != "me-token" || !cfg.MelhorEnvioSandbox || len(cfg.APIToken.Reveal()) != 32 {
 		t.Fatalf("cfg = %+v", cfg)
 	}

@@ -22,7 +22,109 @@ func market() []commerce.Offer {
 	inferred := offer("lomadee", "gtin:7896543210982", "e.example", 150000, commerce.StatusInferred)
 	pix := offer("lomadee", "gtin:7890000000013", "f.example", 229900, commerce.StatusVerified)
 	pix.PixPrice = commerce.Known(commerce.StatusVerified, brl(199900), "e1")
-	return []commerce.Offer{x1, x2, noStock, noGTIN, inferred, pix}
+	offers := []commerce.Offer{x1, x2, noStock, noGTIN, inferred, pix}
+	for i := range offers {
+		offers[i] = titled(offers[i], "Notebook Lenovo ThinkPad T480 i5")
+	}
+	return offers
+}
+
+func titled(o commerce.Offer, title string) commerce.Offer {
+	t := commerce.Known(commerce.StatusVerified, title, "e1")
+	o.Title = &t
+	return o
+}
+
+func soldOut(o commerce.Offer) commerce.Offer {
+	o.Stock = commerce.Known(commerce.StatusVerified, commerce.StockOutOfStock, "e1")
+	return o
+}
+
+func TestRecommendListsOnlyWhatIsWorthChecking(t *testing.T) {
+	add := func(domain string, minor int64, status commerce.Status) commerce.Offer {
+		return titled(offer("lomadee", "lomadee:"+domain, domain, minor, status), "ThinkPad T480")
+	}
+	noPrice := add("noprice.example", 1, commerce.StatusVerified)
+	noPrice.ListPrice = commerce.Unknown[commerce.Money]()
+	// Its value is dearer than the pick, but one of the prices is not.
+	conflict := add("conflict.example", 1, commerce.StatusVerified)
+	conflict.ListPrice = commerce.Field[commerce.Money]{Status: commerce.StatusConflicting, Candidates: []commerce.Candidate[commerce.Money]{
+		{Value: brl(500000), Evidence: []string{"e1"}}, {Value: brl(170000), Evidence: []string{"e1"}}}}
+	offers := append(market(),
+		soldOut(add("gone1.example", 1000, commerce.StatusVerified)),
+		soldOut(add("gone2.example", 2000, commerce.StatusVerified)),
+		add("dearer.example", 900000, commerce.StatusInferred), conflict, noPrice)
+	s, _ := svc(offers...)
+	out, err := s.RecommendProducts(context.Background(), RecommendInput{Query: "thinkpad t480", Alternatives: 4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var check []string
+	for _, c := range out.ToCheck {
+		check = append(check, c.Offer.Merchant.Domain)
+	}
+	if !slices.Equal(check, []string{"e.example", "conflict.example", "c.example", "noprice.example"}) {
+		t.Errorf("to_check = %v", check)
+	}
+	if out.Unavailable != 2 {
+		t.Errorf("unavailable = %d, want 2", out.Unavailable)
+	}
+}
+
+func TestRecommendNeverPicksAnAccessory(t *testing.T) {
+	phone := titled(offer("lomadee", "lomadee:1", "phone.example", 500000, commerce.StatusVerified), "Apple iPhone 15 128 GB Preto")
+	cover := titled(offer("lomadee", "gtin:7891234567895", "case.example", 2990, commerce.StatusVerified), "Capa de silicone para iPhone 15")
+	other := titled(offer("lomadee", "lomadee:3", "other.example", 250000, commerce.StatusVerified), "Apple iPhone 13 128GB")
+	untitled := offer("lomadee", "lomadee:4", "untitled.example", 1990, commerce.StatusVerified)
+
+	s, _ := svc(cover, other, untitled, phone)
+	out, err := s.RecommendProducts(context.Background(), RecommendInput{Query: "iphone 15"})
+	if err != nil || out.Pick == nil || out.Pick.Offer.Merchant.Domain != "phone.example" || len(out.Alternatives) != 0 {
+		t.Fatalf("pick = %+v, alternatives = %v, err = %v", out.Pick, ids(out.Alternatives), err)
+	}
+	if out.OtherProducts != 2 || !slices.Contains(out.Caveats, CaveatOther) || !slices.Contains(out.Caveats, CaveatRelevance) {
+		t.Errorf("other_products = %d, caveats = %v", out.OtherProducts, out.Caveats)
+	}
+	if len(out.ToCheck) != 1 || out.ToCheck[0].Offer.Merchant.Domain != "untitled.example" {
+		t.Errorf("to_check = %+v, want the offer without a title", out.ToCheck)
+	}
+
+	// Asked for by GTIN, the case is what the person wants.
+	out, _ = s.RecommendProducts(context.Background(), RecommendInput{Query: "iphone 15", GTIN: "7891234567895"})
+	if out.Pick == nil || out.Pick.Offer.Merchant.Domain != "case.example" || slices.Contains(out.Caveats, CaveatRelevance) {
+		t.Errorf("by GTIN: pick = %+v, caveats = %v", out.Pick, out.Caveats)
+	}
+}
+
+func TestTitleRelevance(t *testing.T) {
+	for _, tc := range []struct {
+		query, title string
+		want         relevance
+	}{
+		{"thinkpad t480", "Notebook Lenovo ThinkPad T480 i5", relevanceMatch},
+		{"thinkpad t480", "Notebook Lenovo ThinkPad T480s i5", relevanceOther},
+		{"thinkpad t480", "Bateria ThinkPad T480 01AV489", relevanceOther},
+		{"thinkpad t480", "Notebook ThinkPad T480 com carregador", relevanceMatch},
+		{"bateria thinkpad t480", "Bateria para ThinkPad T480", relevanceMatch},
+		{"suporte para notebook", "Suporte de alumínio para notebook", relevanceMatch},
+		{"notebook", "Suporte de alumínio para notebook", relevanceOther},
+		{"melhor chaleira elétrica", "Chaleira Eletrica 1,8 L", relevanceMatch},
+		{"chaleira ele\u0301trica", "Chaleira elétrica", relevanceMatch},
+		{"fones de ouvido", "Fone de Ouvido Bluetooth", relevanceMatch},
+		{"iphone 15 128gb", "iPhone 15 (128 GB)", relevanceMatch},
+		{"iphone 15 128 gb", "iPhone 15 128GB", relevanceMatch},
+		{"iphone 15", "iPhone 13 com 15% de desconto", relevanceMatch}, // words, not meaning: see the caveat
+		{"melhor", "O melhor produto", relevanceMatch},
+		{"!!!", "Produto", relevanceUnknown},
+	} {
+		title := commerce.Known(commerce.StatusVerified, tc.title, "e1")
+		if got := titleRelevance(tc.query, &title); got != tc.want {
+			t.Errorf("%q in %q = %v, want %v", tc.query, tc.title, got, tc.want)
+		}
+	}
+	if got := titleRelevance("fone", nil); got != relevanceUnknown {
+		t.Errorf("no title = %v", got)
+	}
 }
 
 func ids(cs []Choice) []string {
@@ -67,10 +169,10 @@ func TestRecommendPicksLowestConfirmedPrice(t *testing.T) {
 func TestRecommendIsDeterministic(t *testing.T) {
 	offers := market()
 	s, _ := svc(offers...)
-	first, _ := s.RecommendProducts(context.Background(), RecommendInput{Query: "t480"})
+	first, _ := s.RecommendProducts(context.Background(), RecommendInput{Query: "thinkpad t480"})
 	slices.Reverse(offers)
 	s, _ = svc(offers...)
-	second, _ := s.RecommendProducts(context.Background(), RecommendInput{Query: "t480"})
+	second, _ := s.RecommendProducts(context.Background(), RecommendInput{Query: "thinkpad t480"})
 	if first.Pick.Offer.ID != second.Pick.Offer.ID || !slices.Equal(ids(first.Alternatives), ids(second.Alternatives)) {
 		t.Errorf("order of provider results changed the answer: %v vs %v", ids(first.Alternatives), ids(second.Alternatives))
 	}
@@ -78,7 +180,7 @@ func TestRecommendIsDeterministic(t *testing.T) {
 
 func TestRecommendBudgetAndLimits(t *testing.T) {
 	s, _ := svc(market()...)
-	out, err := s.RecommendProducts(context.Background(), RecommendInput{Query: "t480", MaxPrice: "2100.00", Alternatives: 1})
+	out, err := s.RecommendProducts(context.Background(), RecommendInput{Query: "thinkpad t480", MaxPrice: "2100.00", Alternatives: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +193,7 @@ func TestRecommendBudgetAndLimits(t *testing.T) {
 		t.Errorf("to_check not limited: %d", len(out.ToCheck))
 	}
 	for _, n := range []int{-1, MaxAlternatives + 1} {
-		if _, err := s.RecommendProducts(context.Background(), RecommendInput{Query: "t480", Alternatives: n}); !errors.Is(err, ErrInvalidInput) {
+		if _, err := s.RecommendProducts(context.Background(), RecommendInput{Query: "thinkpad t480", Alternatives: n}); !errors.Is(err, ErrInvalidInput) {
 			t.Errorf("alternatives %d: %v", n, err)
 		}
 	}
@@ -99,14 +201,14 @@ func TestRecommendBudgetAndLimits(t *testing.T) {
 
 func TestRecommendWithNothingConfirmed(t *testing.T) {
 	s, _ := svc()
-	out, err := s.RecommendProducts(context.Background(), RecommendInput{Query: "t480"})
+	out, err := s.RecommendProducts(context.Background(), RecommendInput{Query: "thinkpad t480"})
 	if err != nil || out.Pick != nil || !slices.Contains(out.Caveats, CaveatNoSources) {
 		t.Fatalf("no sources: %+v %v", out, err)
 	}
-	only := offer("lomadee", "gtin:7891234567895", "a.example", 100, commerce.StatusInferred)
+	only := titled(offer("lomadee", "gtin:7891234567895", "a.example", 100, commerce.StatusInferred), "ThinkPad T480")
 	s, f := svc(only)
 	f.res.Sources = []federation.SourceReport{{ProviderID: "lomadee", Outcome: federation.OutcomeOK}}
-	out, _ = s.RecommendProducts(context.Background(), RecommendInput{Query: "t480"})
+	out, _ = s.RecommendProducts(context.Background(), RecommendInput{Query: "thinkpad t480"})
 	if out.Pick != nil || !slices.Contains(out.Caveats, CaveatNoConfirmed) || len(out.ToCheck) != 1 {
 		t.Fatalf("nothing confirmed: %+v", out)
 	}
@@ -117,7 +219,7 @@ func TestRecommendCleansTitles(t *testing.T) {
 	title := commerce.Known(commerce.StatusVerified, "ThinkPad\u202e T480\x07", "e1")
 	o.Title = &title
 	s, _ := svc(o)
-	out, _ := s.RecommendProducts(context.Background(), RecommendInput{Query: "t480"})
+	out, _ := s.RecommendProducts(context.Background(), RecommendInput{Query: "thinkpad t480"})
 	if got := *out.Pick.Offer.Title.Value; got != "ThinkPad T480" {
 		t.Errorf("title = %q", got)
 	}

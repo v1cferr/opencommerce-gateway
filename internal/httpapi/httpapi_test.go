@@ -30,7 +30,7 @@ func (f fakePinger) Ping(context.Context) error { return f.err }
 func get(t *testing.T, h http.Handler, path string) (*httptest.ResponseRecorder, status) {
 	t.Helper()
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://localhost"+path, nil))
 	var body status
 	if rec.Code != http.StatusNotFound {
 		if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
@@ -87,7 +87,7 @@ func TestRequestLogOmitsQuery(t *testing.T) {
 	var logs bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	h := NewRouter(logger, fakePinger{}, svcFor(fakeSearch{}))
-	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/healthz?token=abc123&cep=01001000", nil))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "http://localhost/healthz?token=abc123&cep=01001000", nil))
 	if !strings.Contains(logs.String(), `"path":"/healthz"`) {
 		t.Fatalf("request not logged: %s", logs.String())
 	}
@@ -101,7 +101,7 @@ func TestBodyLimit(t *testing.T) {
 	h := limitBody(8)(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
 		_, read = io.ReadAll(r.Body)
 	}))
-	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/", strings.NewReader("more than eight bytes")))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "http://localhost/", strings.NewReader("more than eight bytes")))
 	var tooLarge *http.MaxBytesError
 	if !errors.As(read, &tooLarge) {
 		t.Fatalf("got %v, want MaxBytesError", read)
@@ -174,7 +174,7 @@ func TestSearchQueryIsNotLogged(t *testing.T) {
 
 func getRaw(h http.Handler, path string) (*httptest.ResponseRecorder, string) {
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, path, nil))
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://localhost"+path, nil))
 	return rec, rec.Body.String()
 }
 
@@ -238,7 +238,9 @@ func (s stubVerifier) LookupOffer(context.Context, provider.OfferRef) (commerce.
 
 func post(h http.Handler, path, body string) (*httptest.ResponseRecorder, string) {
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, path, strings.NewReader(body)))
+	req := httptest.NewRequest(http.MethodPost, "http://localhost"+path, strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json; charset=utf-8")
+	h.ServeHTTP(rec, req)
 	return rec, rec.Body.String()
 }
 
@@ -307,7 +309,7 @@ func TestAPIToken(t *testing.T) {
 
 	for _, auth := range []string{"", "Bearer wrong", "Bearer " + token + "x", token} {
 		for _, path := range []string{"/v1/search?q=x", "/mcp"} {
-			req := httptest.NewRequest(http.MethodGet, path, nil)
+			req := httptest.NewRequest(http.MethodGet, "http://localhost"+path, nil)
 			if auth != "" {
 				req.Header.Set("Authorization", auth)
 			}
@@ -321,7 +323,7 @@ func TestAPIToken(t *testing.T) {
 	if mcpHit {
 		t.Fatal("MCP reached without a token")
 	}
-	req := httptest.NewRequest(http.MethodGet, "/v1/search?q=x", nil)
+	req := httptest.NewRequest(http.MethodGet, "http://localhost/v1/search?q=x", nil)
 	req.Header.Set("Authorization", "Bearer "+token)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -374,14 +376,18 @@ func TestRecommendEndpoint(t *testing.T) {
 		searchOffer("lomadee", "gtin:7891234567895", 219900, commerce.StockInStock),
 		searchOffer("lomadee", "gtin:7891234567888", 209900, commerce.StockOutOfStock),
 	}}
+	title := commerce.Known(commerce.StatusVerified, "ThinkPad T480", "e1")
+	for i := range res.Offers {
+		res.Offers[i].Title = &title
+	}
 	h := NewRouter(slog.New(slog.DiscardHandler), fakePinger{}, svcFor(fakeSearch{res: res}))
 	rec, body := getRaw(h, "/v1/recommend?q=thinkpad+t480&alternatives=3")
 	var out service.RecommendOutput
 	if err := json.Unmarshal([]byte(body), &out); err != nil || rec.Code != http.StatusOK {
 		t.Fatalf("%d %s", rec.Code, body)
 	}
-	// The cheaper offer is out of stock: it is only to check.
-	if out.Pick == nil || out.Pick.Price.AmountMinor != 219900 || len(out.ToCheck) != 1 {
+	// The cheaper offer is out of stock: it is only counted.
+	if out.Pick == nil || out.Pick.Price.AmountMinor != 219900 || len(out.ToCheck) != 0 || out.Unavailable != 1 {
 		t.Errorf("out = %s", body)
 	}
 	for _, q := range []string{"/v1/recommend?q=t480&alternatives=0", "/v1/recommend?q=t480&alternatives=x", "/v1/recommend?q=t480&alternatives=21", "/v1/recommend"} {

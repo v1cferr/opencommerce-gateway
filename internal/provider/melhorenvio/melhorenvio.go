@@ -51,7 +51,12 @@ type Client struct {
 func New(baseURL, token, userAgent string) *Client {
 	return &Client{
 		baseURL: strings.TrimSuffix(baseURL, "/"), token: token, userAgent: userAgent,
-		http: &http.Client{Timeout: 10 * time.Second}, now: time.Now,
+		now: time.Now,
+		http: &http.Client{
+			Timeout: 10 * time.Second,
+			// Never repeat the token or the CEPs to a redirect target.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 	}
 }
 

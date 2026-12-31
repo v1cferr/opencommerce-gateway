@@ -47,7 +47,18 @@ services:
       OCG_LOG_LEVEL: ${OCG_LOG_LEVEL:-info}
       OCG_INFERENCE_MODE: ${OCG_INFERENCE_MODE:-mock}
       OCG_PAYMENTS_ENABLED: ${OCG_PAYMENTS_ENABLED:-false}
-    secrets: [ocg_db_password]
+      OCG_COUNTRY: ${OCG_COUNTRY:-}
+      OCG_LOCALE: ${OCG_LOCALE:-}
+      # Optional credentials: in .env the variable is a path on the host;
+      # here it becomes the path where Compose mounts that file, or empty.
+      OCG_LOMADEE_API_KEY_FILE: ${OCG_LOMADEE_API_KEY_FILE:+/run/secrets/ocg_lomadee_api_key}
+      OCG_MELHORENVIO_TOKEN_FILE: ${OCG_MELHORENVIO_TOKEN_FILE:+/run/secrets/ocg_melhorenvio_token}
+      OCG_MELHORENVIO_USER_AGENT: ${OCG_MELHORENVIO_USER_AGENT:-}
+      OCG_MELHORENVIO_SANDBOX: ${OCG_MELHORENVIO_SANDBOX:-true}
+      OCG_API_TOKEN_FILE: ${OCG_API_TOKEN_FILE:+/run/secrets/ocg_api_token}
+      OCG_ALLOWED_HOSTS: ${OCG_ALLOWED_HOSTS:-}
+      OCG_EGRESS_ALLOWED_DOMAINS: ${OCG_EGRESS_ALLOWED_DOMAINS:-}
+    secrets: [ocg_db_password, ocg_lomadee_api_key, ocg_melhorenvio_token, ocg_api_token]
     ports:
       - "127.0.0.1:${OCG_HTTP_PORT:-8080}:8080"
     healthcheck:
@@ -68,6 +79,13 @@ volumes:
 # read-only under /run/secrets.
 secrets:
   ocg_postgres_admin_password:
-    file: ./secrets/ocg_postgres_admin_password
+    file: ${OCG_SECRETS_DIR:-./secrets}/ocg_postgres_admin_password
   ocg_db_password:
-    file: ./secrets/ocg_db_password
+    file: ${OCG_SECRETS_DIR:-./secrets}/ocg_db_password
+  # /dev/null stands in for an optional credential that is not configured.
+  ocg_lomadee_api_key:
+    file: ${OCG_LOMADEE_API_KEY_FILE:-/dev/null}
+  ocg_melhorenvio_token:
+    file: ${OCG_MELHORENVIO_TOKEN_FILE:-/dev/null}
+  ocg_api_token:
+    file: ${OCG_API_TOKEN_FILE:-/dev/null}

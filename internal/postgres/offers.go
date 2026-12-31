@@ -21,20 +21,26 @@ type OfferStore struct{ pool *pgxpool.Pool }
 // NewOfferStore returns a store over pool.
 func NewOfferStore(pool *pgxpool.Pool) *OfferStore { return &OfferStore{pool: pool} }
 
-// An observation is skipped when the offer's latest row has the same
-// substance; otherwise every search would add a row per offer.
+// A row is added only when the offer's substance changed; otherwise every
+// search would add one per offer. An unchanged offer refreshes its latest
+// row instead, so observed_at says when the values were last confirmed, and
+// recorded_at when they were first seen.
 const insertObservation = `
+WITH latest AS (
+    SELECT id, observed_at, substance FROM commerce.offer_observations
+    WHERE offer_id = $1 ORDER BY observed_at DESC, id DESC LIMIT 1
+), confirmed AS (
+    UPDATE commerce.offer_observations o SET observed_at = $2, document = $10
+    FROM latest
+    WHERE o.id = latest.id AND latest.substance = $9 AND latest.observed_at < $2
+)
 INSERT INTO commerce.offer_observations
     (offer_id, observed_at, merchant_domain, url, list_price_minor, pix_price_minor, currency, stock, substance, document)
 SELECT $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
-WHERE NOT EXISTS (
-    SELECT 1 FROM (
-        SELECT substance FROM commerce.offer_observations
-        WHERE offer_id = $1 ORDER BY observed_at DESC, id DESC LIMIT 1
-    ) latest WHERE latest.substance = $9
-)`
+WHERE NOT EXISTS (SELECT 1 FROM latest WHERE latest.substance = $9)`
 
-// RecordOffers appends one observation per changed offer, in one batch.
+// RecordOffers appends one observation per changed offer and refreshes the
+// unchanged ones, in one batch.
 func (s *OfferStore) RecordOffers(ctx context.Context, offers []commerce.Offer) error {
 	b := &pgx.Batch{}
 	for _, o := range offers {

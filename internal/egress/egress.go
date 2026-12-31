@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 )
@@ -81,7 +82,13 @@ func New(cfg Config) *Client {
 			if len(via) >= 3 {
 				return fmt.Errorf("%w: too many redirects", ErrBlocked)
 			}
-			return c.checkURL(req.URL)
+			if err := c.checkURL(req.URL); err != nil {
+				return err
+			}
+			if check, ok := req.Context().Value(redirectCheckKey{}).(RedirectCheck); ok && check != nil {
+				return check(req.Context(), req.URL)
+			}
+			return nil
 		},
 	}
 	return c
@@ -93,13 +100,35 @@ func (c *Client) checkIP(ip netip.Addr) error {
 		return nil
 	}
 	if !ip.IsGlobalUnicast() || ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() ||
-		cgnat.Contains(ip) {
+		slices.ContainsFunc(special, func(p netip.Prefix) bool { return p.Contains(ip) }) {
 		return fmt.Errorf("%w: address %s", ErrBlocked, ip)
 	}
 	return nil
 }
 
-var cgnat = netip.MustParsePrefix("100.64.0.0/10")
+// special lists ranges that count as global unicast in net/netip but are
+// not public hosts, or that embed an IPv4 address the checks would miss.
+var special = []netip.Prefix{
+	netip.MustParsePrefix("0.0.0.0/8"),
+	netip.MustParsePrefix("100.64.0.0/10"), // carrier-grade NAT
+	netip.MustParsePrefix("192.0.0.0/24"),
+	netip.MustParsePrefix("192.0.2.0/24"),    // documentation
+	netip.MustParsePrefix("198.18.0.0/15"),   // benchmarking
+	netip.MustParsePrefix("198.51.100.0/24"), // documentation
+	netip.MustParsePrefix("203.0.113.0/24"),  // documentation
+	netip.MustParsePrefix("240.0.0.0/4"),     // reserved
+	netip.MustParsePrefix("::/96"),           // IPv4-compatible
+	netip.MustParsePrefix("64:ff9b::/96"),    // NAT64
+	netip.MustParsePrefix("64:ff9b:1::/48"),  // local NAT64
+	netip.MustParsePrefix("2001::/32"),       // Teredo
+	netip.MustParsePrefix("2001:db8::/32"),   // documentation
+	netip.MustParsePrefix("2002::/16"),       // 6to4
+}
+
+// RedirectCheck decides whether a redirect may be followed.
+type RedirectCheck func(ctx context.Context, target *url.URL) error
+
+type redirectCheckKey struct{}
 
 func (c *Client) checkURL(u *url.URL) error {
 	if u.Scheme != "https" && (!c.cfg.allowPrivate || u.Scheme != "http") {
@@ -135,7 +164,12 @@ type Response struct {
 }
 
 // Get fetches rawURL. Bodies over MaxBodyBytes are an error, not truncated.
-func (c *Client) Get(ctx context.Context, rawURL string) (Response, error) {
+// Every redirect is checked against the allowlist, and by onRedirect when it
+// is not nil.
+func (c *Client) Get(ctx context.Context, rawURL string, onRedirect RedirectCheck) (Response, error) {
+	// Set even when nil: a check that fetches something itself must not
+	// pass its own caller's check on, or it would call itself forever.
+	ctx = context.WithValue(ctx, redirectCheckKey{}, onRedirect)
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return Response{}, fmt.Errorf("%w: unparseable URL", ErrBlocked)

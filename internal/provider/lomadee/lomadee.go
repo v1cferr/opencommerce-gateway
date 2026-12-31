@@ -52,7 +52,12 @@ func WithClock(now func() time.Time) Option { return func(c *Client) { c.now = n
 
 // New returns a Client. apiKey is sent only in the x-api-key header.
 func New(apiKey string, opts ...Option) *Client {
-	c := &Client{baseURL: BaseURL, apiKey: apiKey, http: &http.Client{Timeout: 10 * time.Second}, now: time.Now}
+	c := &Client{baseURL: BaseURL, apiKey: apiKey, now: time.Now, http: &http.Client{
+		Timeout: 10 * time.Second,
+		// net/http would repeat x-api-key to whatever host a redirect
+		// names. The API does not redirect, so a 3xx is an error.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
 	for _, o := range opts {
 		o(c)
 	}
@@ -75,7 +80,7 @@ type productsResponse struct {
 
 type product struct {
 	ID        string    `json:"id"`
-	Available bool      `json:"available"`
+	Available *bool     `json:"available"`
 	UpdatedAt time.Time `json:"updatedAt"`
 	Name      string    `json:"name"`
 	URL       string    `json:"url"`
@@ -86,7 +91,7 @@ type option struct {
 	ID        string    `json:"id"`
 	EAN       string    `json:"ean"`
 	Name      string    `json:"name"`
-	Available bool      `json:"available"`
+	Available *bool     `json:"available"`
 	Seller    string    `json:"seller"`
 	Pricing   []pricing `json:"pricing"`
 }
@@ -192,14 +197,24 @@ func (c *Client) toOffers(p product, apiURL string, retrievedAt time.Time) []com
 			o.Title = &t
 		}
 		o.ListPrice = priceField(opt.Pricing, status, evID)
-		stock := commerce.StockOutOfStock
-		if p.Available && opt.Available {
-			stock = commerce.StockInStock
+		if stock, ok := availability(p.Available, opt.Available); ok {
+			o.Stock = commerce.Known(status, stock, evID)
 		}
-		o.Stock = commerce.Known(status, stock, evID)
 		out = append(out, o)
 	}
 	return out
+}
+
+// availability needs both flags to confirm stock, and one explicit false to
+// confirm its absence. Anything else is unknown.
+func availability(product, option *bool) (commerce.StockState, bool) {
+	switch {
+	case product != nil && !*product, option != nil && !*option:
+		return commerce.StockOutOfStock, true
+	case product != nil && option != nil:
+		return commerce.StockInStock, true
+	}
+	return "", false
 }
 
 func priceField(ps []pricing, status commerce.Status, evID string) commerce.Field[commerce.Money] {

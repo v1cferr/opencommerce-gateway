@@ -2,7 +2,11 @@ package federation
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"net"
+	"net/url"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -229,5 +233,64 @@ func TestCallerCancellation(t *testing.T) {
 	res, err := router(t, fast("solo"), p).Search(ctx, provider.SearchQuery{Text: "x"})
 	if err != nil || report(t, res, "solo").Outcome != OutcomeError || !res.Partial {
 		t.Fatalf("res=%+v err=%v", res, err)
+	}
+}
+
+// A trial call that proves nothing must not keep the circuit open forever.
+func TestInconclusiveTrialIsReleased(t *testing.T) {
+	for name, trial := range map[string]error{"rate limited": provider.ErrRateLimited, "cancelled": context.Canceled} {
+		t.Run(name, func(t *testing.T) {
+			now, answer := t0, provider.ErrUnavailable
+			p := &fake{id: "flaky", fn: func(context.Context, provider.SearchQuery) ([]commerce.Offer, error) { return nil, answer }}
+			r := router(t, append(fast("flaky"), withClock(func() time.Time { return now })), p)
+			search := func() Outcome {
+				res, _ := r.Search(context.Background(), provider.SearchQuery{Text: "tv"})
+				return report(t, res, "flaky").Outcome
+			}
+			search()
+			search() // the circuit opens
+			now, answer = now.Add(2*time.Minute), trial
+			search()
+			answer = nil
+			if got := search(); got != OutcomeOK {
+				t.Fatalf("outcome after an inconclusive trial = %s, want ok", got)
+			}
+		})
+	}
+	t.Run("refused by the local limiter", func(t *testing.T) {
+		now := t0
+		p := &fake{id: "flaky", fn: fails(provider.ErrUnavailable)}
+		pol := Policy{Timeout: time.Second, RatePerSecond: 0.0001, Burst: 1, FailureThreshold: 1, Cooldown: time.Minute}
+		r := router(t, []Option{WithPolicy("flaky", pol), withClock(func() time.Time { return now })}, p)
+		want := []Outcome{OutcomeError, OutcomeRateLimited, OutcomeRateLimited}
+		for i, w := range want {
+			res, _ := r.Search(context.Background(), provider.SearchQuery{Text: "tv"})
+			if got := report(t, res, "flaky").Outcome; got != w {
+				t.Fatalf("call %d: outcome %s, want %s", i, got, w)
+			}
+			now = now.Add(2 * time.Minute)
+		}
+	})
+}
+
+// The search text is never logged, and clients never see internal details.
+func TestProviderErrorsLeakNothing(t *testing.T) {
+	cause := &url.Error{Op: "Get", URL: "https://api.example/products?search=teste+sigiloso", Err: &net.DNSError{Err: "no such host", Name: "api.example", Server: "10.1.2.3:53"}}
+	var logs strings.Builder
+	reg := provider.NewRegistry()
+	if err := reg.Register(&fake{id: "down", fn: fails(errors.Join(provider.ErrUnavailable, cause))}); err != nil {
+		t.Fatal(err)
+	}
+	r := NewRouter(reg, br, slog.New(slog.NewTextHandler(&logs, nil)), fast("down")...)
+	res, _ := r.Search(context.Background(), provider.SearchQuery{Text: "teste sigiloso"})
+	if msg := report(t, res, "down").Error; msg == "" || strings.Contains(msg, "10.1.2.3") || strings.Contains(msg, "sigiloso") {
+		t.Errorf("client sees %q", msg)
+	}
+	if got := logs.String(); strings.Contains(got, "sigiloso") || !strings.Contains(got, "10.1.2.3") {
+		t.Errorf("the log must keep the cause without the query: %s", got)
+	}
+	echo := &url.Error{Op: "Get", URL: "https://api.example/", Err: errors.New(`failed to parse Location header "http://[x?search=teste+sigiloso"`)}
+	if got := withoutURL(echo).Error(); strings.Contains(got, "sigiloso") {
+		t.Errorf("an echoed query would be logged: %s", got)
 	}
 }
