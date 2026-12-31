@@ -818,6 +818,7 @@
           "outcome": {
             "enum": [
               "ok",
+              "partial",
               "timeout",
               "error",
               "rate_limited",

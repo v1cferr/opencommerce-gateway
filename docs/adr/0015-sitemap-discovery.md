@@ -22,13 +22,18 @@ the list of pages that a store publishes for robots to read.
   answer.
 - **The list of pages is kept on disk** (`OCG_DISCOVERY_DIR`), refreshed once a
   day, one file a second. A list that cannot be refreshed is used for up to 7
-  days. A broken file is skipped, with a warning.
+  days. A file that is broken or closed to robots is skipped, with a warning.
+  While the old list is good, one with a missing file does not replace it.
 - **The address picks the candidates, the page decides.** A search compares the
   query with the words of each address, and reads at most 4 pages per store
   through the same verifier as `verify_offer`. Nothing is recommended from an
   address alone.
 - **The rules of ADR 0009 apply to every file and page.** A store that starts
   to refuse robots loses its list at once.
+- **An answer 429 pauses the store for 10 minutes**, for searches and for the
+  list.
+- **A search gives what it could read.** When some pages fail or time runs
+  out, the source answers `partial` with the offers it has.
 - **Off by default.** The operator chooses the stores and is the one who reads
   their terms: robots.txt is checked by the gateway, terms are not.
 

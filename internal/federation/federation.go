@@ -26,6 +26,7 @@ type Outcome string
 
 const (
 	OutcomeOK          Outcome = "ok"
+	OutcomePartial     Outcome = "partial" // offers, but not all
 	OutcomeTimeout     Outcome = "timeout"
 	OutcomeError       Outcome = "error"
 	OutcomeRateLimited Outcome = "rate_limited"
@@ -219,7 +220,12 @@ func (r *Router) call(ctx context.Context, g *guarded, q provider.SearchQuery) (
 		res = out{err: cctx.Err()}
 	}
 
+	outcome := OutcomeOK
 	switch {
+	case errors.Is(res.err, provider.ErrPartial):
+		g.breaker.success()
+		outcome, rep.Error = OutcomePartial, "part of the answer is missing"
+		r.logger.WarnContext(ctx, "provider answered in part", "provider", id, "error", withoutURL(res.err))
 	case res.err == nil, errors.Is(res.err, provider.ErrNotFound):
 		// Not found is an answer: zero offers, provider healthy.
 		g.breaker.success()
@@ -251,6 +257,6 @@ func (r *Router) call(ctx context.Context, g *guarded, q provider.SearchQuery) (
 		}
 		offers = append(offers, o)
 	}
-	rep.Outcome, rep.Offers = OutcomeOK, len(offers)
+	rep.Outcome, rep.Offers = outcome, len(offers)
 	return offers, rep
 }

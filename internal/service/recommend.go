@@ -115,6 +115,9 @@ type RecommendOutput struct {
 	// worth checking, so they are not listed.
 	Unavailable   int `json:"unavailable"`
 	OtherProducts int `json:"other_products"`
+
+	// seen has every offer that was looked at, listed or not.
+	seen map[string]bool
 }
 
 // RecommendProducts searches every configured provider and recommends the
@@ -145,7 +148,7 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 	out := RecommendOutput{
 		Notice: Notice, Method: RecommendMethod, PriceBasis: basis, Alternatives: []Choice{}, ToCheck: []ToCheck{},
 		Sources: res.Sources, Partial: res.Partial, Rejected: res.Rejected,
-		Caveats: []string{CaveatPriceOnly, CaveatNoShipping},
+		Caveats: []string{CaveatPriceOnly, CaveatNoShipping}, seen: map[string]bool{},
 	}
 	var budget *commerce.Money
 	if basis == BasisDelivered {
@@ -180,6 +183,7 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 	var order []string
 	undelivered := false
 	for _, o := range res.Offers {
+		out.seen[o.ID] = true
 		match := relevanceMatch
 		// An offer that states a GTIN passed the constraint on it.
 		if byTitle || !strings.HasPrefix(o.VariantID, "gtin:") {
@@ -404,7 +408,7 @@ func lowestStated(o commerce.Offer) (commerce.Money, bool) {
 
 func allFailed(rs []federation.SourceReport) bool {
 	for _, r := range rs {
-		if r.Outcome == federation.OutcomeOK {
+		if r.Outcome == federation.OutcomeOK || r.Outcome == federation.OutcomePartial {
 			return false
 		}
 	}

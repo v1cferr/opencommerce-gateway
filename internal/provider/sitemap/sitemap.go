@@ -47,6 +47,10 @@ const (
 	// pageTTL lets searches that follow each other share a page read.
 	pageTTL    = 10 * time.Minute
 	defaultGap = time.Second
+	// pauseTime follows an answer 429.
+	pauseTime = 10 * time.Minute
+	// maxFailed files that the store fails to serve end a refresh.
+	maxFailed = 5
 )
 
 // Fit is how well an address fits a query.
@@ -73,7 +77,9 @@ type Config struct {
 	// Files fetches sitemaps, which are larger than pages.
 	Files jsonld.Fetcher
 	// Fits compares a query with the words of an address.
-	Fits   func(query, title string) Fit
+	Fits func(query, title string) Fit
+	// Terms drops from a query what no address has, such as a price limit.
+	Terms  func(query string) string
 	Now    func() time.Time
 	Gap    time.Duration // between two requests; 0 is one second
 	Logger *slog.Logger
@@ -83,9 +89,12 @@ type Config struct {
 type Store struct {
 	cfg Config
 
-	mu    sync.Mutex // one search or refresh at a time asks the store
-	next  time.Time  // when the store may be asked again
-	cache map[string]cached
+	turn chan struct{} // held by who asks the store for a page
+
+	mu     sync.Mutex
+	next   time.Time // when the store may be asked again
+	paused time.Time // the store said it is asked too much
+	cache  map[string]cached
 }
 
 type cached struct {
@@ -115,7 +124,7 @@ func New(cfg Config) (*Store, error) {
 	if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
 		return nil, fmt.Errorf("sitemap: %w", err)
 	}
-	return &Store{cfg: cfg, cache: map[string]cached{}}, nil
+	return &Store{cfg: cfg, turn: make(chan struct{}, 1), cache: map[string]cached{}}, nil
 }
 
 // ProviderID is the provider ID of a store.
@@ -132,19 +141,43 @@ func (s *Store) Info() provider.Info {
 	}
 }
 
-// wait keeps the gap between two requests to the store. s.mu is held.
+// wait keeps the gap between two requests to the store. Running out of time
+// here is this gateway's doing, not the store's.
 func (s *Store) wait(ctx context.Context) error {
-	if d := time.Until(s.next); s.cfg.Gap > 0 && d > 0 {
-		t := time.NewTimer(d)
-		defer t.Stop()
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-t.C:
+	s.mu.Lock()
+	if s.cfg.Now().Before(s.paused) {
+		s.mu.Unlock()
+		return fmt.Errorf("%w: %s asked for a pause", provider.ErrRateLimited, s.cfg.Host)
+	}
+	start := time.Now()
+	if s.cfg.Gap > 0 && s.next.After(start) {
+		start = s.next
+	}
+	if d, ok := ctx.Deadline(); ok && start.After(d) {
+		s.mu.Unlock()
+		return fmt.Errorf("%w: no turn at %s in time", provider.ErrRateLimited, s.cfg.Host)
+	}
+	s.next = start.Add(s.cfg.Gap)
+	s.mu.Unlock()
+	t := time.NewTimer(time.Until(start))
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return ctx.Err()
+	}
+}
+
+// pause stops asking the store for a while when it refuses the pace.
+func (s *Store) pause(err error) {
+	if errors.Is(err, provider.ErrRateLimited) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if now := s.cfg.Now(); !now.Before(s.paused) {
+			s.paused = now.Add(pauseTime)
 		}
 	}
-	s.next = time.Now().Add(s.cfg.Gap)
-	return ctx.Err()
 }
 
 // --- the list ---
@@ -198,7 +231,7 @@ func (s *Store) Refresh(ctx context.Context) error {
 	}
 	defer func() { _ = tmp.Close(); _ = os.Remove(tmp.Name()) }()
 	w := bufio.NewWriter(tmp)
-	files, urls, err := s.crawl(ctx, w)
+	files, urls, missing, err := s.crawl(ctx, w)
 	if errors.Is(err, jsonld.ErrDisallowed) {
 		if rerr := os.Remove(s.index()); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
 			err = errors.Join(err, rerr)
@@ -206,6 +239,12 @@ func (s *Store) Refresh(ctx context.Context) error {
 	}
 	if err != nil {
 		return err
+	}
+	if missing != nil {
+		// A whole list from yesterday is better than a new one with a hole.
+		if age, err := s.age(); err == nil && age < maxAge {
+			return missing
+		}
 	}
 	if err := errors.Join(w.Flush(), tmp.Close()); err != nil {
 		return fmt.Errorf("sitemap: %w", err)
@@ -218,20 +257,22 @@ func (s *Store) Refresh(ctx context.Context) error {
 	return nil
 }
 
-// crawl writes the store's page addresses, one a line.
-func (s *Store) crawl(ctx context.Context, w io.Writer) (files, urls int, err error) {
+// crawl writes the store's page addresses, one a line. It ends with
+// ErrDisallowed only when the store refuses robots, not when it keeps them out
+// of some files. missing is the last failure to serve a file.
+func (s *Store) crawl(ctx context.Context, w io.Writer) (files, urls int, missing, err error) {
 	origin := &url.URL{Scheme: "https", Host: s.cfg.Host, Path: "/"}
 	if err := s.cfg.Pages.Allowed(ctx, origin); err != nil {
-		return 0, 0, err
+		return 0, 0, nil, err
 	}
 	queue, err := s.cfg.Pages.Sitemaps(ctx, origin)
 	if err != nil {
-		return 0, 0, err
+		return 0, 0, nil, err
 	}
 	if len(queue) == 0 {
 		queue = []string{origin.String() + "sitemap.xml"}
 	}
-	seen := map[string]bool{}
+	seen, refused, failed := map[string]bool{}, false, 0
 	for len(queue) > 0 {
 		if files == maxFiles || urls >= maxURLs {
 			s.cfg.Logger.WarnContext(ctx, "store has more pages than are read", "store", s.cfg.Host, "files_left", len(queue))
@@ -244,11 +285,22 @@ func (s *Store) crawl(ctx context.Context, w io.Writer) (files, urls int, err er
 		}
 		seen[next] = true
 		body, err := s.file(ctx, next)
-		if errors.Is(err, provider.ErrNotFound) {
+		switch {
+		case err == nil:
+		case ctx.Err() != nil, errors.Is(err, provider.ErrRateLimited):
+			return files, urls, nil, err
+		case errors.Is(err, provider.ErrNotFound):
 			continue // an index may list files that are gone
-		}
-		if err != nil {
-			return files, urls, err
+		default:
+			s.cfg.Logger.WarnContext(ctx, "store file not read", "store", s.cfg.Host, "file", next, "error", err)
+			refused = refused || errors.Is(err, jsonld.ErrDisallowed)
+			if errors.Is(err, provider.ErrUnavailable) {
+				missing = err
+				if failed++; failed == maxFailed {
+					return files, urls, nil, err
+				}
+			}
+			continue
 		}
 		files++
 		more, pages, err := parse(body)
@@ -263,16 +315,21 @@ func (s *Store) crawl(ctx context.Context, w io.Writer) (files, urls int, err er
 		for _, p := range pages {
 			if p, ok := s.own(p); ok && urls < maxURLs {
 				if _, err := io.WriteString(w, p+"\n"); err != nil {
-					return files, urls, fmt.Errorf("sitemap: %w", err)
+					return files, urls, nil, fmt.Errorf("sitemap: %w", err)
 				}
 				urls++
 			}
 		}
 	}
-	if urls == 0 {
-		return files, 0, fmt.Errorf("%w: no pages in the sitemap of %s", provider.ErrUnavailable, s.cfg.Host)
+	switch {
+	case urls > 0:
+		return files, urls, missing, nil
+	case missing != nil:
+		return files, 0, nil, missing
+	case refused:
+		return files, 0, nil, jsonld.ErrDisallowed
 	}
-	return files, urls, nil
+	return files, 0, nil, fmt.Errorf("%w: no pages in the sitemap of %s", provider.ErrUnavailable, s.cfg.Host)
 }
 
 func productFile(u string) int {
@@ -284,8 +341,8 @@ func productFile(u string) int {
 
 // own returns the https address of a page of this store.
 func (s *Store) own(raw string) (string, bool) {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.User != nil || u.Scheme != "https" && u.Scheme != "http" || strings.ContainsAny(raw, "\r\n") {
+	u, err := url.Parse(strings.TrimSpace(raw)) // refuses line breaks inside
+	if err != nil || u.User != nil || u.Scheme != "https" && u.Scheme != "http" {
 		return "", false
 	}
 	bare := func(h string) string { return strings.TrimPrefix(strings.ToLower(h), "www.") }
@@ -304,10 +361,7 @@ func (s *Store) file(ctx context.Context, raw string) ([]byte, error) {
 	if err := s.cfg.Pages.Allowed(ctx, u); err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
-	err = s.wait(ctx)
-	s.mu.Unlock()
-	if err != nil {
+	if err := s.wait(ctx); err != nil {
 		return nil, err
 	}
 	resp, err := s.cfg.Files.Get(ctx, raw, s.cfg.Pages.Allowed)
@@ -319,6 +373,7 @@ func (s *Store) file(ctx context.Context, raw string) ([]byte, error) {
 	case http.StatusNotFound, http.StatusGone:
 		return nil, provider.ErrNotFound
 	case http.StatusTooManyRequests:
+		s.pause(provider.ErrRateLimited)
 		return nil, provider.ErrRateLimited
 	case http.StatusUnauthorized, http.StatusForbidden:
 		return nil, jsonld.ErrDisallowed
@@ -395,66 +450,90 @@ type candidate struct {
 	fit    Fit
 }
 
-// Search reads the pages whose addresses fit q best. A page that fails is left
-// out, and it is an error only when no page could be read.
-func (s *Store) Search(ctx context.Context, q provider.SearchQuery) ([]commerce.Offer, error) {
+// Search reads the pages whose addresses fit q best. When some of them could
+// not be read, the others come with ErrPartial.
+func (s *Store) Search(parent context.Context, q provider.SearchQuery) ([]commerce.Offer, error) {
 	age, err := s.age()
 	if err != nil || age > maxAge {
 		return nil, fmt.Errorf("%w: the list of %s is not ready", provider.ErrUnavailable, s.cfg.Host)
+	}
+	// Nobody listens after the deadline: answer with what there is before it.
+	ctx := parent
+	if d, ok := parent.Deadline(); ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithDeadline(parent, d.Add(-time.Until(d)/10))
+		defer cancel()
 	}
 	found, err := s.candidates(ctx, q)
 	if err != nil {
 		return nil, err
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	var out []commerce.Offer
 	var failed error
 	for _, c := range found {
 		o, err := s.page(ctx, c.url, q.CEP)
-		switch {
-		case err == nil:
+		if err == nil {
 			out = append(out, o)
-		case ctx.Err() != nil:
-			return out, ctxErr(out, ctx)
-		case errors.Is(err, provider.ErrNotFound):
-		default:
-			s.cfg.Logger.WarnContext(ctx, "store page not read", "store", s.cfg.Host, "error", err)
-			failed = err
+			continue
+		}
+		if errors.Is(err, provider.ErrNotFound) {
+			continue
+		}
+		s.cfg.Logger.WarnContext(ctx, "store page not read", "store", s.cfg.Host, "error", err)
+		failed = err
+		if ctx.Err() != nil || errors.Is(err, provider.ErrRateLimited) {
+			break
 		}
 	}
-	if len(out) == 0 && failed != nil {
-		return nil, failed
+	switch {
+	case parent.Err() != nil:
+		return nil, parent.Err()
+	case failed != nil && len(out) > 0:
+		return out, fmt.Errorf("%w: %w", provider.ErrPartial, failed)
 	}
-	return out, nil
+	return out, failed
 }
 
-// ctxErr reports the end of ctx only when there is nothing to show for it.
-func ctxErr(out []commerce.Offer, ctx context.Context) error {
-	if len(out) > 0 {
-		return nil
-	}
-	return ctx.Err()
-}
-
-// page reads one page, or repeats what it said a moment ago. s.mu is held.
-func (s *Store) page(ctx context.Context, raw string, cep commerce.CEP) (commerce.Offer, error) {
-	now, key := s.cfg.Now(), raw+" "+string(cep)
-	if c, ok := s.cache[key]; ok && now.Before(c.until) {
-		return c.offer, c.err
-	}
+func (s *Store) cached(key string) (cached, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.cfg.Now()
 	for k, c := range s.cache {
 		if !now.Before(c.until) {
 			delete(s.cache, k)
 		}
 	}
+	c, ok := s.cache[key]
+	return c, ok
+}
+
+// page reads one page, or repeats what it said a moment ago. The store gets
+// one request for a page at a time.
+func (s *Store) page(ctx context.Context, raw string, cep commerce.CEP) (commerce.Offer, error) {
+	key := raw + " " + string(cep)
+	if c, ok := s.cached(key); ok {
+		return c.offer, c.err
+	}
+	select {
+	case s.turn <- struct{}{}:
+		defer func() { <-s.turn }()
+	case <-ctx.Done():
+		return commerce.Offer{}, fmt.Errorf("%w: no turn at %s in time", provider.ErrRateLimited, s.cfg.Host)
+	}
+	if c, ok := s.cached(key); ok { // read while this one waited
+		return c.offer, c.err
+	}
 	if err := s.wait(ctx); err != nil {
 		return commerce.Offer{}, err
 	}
 	o, err := s.cfg.Pages.LookupOffer(ctx, provider.OfferRef{URL: raw, CEP: cep})
-	if ctx.Err() == nil {
-		s.cache[key] = cached{o, err, now.Add(pageTTL)}
+	if ctx.Err() != nil && err != nil {
+		return commerce.Offer{}, ctx.Err()
 	}
+	s.pause(err)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cache[key] = cached{o, err, s.cfg.Now().Add(pageTTL)}
 	return o, err
 }
 
@@ -465,7 +544,11 @@ func (s *Store) candidates(ctx context.Context, q provider.SearchQuery) ([]candi
 		return nil, fmt.Errorf("%w: %w", provider.ErrUnavailable, err)
 	}
 	defer func() { _ = f.Close() }()
-	must := keywords(q.Text)
+	text := q.Text
+	if s.cfg.Terms != nil {
+		text = s.cfg.Terms(text)
+	}
+	must := keywords(text)
 	var best []candidate
 	lines := bufio.NewScanner(f)
 	lines.Buffer(nil, 1<<20)
@@ -486,6 +569,16 @@ func (s *Store) candidates(ctx context.Context, q provider.SearchQuery) ([]candi
 	if err := lines.Err(); err != nil {
 		return nil, fmt.Errorf("sitemap: %w", err)
 	}
+	ownHost := func(a, b string) int { // the address the store was named by comes first
+		is := func(u string) bool { return strings.HasPrefix(u, "https://"+s.cfg.Host+"/") }
+		switch {
+		case is(a) == is(b):
+			return 0
+		case is(a):
+			return -1
+		}
+		return 1
+	}
 	slices.SortStableFunc(best, func(a, b candidate) int {
 		if a.number != b.number {
 			if a.number {
@@ -493,7 +586,15 @@ func (s *Store) candidates(ctx context.Context, q provider.SearchQuery) ([]candi
 			}
 			return 1
 		}
-		return cmp.Or(cmp.Compare(b.fit, a.fit), cmp.Compare(len(a.url), len(b.url)), strings.Compare(a.url, b.url))
+		return cmp.Or(cmp.Compare(b.fit, a.fit), ownHost(a.url, b.url), cmp.Compare(len(a.url), len(b.url)), strings.Compare(a.url, b.url))
+	})
+	// Stores list a page in several files, with and without "www.".
+	seen := map[string]bool{}
+	best = slices.DeleteFunc(best, func(c candidate) bool {
+		page := strings.TrimPrefix(strings.TrimPrefix(c.url, "https://"), "www.")
+		was := seen[page]
+		seen[page] = true
+		return was
 	})
 	return best[:min(len(best), maxPages)], nil
 }

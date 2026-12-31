@@ -138,6 +138,8 @@ var (
 	ErrNotFound    = errors.New("provider: not found")
 	ErrRateLimited = errors.New("provider: rate limited")
 	ErrUnavailable = errors.New("provider: temporarily unavailable")
+	// ErrPartial comes with offers: they are right, and some are missing.
+	ErrPartial = errors.New("provider: part of the answer is missing")
 )
 
 // Capabilities lists what p implements.
