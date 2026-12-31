@@ -33,6 +33,11 @@ user's hard constraints without promoting weak data.
   constraint. Unknown, inferred or stale data gives `unverified`, never
   `match`. `reject` needs verified data that violates a constraint, and
   rejected offers are counted, not shown.
+- **Only current values conflict.** `conflicting` is read as current, so
+  inferred or stale values that disagree leave the field `unknown`.
+- **A page's values are not mixed across sellers.** When one page lists
+  several sellers, the offer names none of them and states a price or stock
+  only if every seller states it.
 
 ## Alternatives considered
 
