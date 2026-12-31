@@ -32,7 +32,10 @@ type Scheduler struct {
 	// CheckTimeout bounds one check.
 	CheckTimeout time.Duration
 
-	lastHit map[string]time.Time
+	// free is when each source may be asked again, due when each postponed
+	// watch should have run.
+	free map[string]time.Time
+	due  map[int64]time.Time
 }
 
 // Defaults for a gateway process.
@@ -67,7 +70,7 @@ type Stats struct {
 }
 
 // Tick checks due watches one by one, up to Batch, not counting those put
-// off because their host was just visited. Each is claimed right
+// off because their source needs a pause. Each is claimed right
 // before its check, so a slow batch cannot outlive a lease. What goes wrong
 // with one watch does not stop the others.
 func (s *Scheduler) Tick(ctx context.Context) (Stats, error) {
@@ -79,11 +82,11 @@ func (s *Scheduler) Tick(ctx context.Context) (Stats, error) {
 	if batch <= 0 {
 		batch = DefaultBatch
 	}
-	if s.lastHit == nil {
-		s.lastHit = map[string]time.Time{}
+	if s.free == nil {
+		s.free, s.due = map[string]time.Time{}, map[int64]time.Time{}
 	}
 	var errs []error
-	for spaced := 0; st.Checked+st.Deferred-spaced+len(errs) < batch; {
+	for busy := 0; st.Checked+busy+len(errs) < batch; {
 		if err := ctx.Err(); err != nil {
 			return st, err
 		}
@@ -95,11 +98,12 @@ func (s *Scheduler) Tick(ctx context.Context) (Stats, error) {
 		if len(due) == 0 {
 			break
 		}
-		if wait := s.hostWait(due[0], now); wait > 0 {
-			spaced++
-			err = s.postpone(ctx, due[0], now.Add(wait), &st)
+		if free := s.free[sourceOf(due[0])]; free.After(now) {
+			err = s.postpone(ctx, due[0], free, &st)
 		} else {
+			deferred := st.Deferred
 			err = s.step(ctx, due[0], now, &st)
+			busy += st.Deferred - deferred
 		}
 		switch {
 		case ctx.Err() != nil:
@@ -113,21 +117,21 @@ func (s *Scheduler) Tick(ctx context.Context) (Stats, error) {
 	return st, errors.Join(errs...)
 }
 
-// hostWait is how long w must wait for its host, which it marks as visited
-// when that is zero.
-func (s *Scheduler) hostWait(w Watch, now time.Time) time.Duration {
-	host := pageHost(w)
-	if host == "" || s.HostGap <= 0 {
-		return 0
+// sourceOf names what a check of w asks: a page's host, or the providers that
+// all queries share.
+func sourceOf(w Watch) string {
+	if w.Kind == KindQuery {
+		return "providers"
 	}
-	if last, ok := s.lastHit[host]; ok && now.Sub(last) < s.HostGap {
-		return last.Add(s.HostGap).Sub(now)
-	}
-	s.lastHit[host] = now
-	return 0
+	return "host " + pageHost(w)
 }
 
+// postpone puts w off without a failure. Its original due time is kept for
+// MaxLag; forgetting it in a restart only understates that.
 func (s *Scheduler) postpone(ctx context.Context, w Watch, until time.Time, st *Stats) error {
+	if _, ok := s.due[w.ID]; !ok {
+		s.due[w.ID] = w.NextRunAt
+	}
 	st.Deferred++
 	w.NextRunAt = until
 	return s.Store.Complete(ctx, w, nil)
@@ -135,7 +139,9 @@ func (s *Scheduler) postpone(ctx context.Context, w Watch, until time.Time, st *
 
 // step runs one claimed watch, or defers it when its source is busy.
 func (s *Scheduler) step(ctx context.Context, w Watch, now time.Time, st *Stats) error {
-	st.MaxLag = max(st.MaxLag, now.Sub(w.NextRunAt))
+	if w.Kind == KindPage && s.HostGap > 0 {
+		s.free[sourceOf(w)] = now.Add(s.HostGap)
+	}
 	timeout := s.CheckTimeout
 	if timeout <= 0 {
 		timeout = DefaultCheckTimeout
@@ -147,8 +153,16 @@ func (s *Scheduler) step(ctx context.Context, w Watch, now time.Time, st *Stats)
 		return ctx.Err() // shutting down is not a failure of the watch
 	}
 	if errors.Is(err, ErrBusy) {
+		// The other watches of this source would be refused as well.
+		s.free[sourceOf(w)] = now.Add(BusyDelay)
 		return s.postpone(ctx, w, now.Add(BusyDelay), st)
 	}
+	due, ok := s.due[w.ID]
+	if !ok {
+		due = w.NextRunAt
+	}
+	delete(s.due, w.ID)
+	st.MaxLag = max(st.MaxLag, now.Sub(due))
 	st.Checked++
 	if err != nil {
 		st.Failed++

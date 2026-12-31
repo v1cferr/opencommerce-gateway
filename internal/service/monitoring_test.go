@@ -281,9 +281,18 @@ func TestSamePage(t *testing.T) {
 		"https://loja.example/produto":                              true,
 		"https://loja.example/produto?id=2&utm_source=a":            false,
 		"https://loja.example/outro?id=1":                           false,
+		"https://loja.example/":                                     false,
+		"https://loja.example/Produto/fone-bluetooth?id=1":          true,
+		"https://loja.example/produtos":                             false,
 	} {
 		if got := samePage(page, raw); got != want {
 			t.Errorf("%s: %v, want %v", raw, got, want)
 		}
+	}
+	if !samePage("https://loja.example/p/1?srsltid=a", "https://loja.example/p/1?srsltid=b") {
+		t.Error("a tracking parameter counts as another page")
+	}
+	if samePage("https://loja.example/", "https://loja.example/p/1") {
+		t.Error("the home page leads to a product")
 	}
 }

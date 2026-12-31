@@ -42,7 +42,8 @@ old. The roadmap names Temporal as an option once it is justified.
   - failures back off exponentially, up to 24 h;
   - two page checks on the same host are at least 30 s apart;
   - a query watch that meets a provider's rate limit, or its pause after
-    failures, waits a minute, which is not a failure;
+    failures, waits a minute with the other query watches, which is not a
+    failure;
   - due watches run in the order of their last check, so a crowded host
     starves neither its own watches nor other hosts;
   - active watches are capped (`OCG_MAX_WATCHES`, default 100).

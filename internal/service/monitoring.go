@@ -355,23 +355,28 @@ func (s *Service) CheckWatch(ctx context.Context, w monitor.Watch) (monitor.Resu
 	return monitor.Result{}, fmt.Errorf("unknown watch kind %q", w.Kind)
 }
 
-// samePage reports whether two addresses show the same page: one path, and
-// no query parameter with another value, as in ?id=1 and ?id=2. Parameters
-// that only track visits do not count.
-func samePage(a, b string) bool {
-	if resolve.CanonicalURL(a) != resolve.CanonicalURL(b) {
+// samePage reports whether a page still shows what it did at its watched
+// address: the same path, maybe with a name added to it, and no query
+// parameter with another value, as in ?id=1 and ?id=2. Case does not count,
+// nor do parameters that only track visits.
+func samePage(watched, now string) bool {
+	a, b := strings.ToLower(resolve.CanonicalURL(watched)), strings.ToLower(resolve.CanonicalURL(now))
+	x, errA := url.Parse(watched)
+	y, errB := url.Parse(now)
+	if errA != nil || errB != nil {
 		return false
 	}
-	x, errA := url.Parse(a)
-	y, errB := url.Parse(b)
-	if errA != nil || errB != nil {
+	named := strings.Trim(x.Path, "/") != "" && strings.HasPrefix(b, a+"/")
+	if a != b && !named {
 		return false
 	}
 	other := y.Query()
 	for k, v := range x.Query() {
-		if w, ok := other[k]; ok && !slices.Equal(v, w) && !strings.HasPrefix(k, "utm_") && k != "gclid" && k != "fbclid" {
+		if w, ok := other[k]; ok && !slices.Equal(v, w) && !strings.HasPrefix(k, "utm_") && !slices.Contains(tracking, k) {
 			return false
 		}
 	}
 	return true
 }
+
+var tracking = []string{"gclid", "fbclid", "srsltid", "msclkid", "gad_source"}

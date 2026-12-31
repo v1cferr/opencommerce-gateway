@@ -339,6 +339,9 @@ func TestRateLimitIsNotAFailure(t *testing.T) {
 	if err != nil || stats.Deferred != 2 || stats.Checked != 0 || stats.Failed != 0 {
 		t.Fatalf("%+v %v", stats, err)
 	}
+	if src.calls != 1 {
+		t.Errorf("a busy source was asked %d times in one tick", src.calls)
+	}
 	ws, _ := st.ListWatches(context.Background())
 	for _, w := range ws {
 		if w.Failures != 0 || w.LastError != "" || !w.NextRunAt.Equal(t0.Add(BusyDelay)) {
@@ -514,5 +517,54 @@ func TestWatchLimit(t *testing.T) {
 	wg.Wait()
 	if ws, _ := st.ListWatches(context.Background()); len(ws) != 2 {
 		t.Errorf("%d watches, limit 2", len(ws))
+	}
+}
+
+// Queries that a provider keeps refusing do not hold up pages.
+func TestBusyQueriesDoNotStarvePages(t *testing.T) {
+	st := NewMemoryStore()
+	clock := t0
+	var queries, pages int
+	s := &Scheduler{Store: st, HostGap: 30 * time.Second, Now: func() time.Time { return clock },
+		Check: func(_ context.Context, w Watch) (Result, error) {
+			if w.Kind == KindQuery {
+				queries++
+				return Result{}, ErrBusy
+			}
+			pages++
+			return Result{}, nil
+		}}
+	for i := range 25 {
+		newWatch(t, st, KindQuery, fmt.Sprint(i), t0)
+	}
+	newWatch(t, st, KindPage, "https://loja.example/p/1", t0)
+	for ; clock.Before(t0.Add(5 * time.Hour)); clock = clock.Add(30 * time.Second) {
+		if _, err := s.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if pages < 4 || queries > 5*60 {
+		t.Errorf("in 5h: %d page checks, want about 5; %d refused queries, want at most one a minute", pages, queries)
+	}
+}
+
+// Putting a watch off again and again does not hide how late it runs.
+func TestLagCountsFromTheFirstDueTime(t *testing.T) {
+	st, src := NewMemoryStore(), &source{price: 199900, at: t0}
+	clock := t0
+	s := &Scheduler{Store: st, HostGap: 30 * time.Second, Check: src.check, Now: func() time.Time { return clock }}
+	for i := range 10 {
+		newWatch(t, st, KindPage, fmt.Sprintf("https://loja.example/p/%d", i), t0)
+	}
+	var worst time.Duration
+	for ; clock.Before(t0.Add(10 * time.Minute)); clock = clock.Add(30 * time.Second) {
+		stats, err := s.Tick(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		worst = max(worst, stats.MaxLag)
+	}
+	if worst != 9*30*time.Second {
+		t.Errorf("worst lag %s, want 4m30s", worst)
 	}
 }
