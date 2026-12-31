@@ -43,13 +43,15 @@ const (
 var (
 	several = regexp.MustCompile(`\b(\d+) ?(?:x|(?:un|und|unid|unidades?|latas?|caixas?|garrafas?|pacotes?|potes?|sach[eê]s?|frascos?)\.? (?:de|c/|com|x)) ?` + number + ` ?` + measures + `\b`)
 	single  = regexp.MustCompile(`(?:^|[^\d.,])` + number + ` ?` + measures + `\b`)
+	anySize = regexp.MustCompile(number + ` ?` + measures + `\b`)
 	pieces  = regexp.MustCompile(`\b(\d+) ?(?:un|und|unid|unidades?|ovos?|pe[cç]as?|pcs)\b`)
 	dozens  = regexp.MustCompile(`(?:\b(\d+|uma|meia) ?)?d[uú]zias?`)
 	// bundles hold a number of packs that the title may state in any way.
-	bundles = regexp.MustCompile(`\b(?:kit|combo|pack|fardo|leve ?(?:mais|\d+)|pague|gr[aá]tis|b[oô]nus|display)\b`)
+	bundles = regexp.MustCompile(`\b(?:kit|combo|pack|fardo|leve ?(?:mais|\d+)|pague|gr[aá]tis|b[oô]nus|display|duo|trio|dz)\b`)
 	// packed is a number of packs next to a measure, but not in a form that
 	// says what the measure is of: one pack or all of them.
-	packed = regexp.MustCompile(`(?:^|[^\d.,])(?:(\d+) ?(?:x|` + containers + `)\b|\b(?:x|c/|cxs?|` + containers + `)(?: ?(?:com|c/|de|x))? ?(\d+)\b|\bcom (\d+) ?\W*(?:#|$))`)
+	packed = regexp.MustCompile(`(?:^|[^\d.,])(?:(\d+) ?(?:x|` + containers + `)\b|\b(?:x|c/|cxs?|` + containers + `)(?: ?(?:com|c/|de|x))? ?(\d+)\b|\bcom (\d+) ?\W*(?:#|$))|^ *(\d+) +\pL|[(](\d+)[)]|\b(\d+)/ *#`)
+	added  = regexp.MustCompile(`# *\+`) // 1L+1L
 	// loose is a number after the measure, unless it is a percentage.
 	loose = regexp.MustCompile(`^\pL?(\d+)\pL*$`)
 	whole = regexp.MustCompile(`^(?:` + number + ` ?` + measures + `|(\d+) ?un|(?:(?:\d+|uma|meia) )?d[uú]zias?)$`)
@@ -82,7 +84,7 @@ func SizeOf(title string) (Amount, bool) {
 		a, ok := measure(m[1], m[2])
 		add(&measured, a, ok)
 	}
-	rest := single.ReplaceAllString(s, " # ")
+	rest := anySize.ReplaceAllString(s, " # ")
 	for _, m := range pieces.FindAllStringSubmatch(s, -1) {
 		n, err := strconv.ParseInt(m[1], 10, 32)
 		add(&counted, Amount{n, Piece}, err == nil && n > 0 && n <= maxAmount)
@@ -123,8 +125,11 @@ func SizeOf(title string) (Amount, bool) {
 // severalPacks says whether a title, with "#" for its measure, may be of more
 // than one pack. After the measure any whole number may be how many there are.
 func severalPacks(title string) bool {
+	if added.MatchString(title) {
+		return true
+	}
 	for _, m := range packed.FindAllStringSubmatch(title, -1) {
-		if m[1]+m[2]+m[3] != "1" {
+		if strings.Join(m[1:], "") != "1" {
 			return true
 		}
 	}

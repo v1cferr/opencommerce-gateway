@@ -329,6 +329,36 @@ func TestAboutReachesTheMark(t *testing.T) {
 	}
 }
 
+// Too many ways to fill one need: a minimum order that one kind of pack
+// reaches is still reached.
+func TestAMinimumOrderIsReachedWithOneKindOfPack(t *testing.T) {
+	r := Request{Needs: 1, Now: now, Terms: map[string]Terms{"a": {DeliveryFee: ref(0), ServiceFee: ref(0), MinimumOrder: ref(42000)}}}
+	for i, o := range [][2]int64{{201, 400}, {213, 417}, {227, 433}, {239, 451}, {251, 540}} {
+		x := opt(0, "a", fmt.Sprint(i), o[0], o[1])
+		x.Want.N = 20000
+		r.Options = append(r.Options, x)
+	}
+	res, err := Optimize(t.Context(), r)
+	if err != nil || !res.Limited || res.Best == nil || res.Best.Total.AmountMinor < 42000 {
+		t.Errorf("%s, limited %v, %v", text(res.Best), res.Limited, err)
+	}
+}
+
+// A large amount can be given up in the middle too.
+func TestCheapestStopsWhenNobodyWaits(t *testing.T) {
+	r := Request{Needs: 1, Now: now, Terms: free("a")}
+	for k := range 100 {
+		o := opt(0, "a", fmt.Sprint(k), int64(301+k), int64(400+k*k%97))
+		o.Want.N = MaxWant
+		r.Options = append(r.Options, o)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := Optimize(ctx, r); !errors.Is(err, context.Canceled) {
+		t.Error(err)
+	}
+}
+
 // When there are too many ways to try, it is said, and there is still a plan
 // that the markets would accept.
 func TestTooManyWays(t *testing.T) {
