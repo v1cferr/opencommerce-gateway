@@ -36,11 +36,11 @@ func TestMonitorStoreAcceptance(t *testing.T) {
 	t0 := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Hour)
 	target := fmt.Sprintf("itest:%d", time.Now().UnixNano())
 
-	w, err := s.CreateWatch(ctx, monitor.Watch{Kind: monitor.KindQuery, Target: target, TargetPrice: brlMoney(180000), BaseInterval: time.Hour, NextRunAt: t0})
+	w, err := s.CreateWatch(ctx, monitor.Watch{Kind: monitor.KindQuery, Target: target, TargetPrice: brlMoney(180000), BaseInterval: time.Hour, NextRunAt: t0}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, err := s.CreateWatch(ctx, monitor.Watch{Kind: monitor.KindQuery, Target: target, BaseInterval: time.Hour, NextRunAt: t0})
+	again, err := s.CreateWatch(ctx, monitor.Watch{Kind: monitor.KindQuery, Target: target, BaseInterval: time.Hour, NextRunAt: t0}, 0)
 	if err != nil || again.ID != w.ID || again.TargetPrice == nil {
 		t.Fatalf("watching twice made another watch: %+v %v", again, err)
 	}
@@ -113,7 +113,7 @@ func TestConcurrentClaims(t *testing.T) {
 	ctx := context.Background()
 	t0 := time.Now().UTC().Add(-time.Hour)
 	for i := range 40 {
-		if _, err := s.CreateWatch(ctx, monitor.Watch{Kind: monitor.KindPage, Target: fmt.Sprintf("itest:https://loja.example/p/%d", i), BaseInterval: time.Hour, NextRunAt: t0}); err != nil {
+		if _, err := s.CreateWatch(ctx, monitor.Watch{Kind: monitor.KindPage, Target: fmt.Sprintf("itest:https://loja.example/p/%d", i), BaseInterval: time.Hour, NextRunAt: t0}, 0); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -158,7 +158,7 @@ func TestMonitorStoreLeaseAndTarget(t *testing.T) {
 	t0 := time.Now().UTC().Truncate(time.Microsecond).Add(-time.Hour)
 	target := fmt.Sprintf("itest:%d", time.Now().UnixNano())
 	in := monitor.Watch{Kind: monitor.KindQuery, Target: target, TargetPrice: brlMoney(180000), BaseInterval: time.Hour, NextRunAt: t0}
-	w, err := s.CreateWatch(ctx, in)
+	w, err := s.CreateWatch(ctx, in, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,13 +192,13 @@ func TestMonitorStoreLeaseAndTarget(t *testing.T) {
 	// Watching again without a target, or with the same one, changes nothing.
 	for _, p := range []*commerce.Money{nil, brlMoney(180000)} {
 		in.TargetPrice = p
-		if got, err := s.CreateWatch(ctx, in); err != nil || got.ID != w.ID || got.TargetPrice.AmountMinor != 180000 || got.LeaseUntil == nil {
+		if got, err := s.CreateWatch(ctx, in, 0); err != nil || got.ID != w.ID || got.TargetPrice.AmountMinor != 180000 || got.LeaseUntil == nil {
 			t.Fatalf("%+v %v", got, err)
 		}
 	}
 	// A new target is judged from scratch: the check in progress is dropped.
 	in.TargetPrice, in.NextRunAt = brlMoney(175000), t0.Add(5*time.Minute)
-	got, err := s.CreateWatch(ctx, in)
+	got, err := s.CreateWatch(ctx, in, 0)
 	if err != nil || got.ID != w.ID || got.TargetPrice.AmountMinor != 175000 || got.Last.TargetMet || !got.NextRunAt.Equal(in.NextRunAt) {
 		t.Fatalf("%+v %v", got, err)
 	}
@@ -213,5 +213,75 @@ func TestMonitorStoreLeaseAndTarget(t *testing.T) {
 		if a.WatchID == w.ID {
 			t.Errorf("alert from a lost lease: %+v", a)
 		}
+	}
+}
+
+func TestWatchLimitHoldsUnderConcurrency(t *testing.T) {
+	s := monitorStore(t)
+	ctx := context.Background()
+	before, err := s.ListWatches(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	limit, prefix := len(before)+2, fmt.Sprintf("itest-limit:%d:", time.Now().UnixNano())
+	t.Cleanup(func() {
+		_, _ = s.pool.Exec(ctx, `DELETE FROM commerce.watches WHERE starts_with(target, $1)`, prefix)
+	})
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Go(func() {
+			w := monitor.Watch{Kind: monitor.KindQuery, Target: fmt.Sprint(prefix, i), BaseInterval: time.Hour, NextRunAt: time.Now()}
+			if _, err := s.CreateWatch(ctx, w, limit); err != nil && !errors.Is(err, monitor.ErrLimit) {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	after, err := s.ListWatches(ctx)
+	if err != nil || len(after) != limit {
+		t.Fatalf("%d active watches, limit %d: %v", len(after), limit, err)
+	}
+	// Watching one of them again is not a new watch.
+	last := after[len(after)-1]
+	if got, err := s.CreateWatch(ctx, last, limit); err != nil || got.ID != last.ID {
+		t.Errorf("existing watch at the limit: %+v %v", got, err)
+	}
+}
+
+func TestClaimTakesTheLongestUncheckedFirst(t *testing.T) {
+	s := monitorStore(t)
+	ctx := context.Background()
+	now := time.Now().UTC()
+	prefix := fmt.Sprintf("itest-order:%d:", now.UnixNano())
+	t.Cleanup(func() {
+		_, _ = s.pool.Exec(ctx, `DELETE FROM commerce.watches WHERE starts_with(target, $1)`, prefix)
+	})
+	// next_run_at says the opposite of last_run_at. Both are older than any
+	// other test's.
+	for i, lastRun := range []any{now.AddDate(-20, 0, 0), now.AddDate(-30, 0, 0), nil} {
+		w, err := s.CreateWatch(ctx, monitor.Watch{Kind: monitor.KindQuery, Target: fmt.Sprint(prefix, i), BaseInterval: time.Hour, NextRunAt: now.AddDate(-10, 0, i)}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.pool.Exec(ctx, `UPDATE commerce.watches SET last_run_at = $2 WHERE id = $1`, w.ID, lastRun); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := now.AddDate(-9, 0, 0)
+	for _, n := range []int{1, 3} { // which are taken, and in which order they come
+		var order []string
+		for len(order) < 3 {
+			got, err := s.Claim(ctx, at, time.Minute, n)
+			if err != nil || len(got) == 0 {
+				t.Fatalf("claimed %v, then %v %v", order, got, err)
+			}
+			for _, w := range got {
+				order = append(order, strings.TrimPrefix(w.Target, prefix))
+			}
+		}
+		if strings.Join(order, " ") != "2 1 0" {
+			t.Errorf("claimed %v by %d, want 2 1 0", order, n)
+		}
+		at = at.Add(time.Hour) // the leases expired
 	}
 }

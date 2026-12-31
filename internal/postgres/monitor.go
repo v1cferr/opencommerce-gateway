@@ -1,9 +1,11 @@
 package postgres
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -90,8 +92,23 @@ func minorPtr(m *commerce.Money) *int64 {
 // kind and target (watching twice is the same watch). A different target
 // price replaces the old one and ends the lease of a check in progress,
 // which was judging the old one.
-func (s *MonitorStore) CreateWatch(ctx context.Context, w monitor.Watch) (monitor.Watch, error) {
-	row := s.pool.QueryRow(ctx, `
+func (s *MonitorStore) CreateWatch(ctx context.Context, w monitor.Watch, limit int) (monitor.Watch, error) {
+	var got monitor.Watch
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		// One creation at a time, or two could both take the last place.
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, createWatchLock); err != nil {
+			return err
+		}
+		var active, same int
+		if err := tx.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE kind = $1 AND target = $2) FROM commerce.watches WHERE active`,
+			string(w.Kind), w.Target).Scan(&active, &same); err != nil {
+			return err
+		}
+		if same == 0 && limit > 0 && active >= limit {
+			return monitor.ErrLimit
+		}
+		var err error
+		got, err = scanWatch(tx.QueryRow(ctx, `
 INSERT INTO commerce.watches (kind, target, target_price_minor, base_interval, current_interval, next_run_at)
 VALUES ($1, $2, $3, $4, $4, $5)
 ON CONFLICT (kind, target) WHERE active DO UPDATE SET
@@ -99,16 +116,20 @@ ON CONFLICT (kind, target) WHERE active DO UPDATE SET
     next_run_at = EXCLUDED.next_run_at, lease_until = NULL
 WHERE EXCLUDED.target_price_minor IS NOT NULL
   AND watches.target_price_minor IS DISTINCT FROM EXCLUDED.target_price_minor
-RETURNING `+watchColumns, string(w.Kind), w.Target, minorPtr(w.TargetPrice), w.BaseInterval, w.NextRunAt)
-	got, err := scanWatch(row)
-	if errors.Is(err, pgx.ErrNoRows) {
-		got, err = scanWatch(s.pool.QueryRow(ctx, `SELECT `+watchColumns+` FROM commerce.watches WHERE kind = $1 AND target = $2 AND active`, string(w.Kind), w.Target))
-	}
+RETURNING `+watchColumns, string(w.Kind), w.Target, minorPtr(w.TargetPrice), w.BaseInterval, w.NextRunAt))
+		if errors.Is(err, pgx.ErrNoRows) {
+			got, err = scanWatch(tx.QueryRow(ctx, `SELECT `+watchColumns+` FROM commerce.watches WHERE kind = $1 AND target = $2 AND active`, string(w.Kind), w.Target))
+		}
+		return err
+	})
 	if err != nil {
 		return monitor.Watch{}, fmt.Errorf("postgres: create watch: %w", err)
 	}
 	return got, nil
 }
+
+// createWatchLock is an arbitrary key for the lock in CreateWatch.
+const createWatchLock = 7_305_512
 
 // ListWatches returns active watches, oldest first.
 func (s *MonitorStore) ListWatches(ctx context.Context) ([]monitor.Watch, error) {
@@ -126,13 +147,6 @@ func (s *MonitorStore) ListWatches(ctx context.Context) ([]monitor.Watch, error)
 		out = append(out, w)
 	}
 	return out, rows.Err()
-}
-
-// CountActiveWatches counts active watches.
-func (s *MonitorStore) CountActiveWatches(ctx context.Context) (int, error) {
-	var n int
-	err := s.pool.QueryRow(ctx, `SELECT count(*) FROM commerce.watches WHERE active`).Scan(&n)
-	return n, err
 }
 
 // DeactivateWatch stops a watch; its alerts stay.
@@ -156,7 +170,7 @@ UPDATE commerce.watches SET lease_until = $1::timestamptz + $2::interval
 WHERE id IN (
     SELECT id FROM commerce.watches
     WHERE active AND next_run_at <= $1 AND (lease_until IS NULL OR lease_until < $1)
-    ORDER BY next_run_at, id
+    ORDER BY last_run_at NULLS FIRST, id
     LIMIT $3
     FOR UPDATE SKIP LOCKED
 )
@@ -176,17 +190,18 @@ RETURNING `+watchColumns, now, lease, n)
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("postgres: claim watches: %w", err)
 	}
-	// RETURNING does not follow ORDER BY; due order matters for fairness.
-	sortWatches(out)
-	return out, nil
-}
-
-func sortWatches(ws []monitor.Watch) {
-	for i := 1; i < len(ws); i++ {
-		for j := i; j > 0 && (ws[j].NextRunAt.Before(ws[j-1].NextRunAt) || ws[j].NextRunAt.Equal(ws[j-1].NextRunAt) && ws[j].ID < ws[j-1].ID); j-- {
-			ws[j], ws[j-1] = ws[j-1], ws[j]
+	// RETURNING does not follow ORDER BY.
+	slices.SortFunc(out, func(a, b monitor.Watch) int {
+		var x, y time.Time // the zero time sorts first, as NULLS FIRST does
+		if a.LastRunAt != nil {
+			x = *a.LastRunAt
 		}
-	}
+		if b.LastRunAt != nil {
+			y = *b.LastRunAt
+		}
+		return cmp.Or(x.Compare(y), cmp.Compare(a.ID, b.ID))
+	})
+	return out, nil
 }
 
 // clip bounds a message without splitting a character, and drops what a

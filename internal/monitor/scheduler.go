@@ -66,7 +66,8 @@ type Stats struct {
 	MaxLag                            time.Duration
 }
 
-// Tick checks due watches one by one, up to Batch. Each is claimed right
+// Tick checks due watches one by one, up to Batch, not counting those put
+// off because their host was just visited. Each is claimed right
 // before its check, so a slow batch cannot outlive a lease. What goes wrong
 // with one watch does not stop the others.
 func (s *Scheduler) Tick(ctx context.Context) (Stats, error) {
@@ -82,7 +83,7 @@ func (s *Scheduler) Tick(ctx context.Context) (Stats, error) {
 		s.lastHit = map[string]time.Time{}
 	}
 	var errs []error
-	for range batch {
+	for spaced := 0; st.Checked+st.Deferred-spaced+len(errs) < batch; {
 		if err := ctx.Err(); err != nil {
 			return st, err
 		}
@@ -94,7 +95,12 @@ func (s *Scheduler) Tick(ctx context.Context) (Stats, error) {
 		if len(due) == 0 {
 			break
 		}
-		err = s.step(ctx, due[0], now, &st)
+		if wait := s.hostWait(due[0], now); wait > 0 {
+			spaced++
+			err = s.postpone(ctx, due[0], now.Add(wait), &st)
+		} else {
+			err = s.step(ctx, due[0], now, &st)
+		}
 		switch {
 		case ctx.Err() != nil:
 			return st, ctx.Err() // the lease expires; the watch is taken again
@@ -107,20 +113,29 @@ func (s *Scheduler) Tick(ctx context.Context) (Stats, error) {
 	return st, errors.Join(errs...)
 }
 
-// step runs one claimed watch, or defers it when its source needs a pause.
+// hostWait is how long w must wait for its host, which it marks as visited
+// when that is zero.
+func (s *Scheduler) hostWait(w Watch, now time.Time) time.Duration {
+	host := pageHost(w)
+	if host == "" || s.HostGap <= 0 {
+		return 0
+	}
+	if last, ok := s.lastHit[host]; ok && now.Sub(last) < s.HostGap {
+		return last.Add(s.HostGap).Sub(now)
+	}
+	s.lastHit[host] = now
+	return 0
+}
+
+func (s *Scheduler) postpone(ctx context.Context, w Watch, until time.Time, st *Stats) error {
+	st.Deferred++
+	w.NextRunAt = until
+	return s.Store.Complete(ctx, w, nil)
+}
+
+// step runs one claimed watch, or defers it when its source is busy.
 func (s *Scheduler) step(ctx context.Context, w Watch, now time.Time, st *Stats) error {
 	st.MaxLag = max(st.MaxLag, now.Sub(w.NextRunAt))
-	postpone := func(until time.Time) error {
-		w.NextRunAt = until
-		st.Deferred++
-		return s.Store.Complete(ctx, w, nil)
-	}
-	if host := pageHost(w); host != "" && s.HostGap > 0 {
-		if last, ok := s.lastHit[host]; ok && now.Sub(last) < s.HostGap {
-			return postpone(last.Add(s.HostGap))
-		}
-		s.lastHit[host] = now
-	}
 	timeout := s.CheckTimeout
 	if timeout <= 0 {
 		timeout = DefaultCheckTimeout
@@ -132,7 +147,7 @@ func (s *Scheduler) step(ctx context.Context, w Watch, now time.Time, st *Stats)
 		return ctx.Err() // shutting down is not a failure of the watch
 	}
 	if errors.Is(err, ErrBusy) {
-		return postpone(now.Add(BusyDelay))
+		return s.postpone(ctx, w, now.Add(BusyDelay), st)
 	}
 	st.Checked++
 	if err != nil {

@@ -112,9 +112,12 @@ func TestQueryWatchFollowsTheBestConfirmedPrice(t *testing.T) {
 		t.Errorf("a check with no sources: %v", err)
 	}
 	// Neither is our own rate limit: the watch only waits.
-	f.res.Sources = []federation.SourceReport{{ProviderID: "lomadee", Outcome: federation.OutcomeRateLimited}}
-	if _, err := s.CheckWatch(context.Background(), w.Watch); !errors.Is(err, monitor.ErrBusy) {
-		t.Errorf("rate limited: %v", err)
+	// Nor is the pause that other watches' failures caused.
+	for _, o := range []federation.Outcome{federation.OutcomeRateLimited, federation.OutcomeCircuitOpen} {
+		f.res.Sources = []federation.SourceReport{{ProviderID: "lomadee", Outcome: o}}
+		if _, err := s.CheckWatch(context.Background(), w.Watch); !errors.Is(err, monitor.ErrBusy) {
+			t.Errorf("%s: %v", o, err)
+		}
 	}
 }
 
@@ -268,5 +271,19 @@ func TestPageWatchNoticesAnotherProduct(t *testing.T) {
 	}
 	if code, msg := Describe(ErrItemChanged); code != 422 || msg != ErrItemChanged.Error() {
 		t.Errorf("described as %d %q", code, msg)
+	}
+}
+
+func TestSamePage(t *testing.T) {
+	const page = "https://loja.example/produto?id=1&utm_source=a"
+	for raw, want := range map[string]bool{
+		"https://www.loja.example/produto/?id=1&utm_source=b&ref=x": true,
+		"https://loja.example/produto":                              true,
+		"https://loja.example/produto?id=2&utm_source=a":            false,
+		"https://loja.example/outro?id=1":                           false,
+	} {
+		if got := samePage(page, raw); got != want {
+			t.Errorf("%s: %v, want %v", raw, got, want)
+		}
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -117,7 +118,7 @@ func (s *source) check(_ context.Context, _ Watch) (Result, error) {
 
 func newWatch(t *testing.T, st Store, kind Kind, target string, at time.Time) Watch {
 	t.Helper()
-	w, err := st.CreateWatch(context.Background(), Watch{Kind: kind, Target: target, TargetPrice: brl(180000), BaseInterval: time.Hour, CurrentInterval: time.Hour, NextRunAt: at})
+	w, err := st.CreateWatch(context.Background(), Watch{Kind: kind, Target: target, TargetPrice: brl(180000), BaseInterval: time.Hour, CurrentInterval: time.Hour, NextRunAt: at}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,7 +291,7 @@ func TestPriceAlertsWaitForStock(t *testing.T) {
 	if got := step(Result{Price: brl(160000)}); len(got) != 0 {
 		t.Fatalf("still sold out: %v", got)
 	}
-	if got := step(Result{Price: brl(160000), Available: yes()}); !slices.Equal(got, []AlertKind{AlertBelowTarget, AlertBackInStock}) {
+	if got := step(Result{Price: brl(160000), Available: yes()}); !slices.Equal(got, []AlertKind{AlertPriceDrop, AlertBelowTarget, AlertBackInStock}) {
 		t.Fatalf("back under target: %v", got)
 	}
 	if got := step(Result{Price: brl(160000), Available: yes()}); len(got) != 0 {
@@ -310,7 +311,7 @@ func TestNewTargetIsJudgedAgain(t *testing.T) {
 	}
 	watch := func(target *commerce.Money) Watch {
 		t.Helper()
-		got, err := st.CreateWatch(ctx, Watch{Kind: w.Kind, Target: w.Target, TargetPrice: target, NextRunAt: clock})
+		got, err := st.CreateWatch(ctx, Watch{Kind: w.Kind, Target: w.Target, TargetPrice: target, NextRunAt: clock}, 0)
 		if err != nil || got.ID != w.ID {
 			t.Fatalf("%+v %v", got, err)
 		}
@@ -448,5 +449,70 @@ func TestOnlyConfirmedChecksCount(t *testing.T) {
 		if got := ws[0].LastConfirmedAt != nil && ws[0].LastConfirmedAt.Equal(clock); got != tc.confirmed || !ws[0].LastSuccessAt.Equal(clock) {
 			t.Errorf("case %d: %+v", i, ws[0])
 		}
+	}
+}
+
+// Prices are compared between moments when the offer could be bought.
+func TestSoldOutPriceIsNoBaseline(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		soldOut, back int64
+		want          []AlertKind
+	}{
+		{"cheaper only than the sold-out price", 12000, 11000, []AlertKind{AlertBackInStock}},
+		{"dropped while sold out", 8000, 8000, []AlertKind{AlertPriceDrop, AlertBackInStock}},
+	} {
+		w := Watch{ID: 1, Last: State{OfferID: "o", Price: brl(10000), Available: yes()}}
+		_, w.Last = Evaluate(w, Result{OfferID: "o", Price: brl(tc.soldOut), Available: no(), ObservedAt: t0})
+		as, _ := Evaluate(w, Result{OfferID: "o", Price: brl(tc.back), Available: yes(), ObservedAt: t0})
+		if !slices.Equal(kinds(as), tc.want) || as[0].PreviousPrice == nil || *as[0].PreviousPrice != *brl(10000) {
+			t.Errorf("%s: %+v", tc.name, as)
+		}
+	}
+}
+
+// Many watches on one host cannot all run in time. Each still gets its turn,
+// and they do not hold up another host.
+func TestCrowdedHostStarvesNobody(t *testing.T) {
+	st := NewMemoryStore()
+	clock := t0
+	runs := map[string]int{}
+	s := &Scheduler{Store: st, HostGap: 30 * time.Second, Batch: 5, Now: func() time.Time { return clock },
+		Check: func(_ context.Context, w Watch) (Result, error) { runs[w.Target]++; return Result{}, nil }}
+	add := func(target string) {
+		if _, err := st.CreateWatch(context.Background(), Watch{Kind: KindPage, Target: target, BaseInterval: 5 * time.Minute, CurrentInterval: 5 * time.Minute, NextRunAt: t0}, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 20 {
+		add(fmt.Sprintf("https://crowded.example/p/%d", i))
+	}
+	add("https://quiet.example/p/1")
+	for ; clock.Before(t0.Add(time.Hour)); clock = clock.Add(30 * time.Second) {
+		if _, err := s.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := runs["https://quiet.example/p/1"]; n < 10 {
+		t.Errorf("the quiet host was checked %d times in 1h, want about 12", n)
+	}
+	for i := range 20 { // 120 visits to share
+		if n := runs[fmt.Sprintf("https://crowded.example/p/%d", i)]; n < 5 || n > 7 {
+			t.Errorf("crowded page %d was checked %d times, want about 6", i, n)
+		}
+	}
+}
+
+func TestWatchLimit(t *testing.T) {
+	st := NewMemoryStore()
+	var wg sync.WaitGroup
+	for i := range 20 {
+		wg.Go(func() {
+			_, _ = st.CreateWatch(context.Background(), Watch{Kind: KindQuery, Target: fmt.Sprint(i)}, 2)
+		})
+	}
+	wg.Wait()
+	if ws, _ := st.ListWatches(context.Background()); len(ws) != 2 {
+		t.Errorf("%d watches, limit 2", len(ws))
 	}
 }
