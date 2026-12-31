@@ -2,7 +2,7 @@
 
 ## What and why
 
-<!-- Reference the Jira key, e.g. V1C-137. -->
+<!-- Reference the GitHub issue, or the Jira key for maintainer work, e.g. V1C-137. -->
 
 ## How it was verified
 

@@ -68,6 +68,6 @@ volumes:
 # read-only under /run/secrets.
 secrets:
   ocg_postgres_admin_password:
-    file: ./secrets/ocg_postgres_admin_password
+    file: ${OCG_SECRETS_DIR:-./secrets}/ocg_postgres_admin_password
   ocg_db_password:
-    file: ./secrets/ocg_db_password
+    file: ${OCG_SECRETS_DIR:-./secrets}/ocg_db_password
