@@ -15,8 +15,6 @@ import (
 	"sync"
 	"time"
 
-	"golang.org/x/time/rate"
-
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider"
 )
@@ -51,23 +49,24 @@ type Result struct {
 	Partial bool             `json:"partial"`
 }
 
-// Policy bounds how the router treats each provider.
+// Policy bounds how the gateway treats each provider.
 type Policy struct {
 	Timeout          time.Duration // per provider call
 	RatePerSecond    float64       // sustained requests per second
 	Burst            int
 	FailureThreshold int           // consecutive failures that open the circuit
 	Cooldown         time.Duration // how long the circuit stays open
+	// Answers are errors about what was asked, such as a page that robots may
+	// not read. They do not count as failures of the provider.
+	Answers []error
 }
 
 // DefaultPolicy is conservative: providers are third parties.
 var DefaultPolicy = Policy{Timeout: 4 * time.Second, RatePerSecond: 1, Burst: 2, FailureThreshold: 3, Cooldown: 30 * time.Second}
 
 type guarded struct {
-	p       provider.Searcher
-	timeout time.Duration
-	limiter *rate.Limiter
-	breaker *breaker
+	p provider.Searcher
+	*guard
 }
 
 // Router searches all registered search providers concurrently.
@@ -106,12 +105,7 @@ func NewRouter(reg *provider.Registry, region provider.Region, logger *slog.Logg
 		if !ok {
 			pol = DefaultPolicy
 		}
-		r.sources = append(r.sources, &guarded{
-			p:       s,
-			timeout: pol.Timeout,
-			limiter: rate.NewLimiter(rate.Limit(pol.RatePerSecond), pol.Burst),
-			breaker: newBreaker(pol.FailureThreshold, pol.Cooldown, o.now),
-		})
+		r.sources = append(r.sources, &guarded{s, newGuard(pol, o.now)})
 	}
 	return r
 }
@@ -181,75 +175,36 @@ func (r *Router) call(ctx context.Context, g *guarded, q provider.SearchQuery) (
 	start := time.Now()
 	defer func() { rep.Duration = time.Since(start) }()
 
-	ok, trial := g.breaker.allow()
-	if !ok {
-		rep.Outcome = OutcomeCircuitOpen
-		return nil, rep
-	}
-	if trial {
-		defer g.breaker.release()
-	}
-	if !g.limiter.Allow() {
-		// Never queue behind a third party's limit: answer without it.
-		rep.Outcome = OutcomeRateLimited
-		return nil, rep
-	}
-
-	cctx, cancel := context.WithTimeout(ctx, g.timeout)
-	defer cancel()
-	type out struct {
-		offers []commerce.Offer
-		err    error
-	}
-	done := make(chan out, 1)
-	go func() {
-		defer func() {
-			if p := recover(); p != nil {
-				done <- out{err: fmt.Errorf("provider panicked: %v", p)}
-			}
-		}()
-		o, err := g.p.Search(cctx, q)
-		done <- out{o, err}
-	}()
-
-	var res out
-	select {
-	case res = <-done:
-	case <-cctx.Done():
-		// The provider ignored its context; stop waiting for it.
-		res = out{err: cctx.Err()}
-	}
-
+	found, err := ask(ctx, g.guard, func(ctx context.Context) ([]commerce.Offer, error) { return g.p.Search(ctx, q) })
 	outcome := OutcomeOK
 	switch {
-	case errors.Is(res.err, provider.ErrPartial):
-		g.breaker.success()
+	case errors.Is(err, errPaused):
+		rep.Outcome = OutcomeCircuitOpen
+		return nil, rep
+	case errors.Is(err, errLimit):
+		rep.Outcome = OutcomeRateLimited
+		return nil, rep
+	case errors.Is(err, provider.ErrPartial):
 		outcome, rep.Error = OutcomePartial, "part of the answer is missing"
-		r.logger.WarnContext(ctx, "provider answered in part", "provider", id, "error", withoutURL(res.err))
-	case res.err == nil, errors.Is(res.err, provider.ErrNotFound):
+		r.logger.WarnContext(ctx, "provider answered in part", "provider", id, "error", withoutURL(err))
+	case err == nil, errors.Is(err, provider.ErrNotFound):
 		// Not found is an answer: zero offers, provider healthy.
-		g.breaker.success()
-		res.err = nil
-	case errors.Is(res.err, context.DeadlineExceeded):
-		g.breaker.failure()
+	case errors.Is(err, context.DeadlineExceeded):
 		rep.Outcome, rep.Error = OutcomeTimeout, "no answer within "+g.timeout.String()
 		return nil, rep
-	case errors.Is(res.err, provider.ErrRateLimited):
+	case errors.Is(err, provider.ErrRateLimited):
 		rep.Outcome, rep.Error = OutcomeRateLimited, "the provider refused the request rate"
 		return nil, rep
 	default:
-		if !errors.Is(res.err, context.Canceled) {
-			g.breaker.failure()
-		}
 		// The cause goes to the log only: it can name internal hosts.
 		rep.Outcome, rep.Error = OutcomeError, "the provider could not answer"
-		r.logger.WarnContext(ctx, "provider search failed", "provider", id, "error", withoutURL(res.err))
+		r.logger.WarnContext(ctx, "provider search failed", "provider", id, "error", withoutURL(err))
 		return nil, rep
 	}
 
 	// Never forward data that breaks the contract: no source URL, no
 	// timestamp, invented values and the like are dropped and counted.
-	for _, o := range res.offers {
+	for _, o := range found {
 		if err := o.Validate(); err != nil {
 			rep.Rejected++
 			r.logger.WarnContext(ctx, "provider returned an invalid offer", "provider", id, "offer", o.ID, "error", err)

@@ -93,7 +93,7 @@ The reasons and the sources are in [Where more offers could come from](research/
 
 - **Goal:** the total at the door, from the store.
 - **Why here:** it is what most answers lack, but only a store can give it. Estimates of carriers stay marked as such.
-- **Done when:** the limit of Melhor Envio (250 a minute) is respected by the client; and one store agreed in writing and its answer to a public CEP is verified, or the refusals are written down.
+- **Done when:** the limit of Melhor Envio (250 a minute) is respected by the client (built); and one store agreed in writing and its answer to a public CEP is verified, or the refusals are written down.
 
 ### 9. Browser
 

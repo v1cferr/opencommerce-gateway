@@ -1,6 +1,7 @@
 # Integrating agents and applications
 
-The gateway offers the same read-only operations over three transports:
+The gateway offers the same operations over three transports. They only read,
+except for watches, which are kept in the gateway itself:
 
 | Transport      | Endpoint                         | Use it for                                      |
 | -------------- | -------------------------------- | ----------------------------------------------- |
@@ -38,7 +39,8 @@ the source; fields past their freshness window come back `stale`.
 - A result may be partial: `sources` lists each provider's outcome.
 - Create or stop a watch only when the person asks to be alerted. Poll
   `list_alerts` with the last `next` to see only new alerts. A watch with
-  `stale: true` has not succeeded lately: say so.
+  `stale: true` has confirmed nothing lately, even if its checks succeed: say
+  so.
 - With `recommend_products`, present the pick, the alternatives and the
   `caveats`. The ranking weighs confirmed price only, so compare
   specifications and condition with the person. Offers under `to_check`
@@ -182,6 +184,9 @@ Errors are `{"error": "..."}` with fixed messages:
 - 415: the body is not declared as `application/json`;
 - 422: refused by the allowlist, robots.txt or the carrier, or a list that
   takes too long to plan;
-- 429: provider rate limit;
+- 429: rate limit, of the provider or of the gateway itself. For
+  `verify_offer` that is 5 pages of a store in a row, and then one every 5
+  seconds;
 - 501: capability not configured;
-- 502: provider unavailable.
+- 502: provider unavailable, or in a pause of 30 seconds after it failed three
+  times in a row.

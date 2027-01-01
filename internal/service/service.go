@@ -1,10 +1,11 @@
 // Package service is the gateway's use-case layer. REST and MCP are thin
 // adapters over it, so both expose exactly the same behavior, limits and
-// provenance rules. Every operation is read-only: nothing here buys,
-// reserves, pays or writes to a third party.
+// provenance rules. Nothing here buys, reserves, pays or writes to a third
+// party: the only state is the gateway's own.
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -360,7 +361,7 @@ func (s *Service) QuoteShipping(ctx context.Context, in QuoteInput) (QuoteOutput
 // from third parties. It does not try to detect prompt injection; the
 // Notice and the structured output are the separation.
 func sanitize(o commerce.Offer) commerce.Offer {
-	o.Merchant.Name = clean(o.Merchant.Name)
+	o.Merchant.Name = cmp.Or(clean(o.Merchant.Name), o.Merchant.Domain)
 	o.Title, o.MPN = cleanField(o.Title), cleanField(o.MPN)
 	o.Shipping = slices.Clone(o.Shipping) // the provider may keep its own
 	for i := range o.Shipping {
@@ -369,6 +370,8 @@ func sanitize(o commerce.Offer) commerce.Offer {
 	return o
 }
 
+// cleanField returns nil, as for a source that says nothing, when a text has
+// only characters that nobody can see.
 func cleanField(f *commerce.Field[string]) *commerce.Field[string] {
 	if f == nil {
 		return nil
@@ -376,11 +379,17 @@ func cleanField(f *commerce.Field[string]) *commerce.Field[string] {
 	t := *f
 	if t.Value != nil {
 		v := clean(*t.Value)
+		if v == "" {
+			return nil
+		}
 		t.Value = &v
 	}
 	cs := make([]commerce.Candidate[string], len(t.Candidates))
 	for i, c := range t.Candidates {
 		cs[i] = commerce.Candidate[string]{Value: clean(c.Value), Evidence: c.Evidence}
+		if cs[i].Value == "" {
+			return nil
+		}
 	}
 	t.Candidates = cs
 	return &t

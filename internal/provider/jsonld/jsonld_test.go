@@ -155,6 +155,24 @@ func TestPageStatuses(t *testing.T) {
 	}
 }
 
+// down answers robots.txt, and then the connection breaks.
+type down struct{ *fakeFetcher }
+
+func (d down) Get(ctx context.Context, raw string, onRedirect egress.RedirectCheck) (egress.Response, error) {
+	if raw == productURL {
+		return egress.Response{}, &url.Error{Op: "Get", URL: raw, Err: errors.New("connection reset by peer")}
+	}
+	return d.fakeFetcher.Get(ctx, raw, onRedirect)
+}
+
+// A store that cannot be reached is a problem of the store, not of the gateway.
+func TestUnreachablePage(t *testing.T) {
+	v := New(down{&fakeFetcher{pages: map[string]page{"https://loja.example/robots.txt": {200, ""}}}})
+	if _, err := v.LookupOffer(context.Background(), provider.OfferRef{URL: productURL}); !errors.Is(err, provider.ErrUnavailable) {
+		t.Errorf("err = %v, want %v", err, provider.ErrUnavailable)
+	}
+}
+
 func TestPagesWithoutUsableData(t *testing.T) {
 	cases := map[string]string{
 		"no json-ld":   `<html><body>sem dados</body></html>`,

@@ -28,6 +28,9 @@ const (
 	SandboxURL    = "https://sandbox.melhorenvio.com.br"
 )
 
+// RatePerMinute is the documented limit of requests for one account.
+const RatePerMinute = 250
+
 const (
 	calculatePath = "/api/v2/me/shipment/calculate"
 	maxBody       = 1 << 20

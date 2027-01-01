@@ -138,3 +138,15 @@ func TestRedirectCheckRunsBeforeFollowing(t *testing.T) {
 		t.Fatalf("err = %v, target reached = %v", err, reached)
 	}
 }
+
+func TestDomainOf(t *testing.T) {
+	domains := []string{"loja.example", "outra.com.br"}
+	for host, want := range map[string]string{
+		"loja.example": "loja.example", "www.loja.example": "loja.example", "WWW.Loja.Example.": "loja.example", "m.outra.com.br": "outra.com.br",
+		"naoloja.example": "", "loja.example.evil.test": "", "": "",
+	} {
+		if got := DomainOf(host, domains); got != want {
+			t.Errorf("%q: %q, want %q", host, got, want)
+		}
+	}
+}

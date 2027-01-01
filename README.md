@@ -11,7 +11,7 @@ See [Development](docs/DEVELOPMENT.md). In short: generate the two password file
 ## Goals
 
 - Federated search across Brazilian providers, with evidence-backed price, product identity, availability and CEP-specific delivery verification.
-- Unified read-only REST and MCP tools, independent of any specific LLM.
+- Unified REST and MCP tools that cannot buy or pay, independent of any specific LLM.
 - Deterministic monitoring and optional remote inference through user-configured providers.
 - Reproducible quality evaluation with CommerceBench-BR.
 - Local self-hosting, with payments explicitly disabled in the MVP.

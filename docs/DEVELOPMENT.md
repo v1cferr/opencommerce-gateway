@@ -52,7 +52,7 @@ nix develop -c go run ./cmd/gateway
 | `OCG_DATABASE_URL`           | (required)       | `postgres://` URL; never logged                                                                        |
 | `OCG_DATABASE_PASSWORD_FILE` | (unset)          | File holding the DB password; overrides the URL's password. Compose uses it                            |
 | `OCG_HTTP_ADDR`              | `127.0.0.1:8080` | Must be loopback unless `OCG_ALLOW_NON_LOOPBACK=true`                                                  |
-| `OCG_ALLOW_NON_LOOPBACK`     | `false`          | Deliberate exposure; there is no authentication yet                                                    |
+| `OCG_ALLOW_NON_LOOPBACK`     | `false`          | Deliberate exposure; set `OCG_API_TOKEN_FILE` too, or anyone who reaches the port can use it           |
 | `OCG_MIGRATE_ON_START`       | `true`           | Applies embedded migrations at startup                                                                 |
 | `OCG_LOMADEE_API_KEY_FILE`   | unset            | File with a Lomadee affiliate API key; enables the Lomadee provider                                    |
 | `OCG_EGRESS_ALLOWED_DOMAINS` | unset            | Comma-separated domains `verify_offer` may read (subdomains included); unset disables it               |
@@ -62,6 +62,7 @@ nix develop -c go run ./cmd/gateway
 | `OCG_MELHORENVIO_USER_AGENT` | unset            | Required with the token: application name and contact e-mail                                           |
 | `OCG_MELHORENVIO_SANDBOX`    | `true`           | Use the sandbox API; set `false` for production                                                        |
 | `OCG_API_TOKEN_FILE`         | unset            | Bearer token (32+ characters) required on `/v1` and `/mcp`                                             |
+| `OCG_ALLOWED_HOSTS`          | unset            | Comma-separated host names that clients may use without a token, besides `localhost` and IP addresses  |
 | `OCG_WATCH_INTERVAL`         | `6h`             | Base interval between checks of a watch (15m to 7 days); it adapts between this and 8x                 |
 | `OCG_MAX_WATCHES`            | `100`            | Cap on active watches                                                                                  |
 | `OCG_OBSERVATION_RETENTION`  | `4320h`          | Offer observations older than this are purged daily, except each offer's latest                        |

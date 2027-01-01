@@ -144,15 +144,20 @@ func (c *Client) checkURL(u *url.URL) error {
 }
 
 // Allowed reports whether host is an allowlisted domain or a subdomain.
-func (c *Client) Allowed(host string) bool {
+func (c *Client) Allowed(host string) bool { return DomainOf(host, c.cfg.AllowedDomains) != "" }
+
+// DomainOf returns the domain that host is, or is a subdomain of, and "" when it
+// is of none. With a domain and its subdomain it is the first, so that all names
+// of a site give the same one.
+func DomainOf(host string, domains []string) (found string) {
 	host = strings.TrimSuffix(strings.ToLower(host), ".")
-	for _, d := range c.cfg.AllowedDomains {
+	for _, d := range domains {
 		d = strings.ToLower(d)
-		if host == d || strings.HasSuffix(host, "."+d) {
-			return true
+		if (host == d || strings.HasSuffix(host, "."+d)) && (found == "" || len(d) < len(found)) {
+			found = d
 		}
 	}
-	return false
+	return found
 }
 
 // Response is a fetched body with what is needed to cite it.
