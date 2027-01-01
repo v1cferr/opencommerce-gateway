@@ -412,3 +412,73 @@ func TestAddressTermsOfASpeed(t *testing.T) {
 		}
 	}
 }
+
+// Seen with a real store: both offers of the mouse were over the limit, and
+// the answer said that no price was confirmed.
+func TestRecommendSaysWhatIsOverTheBudget(t *testing.T) {
+	a := titled(offer("lomadee", "lomadee:a", "a.example", 35990, commerce.StatusVerified), "Mouse Exemplo Viper M3")
+	b := titled(offer("lomadee", "lomadee:b", "b.example", 34990, commerce.StatusVerified), "Mouse Exemplo Viper M3")
+	gone := soldOut(titled(offer("lomadee", "lomadee:c", "c.example", 30000, commerce.StatusVerified), "Mouse Exemplo Viper M3"))
+	other := titled(offer("lomadee", "lomadee:d", "d.example", 30500, commerce.StatusVerified), "Mousepad para Exemplo Viper M3")
+	s, _ := svc(a, b, gone, other)
+	ask := func(in RecommendInput) RecommendOutput {
+		t.Helper()
+		in.Query = "exemplo viper m3"
+		out, err := s.RecommendProducts(context.Background(), in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	out := ask(RecommendInput{MaxPrice: "299.99"})
+	if out.Pick != nil || out.OverBudget == nil || out.OverBudget.Price != brl(34990) || out.OverBudget.Total != nil {
+		t.Fatalf("pick %v, over the budget %+v", out.Pick, out.OverBudget)
+	}
+	if !slices.Contains(out.Caveats, CaveatOverBudget) || slices.Contains(out.Caveats, CaveatNoConfirmed) {
+		t.Errorf("%q", out.Caveats)
+	}
+	// With something to recommend, what costs more is not news.
+	if out := ask(RecommendInput{MaxPrice: "350.00"}); out.Pick == nil || out.OverBudget != nil {
+		t.Errorf("pick %v, over the budget %+v", out.Pick, out.OverBudget)
+	}
+}
+
+func TestRecommendSaysWhatIsOverTheBudgetWithDelivery(t *testing.T) {
+	near := ship(titled(offer("lomadee", "lomadee:near", "near.example", 28000, commerce.StatusVerified), "Mouse Exemplo Viper M3"), "13560000", 2500, commerce.StatusVerified) // 305.00: only the delivery is too much
+	far := ship(titled(offer("lomadee", "lomadee:far", "far.example", 30100, commerce.StatusVerified), "Mouse Exemplo Viper M3"), "13560000", 1000, commerce.StatusVerified)    // 311.00
+	s, _ := svc(far, near)
+	out, err := s.RecommendProducts(context.Background(), RecommendInput{Query: "exemplo viper m3", MaxPrice: "299.99", PriceBasis: BasisDelivered, CEP: testCEP})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out.Pick != nil || out.OverBudget == nil || out.OverBudget.Price != brl(28000) || out.OverBudget.Total == nil || *out.OverBudget.Total != brl(30500) {
+		t.Errorf("pick %v, over the budget %+v", out.Pick, out.OverBudget)
+	}
+}
+
+func TestRecommendSaysWhyThereIsNothing(t *testing.T) {
+	gone := soldOut(titled(offer("lomadee", "lomadee:c", "c.example", 30000, commerce.StatusVerified), "Mouse Exemplo Viper M3"))
+	for want, offers := range map[string][]commerce.Offer{CaveatNothing: nil, CaveatNoneFits: {gone}} {
+		s, f := svc(offers...)
+		f.res.Sources = []federation.SourceReport{{ProviderID: "lomadee", Outcome: federation.OutcomeOK}}
+		out, err := s.RecommendProducts(context.Background(), RecommendInput{Query: "exemplo viper m3"})
+		if err != nil || !slices.Contains(out.Caveats, want) || slices.Contains(out.Caveats, CaveatNoConfirmed) {
+			t.Errorf("want %q, got %q, %v", want, out.Caveats, err)
+		}
+	}
+}
+
+func TestRecommendSaysThatPagesWereNotRead(t *testing.T) {
+	s, f := svc(market()...)
+	for _, n := range []int{0, 3} {
+		f.res.Sources = []federation.SourceReport{{ProviderID: "lomadee", Outcome: federation.OutcomeOK, Unread: n}}
+		out, err := s.RecommendProducts(context.Background(), RecommendInput{Query: "thinkpad t480"})
+		if err != nil || slices.Contains(out.Caveats, CaveatUnread) != (n > 0) {
+			t.Errorf("%d: %q, %v", n, out.Caveats, err)
+		}
+	}
+	plan, err := s.PlanBasket(context.Background(), BasketInput{Needs: []BasketNeed{{Name: "a", Query: "thinkpad", Amount: "1 un"}, {Name: "b", Query: "t480", Amount: "1 un"}}})
+	if err != nil || !slices.Contains(plan.Caveats, CaveatUnread) || plan.Sources[0].Unread != 6 {
+		t.Errorf("%+v, %v", plan.Sources, err)
+	}
+}

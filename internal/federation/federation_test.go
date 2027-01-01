@@ -311,3 +311,24 @@ func TestPartOfAnAnswer(t *testing.T) {
 		}
 	}
 }
+
+// Pages left unread are no failure, and are not hidden either.
+func TestSaysHowManyPagesWereNotRead(t *testing.T) {
+	for name, c := range map[string]struct {
+		err     error
+		outcome Outcome
+	}{
+		"alone":               {provider.Unread(7), OutcomeOK},
+		"with a page missing": {errors.Join(provider.ErrPartial, provider.Unread(7)), OutcomePartial},
+	} {
+		r := router(t, fast("some"), &fake{id: "some", fn: func(context.Context, provider.SearchQuery) ([]commerce.Offer, error) {
+			return []commerce.Offer{offer("some:1", "some")}, c.err
+		}})
+		for range 5 { // and never opens the circuit
+			res, err := r.Search(context.Background(), provider.SearchQuery{Text: "x"})
+			if rep := report(t, res, "some"); err != nil || rep.Outcome != c.outcome || rep.Unread != 7 || len(res.Offers) != 1 || res.Partial != (c.outcome != OutcomeOK) {
+				t.Errorf("%s: %+v, %v", name, res, err)
+			}
+		}
+	}
+}

@@ -33,8 +33,12 @@ const (
 	CaveatDelivered    = "Ranked by the item's confirmed price plus the delivery cost the shop states for this CEP."
 	CaveatNoDelivery   = "Some shops do not state the delivery cost to this CEP: see to_check, and check it on the shop's page."
 	CaveatPartial      = "Some providers did not answer; cheaper offers may exist."
+	CaveatUnread       = "Some shops have more pages that fit these words than were read (unread, in sources): a cheaper or better one may be among them. A brand, a model or a part number narrows the search."
 	CaveatNoSources    = "No provider is configured or none answered: there is nothing to recommend."
 	CaveatNoConfirmed  = "No offer has both a confirmed price and confirmed stock; see to_check."
+	CaveatOverBudget   = "Nothing confirmed fits max_price. over_budget is the cheapest that was found: say what it costs, and do not present it as within the budget."
+	CaveatNoneFits     = "Offers were found, and none can be recommended: see unavailable, other_products and rejected_by_constraints."
+	CaveatNothing      = "The shops that answered have nothing whose address or title has these words. Ask again with fewer: the brand and model, or the kind of product and one or two features."
 	CaveatRelevance    = "The product is matched by the words in the offer's title. Check that the pick is the product itself and not an accessory, a part or another model."
 	CaveatMeaning      = "A model matched the offers to the product by their titles, and it can be wrong. Prices, stock and identifiers do not come from it."
 	CaveatNoMeaning    = "The model that matches offers to the product did not answer, so the words in the titles were used."
@@ -98,6 +102,15 @@ type ToCheck struct {
 	disputed bool
 }
 
+// OverBudget is the cheapest offer of the product that has everything but a
+// price within max_price.
+type OverBudget struct {
+	Offer commerce.Offer `json:"offer"`
+	Price commerce.Money `json:"price"`
+	// Total has the delivery that the shop states, when that is the basis.
+	Total *commerce.Money `json:"total,omitempty"`
+}
+
 // What an offer in ToCheck is missing.
 const (
 	CheckConstraint = "constraint"
@@ -124,6 +137,8 @@ type RecommendOutput struct {
 	// worth checking, so they are not listed.
 	Unavailable   int `json:"unavailable"`
 	OtherProducts int `json:"other_products"`
+	// OverBudget is set when there is no pick.
+	OverBudget *OverBudget `json:"over_budget,omitempty"`
 
 	// seen has every offer that was looked at, listed or not.
 	seen map[string]bool
@@ -299,6 +314,7 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 			if cost = *total; budget != nil {
 				if n, err := cost.Cmp(*budget); err != nil || n > 0 {
 					out.Rejected++
+					out.over(OverBudget{o, p, total})
 					continue
 				}
 			}
@@ -313,6 +329,23 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 			order = append(order, key)
 		}
 		groups[key] = append(groups[key], cand{o, p, kind, stated, cost, opinion == string(resolve.Same) && words != relevanceMatch})
+	}
+
+	for _, o := range res.dear {
+		match := relevanceMatch
+		if byTitle && in.MPN == "" { // a part number that matched names the item
+			match = titleRelevance(query, o.Title)
+		}
+		p, _, ok := bestConfirmedPrice(o)
+		if !ok || !inStock(o) || match != relevanceMatch {
+			continue
+		}
+		c := OverBudget{Offer: o, Price: p}
+		if basis == BasisDelivered {
+			stated, _ := shippingTo(o, cep)
+			c.Total = plus(p, stated)
+		}
+		out.over(c)
 	}
 
 	better := func(a, b cand) int {
@@ -378,6 +411,10 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 		}
 	}
 
+	if out.Pick != nil {
+		out.OverBudget = nil
+	}
+
 	// Only offers that could beat the pick are worth checking, cheapest
 	// first. One without a price could.
 	if out.Pick != nil {
@@ -419,8 +456,16 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 	switch {
 	case len(out.Sources) == 0 || allFailed(out.Sources):
 		out.Caveats = append(out.Caveats, CaveatNoSources)
-	case out.Pick == nil:
+	case out.Pick != nil:
+	case len(out.ToCheck) > 0:
 		out.Caveats = append(out.Caveats, CaveatNoConfirmed)
+	case out.OverBudget == nil && out.Rejected+out.Unavailable+out.OtherProducts > 0:
+		out.Caveats = append(out.Caveats, CaveatNoneFits)
+	case out.OverBudget == nil:
+		out.Caveats = append(out.Caveats, CaveatNothing)
+	}
+	if out.OverBudget != nil {
+		out.Caveats = append(out.Caveats, CaveatOverBudget)
 	}
 	if out.lead != nil {
 		out.Caveats = append(out.Caveats, CaveatNoDelivery)
@@ -431,7 +476,23 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 	if out.Partial {
 		out.Caveats = append(out.Caveats, CaveatPartial)
 	}
+	if slices.ContainsFunc(out.Sources, func(r federation.SourceReport) bool { return r.Unread > 0 }) {
+		out.Caveats = append(out.Caveats, CaveatUnread)
+	}
 	return out, nil
+}
+
+// over keeps c when it is the cheapest that is over the budget.
+func (out *RecommendOutput) over(c OverBudget) {
+	cost := func(c OverBudget) int64 {
+		if c.Total != nil {
+			return c.Total.AmountMinor
+		}
+		return c.Price.AmountMinor
+	}
+	if out.OverBudget == nil || cost(c) < cost(*out.OverBudget) {
+		out.OverBudget = &c
+	}
 }
 
 // meanings asks which titles name the product, each once. Nil without a model.

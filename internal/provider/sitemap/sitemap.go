@@ -43,7 +43,10 @@ const (
 	maxFiles     = 150
 	maxURLs      = 2_000_000
 	maxFileBytes = 64 << 20
-	maxPages     = 4
+	// A search reads pages until maxPages of them have an offer, and no more
+	// than maxTries: lists keep products that the store no longer sells.
+	maxPages = 4
+	maxTries = 10
 	// maxWaiting searches may want a page of the store at the same time.
 	maxWaiting = 4
 	// pageTTL lets searches that follow each other share a page read.
@@ -56,6 +59,9 @@ const (
 	// maxFailed files that the store fails to serve end a refresh.
 	maxFailed = 5
 )
+
+// searchPage is the address of a store's own search, which some stores list.
+var searchPage = regexp.MustCompile(`(?i)^https?://[^/]+/(?:[^?#]*/)?(?:busca|buscar|search|pesquisa|catalogsearch)(?:[/?#]|$)`)
 
 // Fit is how well an address fits a query.
 type Fit int
@@ -495,10 +501,11 @@ type candidate struct {
 	url    string
 	number bool // it has the part number asked for
 	fit    Fit
+	counts bool // it fits everything asked for
 }
 
 // Search reads the pages whose addresses fit q best. When some of them could
-// not be read, the others come with ErrPartial.
+// not be read, the others come with ErrPartial. Unread says how many more fit.
 func (s *Store) Search(parent context.Context, q provider.SearchQuery) ([]commerce.Offer, error) {
 	age, err := s.age()
 	if err != nil || age > maxAge {
@@ -511,13 +518,19 @@ func (s *Store) Search(parent context.Context, q provider.SearchQuery) ([]commer
 		ctx, cancel = context.WithDeadline(parent, d.Add(-time.Until(d)/10))
 		defer cancel()
 	}
-	found, err := s.candidates(ctx, q)
+	found, fit, err := s.candidates(ctx, q)
 	if err != nil {
 		return nil, err
 	}
 	var out []commerce.Offer
 	var failed error
 	for _, c := range found {
+		if len(out) == maxPages {
+			break
+		}
+		if c.counts {
+			fit--
+		}
 		o, err := s.page(ctx, c.url, q.CEP)
 		if err == nil {
 			out = append(out, o)
@@ -536,7 +549,9 @@ func (s *Store) Search(parent context.Context, q provider.SearchQuery) ([]commer
 	case parent.Err() != nil:
 		return nil, parent.Err()
 	case failed != nil && len(out) > 0:
-		return out, fmt.Errorf("%w: %w", provider.ErrPartial, failed)
+		return out, fmt.Errorf("%w: %w: %w", provider.ErrPartial, failed, provider.Unread(fit))
+	case failed == nil && fit > 0:
+		return out, provider.Unread(fit)
 	}
 	return out, failed
 }
@@ -606,11 +621,12 @@ func (s *Store) page(ctx context.Context, raw string, cep commerce.CEP) (commerc
 	return o, err
 }
 
-// candidates scans the list for the addresses that fit q best.
-func (s *Store) candidates(ctx context.Context, q provider.SearchQuery) ([]candidate, error) {
+// candidates scans the list for the addresses that fit q best, and counts all
+// that fit: those with the part number, when the search has one.
+func (s *Store) candidates(ctx context.Context, q provider.SearchQuery) ([]candidate, int, error) {
 	f, err := os.Open(s.index())
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", provider.ErrUnavailable, err)
+		return nil, 0, fmt.Errorf("%w: %w", provider.ErrUnavailable, err)
 	}
 	defer func() { _ = f.Close() }()
 	var must []string
@@ -622,20 +638,21 @@ func (s *Store) candidates(ctx context.Context, q provider.SearchQuery) ([]candi
 	lines.Buffer(nil, 1<<20)
 	for n := 0; lines.Scan(); n++ {
 		if n%10_000 == 0 && ctx.Err() != nil {
-			return nil, ctx.Err()
+			return nil, 0, ctx.Err()
 		}
 		line := lines.Text()
-		if !hasAll(line, must) {
+		if !hasAll(line, must) || searchPage.MatchString(line) {
 			continue
 		}
 		title := words(line)
 		c := candidate{url: line, number: q.MPN != "" && resolve.StatesPartNumber(title, q.MPN), fit: s.cfg.Fits(q.Text, title)}
+		c.counts = c.fit == Fits && (q.MPN == "" || c.number)
 		if c.fit != Other {
 			best = append(best, c)
 		}
 	}
 	if err := lines.Err(); err != nil {
-		return nil, fmt.Errorf("sitemap: %w", err)
+		return nil, 0, fmt.Errorf("sitemap: %w", err)
 	}
 	ownHost := func(a, b string) int { // the address the store was named by comes first
 		is := func(u string) bool { return strings.HasPrefix(u, "https://"+s.cfg.Host+"/") }
@@ -664,7 +681,13 @@ func (s *Store) candidates(ctx context.Context, q provider.SearchQuery) ([]candi
 		seen[page] = true
 		return was
 	})
-	return best[:min(len(best), maxPages)], nil
+	fit := 0
+	for _, c := range best {
+		if c.counts {
+			fit++
+		}
+	}
+	return best[:min(len(best), maxTries)], fit, nil
 }
 
 // hasAll is a cheap filter before the full comparison: a list has up to

@@ -236,11 +236,72 @@ func TestBoundsPagesPerSearch(t *testing.T) {
 		t.Fatal(err)
 	}
 	offers, err := st.Search(context.Background(), provider.SearchQuery{Text: "exemplo viper m3", MPN: "CD02-77"})
+	// Only one page has the part number, and it was read.
 	if err != nil || len(offers) != maxPages {
 		t.Fatalf("%d offers, %v", len(offers), err)
 	}
+	if _, err := search(st, "exemplo viper m3"); err != provider.Unread(len(urls)+1-maxPages) { //nolint:errorlint // alone, and not wrapped
+		t.Errorf("without it: %v", err)
+	}
 	if offers[0].URL != numbered {
 		t.Errorf("the page with the part number comes first, got %s", offers[0].URL)
+	}
+}
+
+// Lists keep products that the store no longer sells.
+// Seen in a large store: its list has its own search pages. Their addresses
+// fit a search better than any product does, and they lead to an address that
+// its robots.txt closes.
+func TestSearchPagesAreNotProducts(t *testing.T) {
+	s := newShop()
+	product := base + "/produto/7/exemplo-viper-m3-sem-fio-preto"
+	s.files[product] = productPage("Exemplo Viper M3", "100.00")
+	s.files[base+"/produtos.xml.gz"] = gz(urlset(base+"/busca/exemplo-viper-m3", base+"/Search/exemplo-viper-m3", base+"/loja/pesquisa/exemplo-viper-m3", product))
+	st := open(t, s, t.TempDir())
+	if err := st.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	got, err := search(st, "exemplo viper m3")
+	if err != nil || !slices.Equal(got, []string{product}) {
+		t.Errorf("%v, %v", got, err)
+	}
+	for _, u := range s.asked {
+		if strings.Contains(strings.ToLower(u), "/busca/") || strings.Contains(u, "/Search/") || strings.Contains(u, "/pesquisa/") {
+			t.Errorf("asked for %s", u)
+		}
+	}
+}
+
+func TestDeadPagesDoNotUseUpTheSearch(t *testing.T) {
+	s := newShop()
+	var urls []string
+	for i := range 2 * maxTries {
+		u := fmt.Sprintf("%s/produto/%d/exemplo-viper-m3", base, 100+i)
+		urls = append(urls, u)
+		s.files[u] = productPage("Exemplo Viper M3", "100.00")
+		if i < maxPages {
+			s.status[u] = 404
+		}
+	}
+	s.files[base+"/produtos.xml.gz"] = gz(urlset(urls...))
+	st := open(t, s, t.TempDir())
+	if err := st.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := search(st, "exemplo viper m3"); !errors.Is(err, provider.Unread(maxTries*2-maxPages*2)) || len(got) != maxPages {
+		t.Errorf("%d offers, %v", len(got), err)
+	}
+	// A store where everything is gone is not asked for every page it lists.
+	for _, u := range urls {
+		s.status[u] = 404
+	}
+	st = open(t, s, st.cfg.Dir)
+	before := len(s.asked)
+	if got, err := search(st, "exemplo viper m3"); !errors.Is(err, provider.Unread(maxTries)) || len(got) != 0 {
+		t.Errorf("all gone: %v, %v", got, err)
+	}
+	if n := len(s.asked) - before; n > maxTries+1 { // and its robots.txt
+		t.Errorf("%d requests", n)
 	}
 }
 

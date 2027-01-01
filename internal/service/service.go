@@ -115,6 +115,9 @@ type SearchOutput struct {
 	Partial     bool                          `json:"partial"`
 	Assessments map[string]resolve.Assessment `json:"assessments,omitempty"`
 	Rejected    int                           `json:"rejected_by_constraints"`
+
+	// dear are offers that were rejected for their price alone.
+	dear []commerce.Offer
 }
 
 func (in SearchInput) parse() (provider.SearchQuery, resolve.Constraints, error) {
@@ -178,6 +181,11 @@ func (s *Service) SearchProducts(ctx context.Context, in SearchInput) (SearchOut
 			a := resolve.Check(o, c)
 			if a.Verdict == resolve.Reject || c.NewOnly && titleSaysUsed(o.Title) {
 				out.Rejected++
+				cheap := c
+				cheap.MaxPrice = nil
+				if c.MaxPrice != nil && resolve.Check(o, cheap).Verdict == resolve.Match && (!c.NewOnly || !titleSaysUsed(o.Title)) {
+					out.dear = append(out.dear, o)
+				}
 				continue
 			}
 			out.Assessments[o.ID] = a
