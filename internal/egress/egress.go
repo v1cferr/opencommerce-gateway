@@ -6,6 +6,7 @@
 package egress
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -186,8 +187,33 @@ func (c *Client) Get(ctx context.Context, rawURL string, onRedirect RedirectChec
 	if err != nil {
 		return Response{}, err
 	}
-	req.Header.Set("User-Agent", UserAgent)
 	req.Header.Set("Accept", "text/html,application/xhtml+xml,text/plain;q=0.9")
+	return c.do(req)
+}
+
+// Post sends a JSON body to rawURL, for endpoints that are made for programs.
+// It follows no redirect: the body is for that address only.
+func (c *Client) Post(ctx context.Context, rawURL string, body []byte) (Response, error) {
+	stay := RedirectCheck(func(context.Context, *url.URL) error { return fmt.Errorf("%w: redirect of a POST", ErrBlocked) })
+	ctx = context.WithValue(ctx, redirectCheckKey{}, stay)
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return Response{}, fmt.Errorf("%w: unparseable URL", ErrBlocked)
+	}
+	if err := c.checkURL(u); err != nil {
+		return Response{}, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), bytes.NewReader(body))
+	if err != nil {
+		return Response{}, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	return c.do(req)
+}
+
+func (c *Client) do(req *http.Request) (Response, error) {
+	req.Header.Set("User-Agent", UserAgent)
 	resp, err := c.http.Do(req)
 	if err != nil {
 		return Response{}, err

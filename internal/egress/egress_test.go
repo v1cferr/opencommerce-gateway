@@ -3,6 +3,7 @@ package egress
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
@@ -148,5 +149,31 @@ func TestDomainOf(t *testing.T) {
 		if got := DomainOf(host, domains); got != want {
 			t.Errorf("%q: %q, want %q", host, got, want)
 		}
+	}
+}
+
+func TestPostStaysWhereItWasSent(t *testing.T) {
+	var got []string
+	mux := http.NewServeMux()
+	mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got = append(got, r.Method+" "+r.Header.Get("Content-Type")+" "+r.Header.Get("User-Agent")+" "+string(b))
+		_, _ = w.Write([]byte("ok"))
+	})
+	mux.HandleFunc("/moved", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/mcp", http.StatusTemporaryRedirect)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	c := New(Config{AllowedDomains: []string{"127.0.0.1"}, allowPrivate: true})
+	r, err := c.Post(context.Background(), srv.URL+"/mcp", []byte(`{"a":1}`))
+	if err != nil || string(r.Body) != "ok" || len(got) != 1 || got[0] != "POST application/json "+UserAgent+` {"a":1}` {
+		t.Fatalf("%v, %q", err, got)
+	}
+	if _, err := c.Post(context.Background(), srv.URL+"/moved", []byte(`{"a":1}`)); !errors.Is(err, ErrBlocked) || len(got) != 1 {
+		t.Errorf("followed a redirect: %v, %q", err, got)
+	}
+	if _, err := c.Post(context.Background(), "https://evil.example/mcp", nil); !errors.Is(err, ErrBlocked) {
+		t.Errorf("not on the allowlist: %v", err)
 	}
 }
