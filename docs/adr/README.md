@@ -33,5 +33,6 @@ supersedes it.
 | [0024](0024-cart-needs-a-person.md)            | A cart needs a person                                   | Proposed |
 | [0025](0025-plan-basket-for-agents.md)         | Agents can ask for the plan of a list                   | Accepted |
 | [0026](0026-sql-without-a-generator.md)        | SQL is written by hand, without a generator             | Accepted |
+| [0028](0028-remote-profile.md)                 | Agents elsewhere get a server of their own              | Accepted |
 
 Template: Context, Decision, Alternatives considered, Consequences.
