@@ -188,7 +188,7 @@ func TestLastPage(t *testing.T) {
 	p.post("list", "go=next&clear=yes")
 	p.post("none", "go=next&clear=no")
 	body = p.get("/done")
-	if !strings.Contains(body, "commercebench score") || !strings.Contains(body, "Ctrl") || strings.Contains(body, `href="/q?id=list"`) {
+	if !strings.Contains(body, "commercebench pilot score") || !strings.Contains(body, "Ctrl") || strings.Contains(body, `href="/q?id=list"`) {
 		t.Errorf("finished: %s", body)
 	}
 }

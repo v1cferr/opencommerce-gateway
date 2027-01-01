@@ -80,6 +80,9 @@ type Answer struct {
 	// Basket is the answer to a list, and Verdict what is right about it.
 	Basket  *service.BasketOutput `json:"basket,omitempty"`
 	Verdict *BasketVerdict        `json:"basket_verdict,omitempty"`
+	// Also are offers that were read and not shown, for a person to judge:
+	// what was wrongly left out is among them.
+	Also []commerce.Offer `json:"also,omitempty"`
 }
 
 // Given is a page that somebody pointed to, as the gateway read it.
@@ -313,6 +316,32 @@ func (w World) paced() func(egress.Config) jsonld.Fetcher {
 	}
 }
 
+// open makes a gateway that searches the stores of w, after reading their
+// lists again if it has to.
+func (w World) open(ctx context.Context, logger *slog.Logger) (*service.Service, error) {
+	svc, stores, err := app.NewService(Config(slices.Clone(w.Stores), filepath.Join(w.Dir, "lists")), logger, options(app.Options{
+		Fetcher: w.paced(), Now: w.Now, Gap: w.Gap, SearchTimeout: 5 * time.Minute,
+	}, w.Meaning))
+	if err != nil || w.Refresh <= 0 {
+		return svc, err
+	}
+	rctx, cancel := context.WithTimeout(ctx, w.Refresh)
+	defer cancel()
+	done := make(chan struct{})
+	for _, st := range stores {
+		go func() {
+			defer func() { done <- struct{}{} }()
+			if err := st.Refresh(rctx); err != nil {
+				logger.Warn("store list not refreshed", "store", st.Info().ID, "error", err)
+			}
+		}()
+	}
+	for range stores {
+		<-done
+	}
+	return svc, nil
+}
+
 // Pages asks the queries of c in the pages of real stores. Finding a page and
 // reading one that was pointed to are reported apart.
 func Pages(ctx context.Context, c Case, w World, logger *slog.Logger) (Result, error) {
@@ -320,29 +349,9 @@ func Pages(ctx context.Context, c Case, w World, logger *slog.Logger) (Result, e
 	if c.Basket != nil {
 		return res, errors.New("bench: baskets run only in invented markets: no real one tells us its delivery fee yet")
 	}
-	hosts := slices.Clone(w.Stores)
-	fetcher := w.paced()
-	svc, stores, err := app.NewService(Config(hosts, filepath.Join(w.Dir, "lists")), logger, options(app.Options{
-		Fetcher: fetcher, Now: w.Now, Gap: w.Gap, SearchTimeout: 5 * time.Minute,
-	}, w.Meaning))
+	svc, err := w.open(ctx, logger)
 	if err != nil {
 		return res, err
-	}
-	if w.Refresh > 0 {
-		rctx, cancel := context.WithTimeout(ctx, w.Refresh)
-		defer cancel()
-		done := make(chan struct{})
-		for _, st := range stores {
-			go func() {
-				defer func() { done <- struct{}{} }()
-				if err := st.Refresh(rctx); err != nil {
-					logger.Warn("store list not refreshed", "store", st.Info().ID, "error", err)
-				}
-			}()
-		}
-		for range stores {
-			<-done
-		}
 	}
 	for _, q := range c.Queries {
 		a := ask(ctx, svc, q, w.Meaning)

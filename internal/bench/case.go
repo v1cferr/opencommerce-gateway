@@ -171,43 +171,49 @@ func Load(path string) (Case, error) {
 }
 
 func load(path string) (c Case, err error) {
-	b, err := os.ReadFile(path) //nolint:gosec // G304: the operator chooses the case.
-	if err != nil {
-		return c, err
-	}
-	d := yaml.NewDecoder(bytes.NewReader(b))
-	var doc map[string]any
-	if err := d.Decode(&doc); err != nil {
-		return c, err
-	}
-	if err := d.Decode(new(any)); !errors.Is(err, io.EOF) {
-		return c, errors.New("one file has one case")
-	}
-	// Through JSON, the schema and the types see the same values.
-	b, err = json.Marshal(doc)
-	if err != nil {
-		return c, err
-	}
-	var plain any
-	if err := json.Unmarshal(b, &plain); err != nil {
-		return c, err
-	}
-	schema, err := format()
-	if err != nil {
-		return c, err
-	}
-	if err := schema.Validate(plain); err != nil {
-		return c, err
-	}
-	j := json.NewDecoder(bytes.NewReader(b))
-	j.DisallowUnknownFields()
-	if err := j.Decode(&c); err != nil {
+	if err := decode(path, format, &c); err != nil {
 		return c, err
 	}
 	if want := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path)); c.ID != want {
 		return c, fmt.Errorf("the id is %s: it must be the name of the file", c.ID)
 	}
 	return c, c.check()
+}
+
+// decode reads the one document of a YAML file into v, after checking it
+// against a schema.
+func decode(path string, format func() (*jsonschema.Resolved, error), v any) error {
+	b, err := os.ReadFile(path) //nolint:gosec // G304: the operator chooses the file.
+	if err != nil {
+		return err
+	}
+	d := yaml.NewDecoder(bytes.NewReader(b))
+	var doc map[string]any
+	if err := d.Decode(&doc); err != nil {
+		return err
+	}
+	if err := d.Decode(new(any)); !errors.Is(err, io.EOF) {
+		return errors.New("one file has one document")
+	}
+	// Through JSON, the schema and the types see the same values.
+	b, err = json.Marshal(doc)
+	if err != nil {
+		return err
+	}
+	var plain any
+	if err := json.Unmarshal(b, &plain); err != nil {
+		return err
+	}
+	schema, err := format()
+	if err != nil {
+		return err
+	}
+	if err := schema.Validate(plain); err != nil {
+		return err
+	}
+	j := json.NewDecoder(bytes.NewReader(b))
+	j.DisallowUnknownFields()
+	return j.Decode(v)
 }
 
 var alertKinds = []monitor.AlertKind{monitor.AlertBelowTarget, monitor.AlertItemBelowTarget, monitor.AlertPriceDrop, monitor.AlertBackInStock}
