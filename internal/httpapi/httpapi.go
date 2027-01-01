@@ -185,12 +185,12 @@ func boolParam(w http.ResponseWriter, name, raw string, into *bool) bool {
 	return true
 }
 
-// recommendHandler serves GET /v1/recommend?q=&cep=&max_price=&gtin=&mpn=&new_only=&alternatives=.
+// recommendHandler serves GET /v1/recommend?q=&cep=&max_price=&gtin=&mpn=&new_only=&price_basis=&alternatives=.
 // The query string is never logged: the CEP is personal data.
 func recommendHandler(logger *slog.Logger, svc *service.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		v := req.URL.Query()
-		in := service.RecommendInput{Query: v.Get("q"), CEP: v.Get("cep"), MaxPrice: v.Get("max_price"), GTIN: v.Get("gtin"), MPN: v.Get("mpn")}
+		in := service.RecommendInput{Query: v.Get("q"), CEP: v.Get("cep"), MaxPrice: v.Get("max_price"), GTIN: v.Get("gtin"), MPN: v.Get("mpn"), PriceBasis: v.Get("price_basis")}
 		if !boolParam(w, "new_only", v.Get("new_only"), &in.NewOnly) {
 			return
 		}

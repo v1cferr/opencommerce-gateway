@@ -27,9 +27,9 @@ func (m *MemoryStore) CreateWatch(_ context.Context, w Watch, limit int) (Watch,
 	defer m.mu.Unlock()
 	active := 0
 	for _, x := range m.watches {
-		if x.Active && x.Kind == w.Kind && x.Target == w.Target {
+		if x.Active && SameTarget(*x, w) {
 			if w.TargetPrice != nil && (x.TargetPrice == nil || *x.TargetPrice != *w.TargetPrice) {
-				x.TargetPrice, x.Last.TargetMet = w.TargetPrice, false
+				x.TargetPrice, x.Last.TargetMet, x.Last.ItemTargetMet = w.TargetPrice, false, false
 				x.NextRunAt, x.LeaseUntil = w.NextRunAt, nil
 			}
 			return *x, nil
@@ -118,7 +118,7 @@ func (m *MemoryStore) Complete(_ context.Context, w Watch, alerts []Alert) error
 			continue
 		}
 		m.keys[a.DedupKey] = true
-		a.ID = int64(len(m.alerts) + 1)
+		a.ID, a.PriceBasis = int64(len(m.alerts)+1), w.PriceBasis
 		m.alerts = append(m.alerts, a)
 	}
 	return nil

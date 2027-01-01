@@ -285,3 +285,77 @@ func TestClaimTakesTheLongestUncheckedFirst(t *testing.T) {
 		at = at.Add(time.Hour) // the leases expired
 	}
 }
+
+// Watches of one product for other places, models or conditions are other
+// watches, and their context survives a restart.
+func TestDeliveredWatchesArePersisted(t *testing.T) {
+	s := monitorStore(t)
+	ctx := context.Background()
+	target := fmt.Sprintf("itest:%d", time.Now().UnixNano())
+	t0 := time.Now().UTC().Truncate(time.Microsecond)
+	base := monitor.Watch{Kind: monitor.KindQuery, Target: target, PriceBasis: "item", TargetPrice: brlMoney(29999), BaseInterval: time.Hour, NextRunAt: t0}
+	delivered, elsewhere, model, isNew := base, base, base, base
+	delivered.PriceBasis, delivered.CEP = "delivered", "13560000"
+	elsewhere.PriceBasis, elsewhere.CEP = "delivered", "01001000"
+	model.MPN, isNew.NewOnly = "AB01-04640100", true
+	ids := map[int64]bool{}
+	for range 2 {
+		for _, w := range []monitor.Watch{base, delivered, elsewhere, model, isNew} {
+			got, err := s.CreateWatch(ctx, w, 0)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !monitor.SameTarget(got, w) {
+				t.Errorf("stored %+v, want %+v", got, w)
+			}
+			ids[got.ID] = true
+		}
+	}
+	if len(ids) != 5 {
+		t.Fatalf("%d watches, want 5", len(ids))
+	}
+	bad := base
+	bad.PriceBasis = "delivered" // without a CEP
+	if _, err := s.CreateWatch(ctx, bad, 0); err == nil {
+		t.Error("stored a delivered watch without a CEP")
+	}
+
+	// The alert for an unconfirmed total is raised once, also by the next
+	// process, and again after the item was dearer.
+	w, _ := s.CreateWatch(ctx, delivered, 0)
+	price, clock := int64(27900), t0
+	check := func(_ context.Context, w monitor.Watch) (monitor.Result, error) {
+		if w.ID != 0 && w.CEP == "13560000" {
+			return monitor.Result{ObservedAt: clock, Undelivered: &monitor.Lead{OfferID: "o", Price: *brlMoney(price), ObservedAt: clock}}, nil
+		}
+		return monitor.Result{ObservedAt: clock}, nil
+	}
+	count := func() (n int) {
+		as, err := s.ListAlerts(ctx, 0, 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range as {
+			if a.WatchID == w.ID {
+				n++
+				if a.Kind != monitor.AlertItemBelowTarget || a.PriceBasis != "delivered" {
+					t.Errorf("alert = %+v", a)
+				}
+			}
+		}
+		return n
+	}
+	for i, step := range []struct {
+		price int64
+		want  int
+	}{{27900, 1}, {27900, 1}, {31000, 1}, {27900, 2}} {
+		price, clock = step.price, t0.Add(time.Duration(i*24)*time.Hour)
+		restarted := &monitor.Scheduler{Store: s, Check: check, Now: func() time.Time { return clock }}
+		if _, err := restarted.Tick(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if got := count(); got != step.want {
+			t.Fatalf("step %d: %d alerts, want %d", i, got, step.want)
+		}
+	}
+}

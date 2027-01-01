@@ -47,7 +47,7 @@ func New(svc *service.Service, version string) *mcp.Server {
 	}, adapt(svc.CompareOffers))
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "recommend_products",
-		Description: "Find the best options for a product across configured providers. Returns one pick (the lowest price that is confirmed, with confirmed stock), ranked alternatives (other items, each at its cheapest merchant), cheaper offers that still need checking, and caveats. Give mpn, the manufacturer part number, when the exact model matters: titles often leave out what sets variants apart. Ranking weighs confirmed price only, never specifications or seller reputation; each option lists what its source does not state under uncertain. Tell the user so.",
+		Description: "Find the best options for a product across configured providers. Returns one pick (the lowest price that is confirmed, with confirmed stock), ranked alternatives (other items, each at its cheapest merchant), cheaper offers that still need checking, and caveats. Give mpn, the manufacturer part number, when the exact model matters: titles often leave out what sets variants apart. With price_basis delivered and a cep it ranks by item plus delivery as the shop states it. Ranking weighs confirmed price only, never specifications or seller reputation; each option lists what its source does not state under uncertain. Tell the user so.",
 		Annotations: ro("Recommend products"),
 	}, adapt(svc.RecommendProducts))
 	if svc.Verifier != nil {
@@ -77,7 +77,7 @@ func New(svc *service.Service, version string) *mcp.Server {
 		no, yes := false, true
 		mcp.AddTool(s, &mcp.Tool{
 			Name:        "watch_product",
-			Description: "Start monitoring a product page (url) or a product query (query) and raise alerts when the confirmed price drops, reaches target_price, or stock comes back. Watching the same target again returns the existing watch, with the new target_price if one is given. Only do this when the user asks to be alerted.",
+			Description: "Start monitoring a product page (url) or a product query (query) and raise alerts when the confirmed price drops, reaches target_price, or stock comes back. For the price at the door, give price_basis delivered and the user's cep: below_target then means item plus delivery as the shop states it, and item_below_target means the item alone is within the target and the shop does not state the delivery, so the user has to check it. Give mpn to follow one exact model. target_price is inclusive. Watching the same target with the same options again returns the existing watch, with the new target_price if one is given. Only do this when the user asks to be alerted.",
 			Annotations: &mcp.ToolAnnotations{Title: "Watch product", ReadOnlyHint: false, IdempotentHint: true, DestructiveHint: &no, OpenWorldHint: &yes},
 		}, adapt(svc.WatchProduct))
 		mcp.AddTool(s, &mcp.Tool{
@@ -92,7 +92,7 @@ func New(svc *service.Service, version string) *mcp.Server {
 		}, adapt(svc.Unwatch))
 		mcp.AddTool(s, &mcp.Tool{
 			Name:        "list_alerts",
-			Description: "List alerts raised by watches (price_drop, below_target, back_in_stock), oldest first. Pass the returned next as after to get only new ones.",
+			Description: "List alerts raised by watches (price_drop, below_target, item_below_target, back_in_stock), oldest first. Pass the returned next as after to get only new ones.",
 			Annotations: ro("List alerts"),
 		}, adapt(svc.ListAlerts))
 	}

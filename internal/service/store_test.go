@@ -108,3 +108,10 @@ func TestGetOfferInput(t *testing.T) {
 		t.Errorf("unknown id: %v", err)
 	}
 }
+
+func (m *memStore) recorded() (out []commerce.Offer) {
+	for _, o := range m.offers {
+		out = append(out, o)
+	}
+	return out
+}

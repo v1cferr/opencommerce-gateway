@@ -30,6 +30,10 @@ const (
 	AlertPriceDrop   AlertKind = "price_drop"
 	AlertBelowTarget AlertKind = "below_target"
 	AlertBackInStock AlertKind = "back_in_stock"
+	// AlertItemBelowTarget is for watches of the delivered price: the item
+	// alone is at or below the target, but the shop does not state what the
+	// delivery costs. The total is not confirmed.
+	AlertItemBelowTarget AlertKind = "item_below_target"
 )
 
 var (
@@ -58,6 +62,8 @@ type State struct {
 	// TargetMet is true once below_target was raised, until the price goes
 	// above the target again or the target changes.
 	TargetMet bool `json:"-"`
+	// ItemTargetMet is the same for item_below_target.
+	ItemTargetMet bool `json:"-"`
 }
 
 // Watch is a durable monitoring job.
@@ -66,8 +72,17 @@ type Watch struct {
 	Kind        Kind            `json:"kind"`
 	Target      string          `json:"target"`
 	TargetPrice *commerce.Money `json:"target_price,omitempty"`
-	Active      bool            `json:"active"`
-	CreatedAt   time.Time       `json:"created_at"`
+	// PriceBasis is "item" or "delivered": whether prices include the delivery
+	// to CEP. Destination shows a part of the CEP, which is personal.
+	PriceBasis  string       `json:"price_basis"`
+	CEP         commerce.CEP `json:"-"`
+	Destination string       `json:"destination,omitempty"`
+	// MPN and NewOnly narrow a query watch to one item.
+	MPN     string `json:"mpn,omitempty"`
+	NewOnly bool   `json:"new_only,omitempty"`
+
+	Active    bool      `json:"active"`
+	CreatedAt time.Time `json:"created_at"`
 
 	BaseInterval    time.Duration `json:"-"`
 	CurrentInterval time.Duration `json:"-"`
@@ -86,6 +101,11 @@ type Watch struct {
 	Last State `json:"last"`
 }
 
+// SameTarget reports whether a and b follow the same thing.
+func SameTarget(a, b Watch) bool {
+	return a.Kind == b.Kind && a.Target == b.Target && a.PriceBasis == b.PriceBasis && a.CEP == b.CEP && a.MPN == b.MPN && a.NewOnly == b.NewOnly
+}
+
 // Result is what one check confirmed. Price and Available are nil when
 // the source did not confirm them.
 type Result struct {
@@ -93,6 +113,15 @@ type Result struct {
 	Item       string // see State.Item
 	Price      *commerce.Money
 	Available  *bool
+	ObservedAt time.Time
+	// Undelivered is the cheapest offer that only lacks its delivery cost.
+	Undelivered *Lead
+}
+
+// Lead is an offer whose item price is confirmed and whose total is not.
+type Lead struct {
+	OfferID    string
+	Price      commerce.Money
 	ObservedAt time.Time
 }
 
@@ -110,15 +139,18 @@ type Alert struct {
 	OfferID       string          `json:"offer_id"`
 	Price         *commerce.Money `json:"price,omitempty"`
 	PreviousPrice *commerce.Money `json:"previous_price,omitempty"`
-	ObservedAt    time.Time       `json:"observed_at"`
-	CreatedAt     time.Time       `json:"created_at"`
-	DedupKey      string          `json:"-"`
+	// PriceBasis is the watch's: with "delivered", prices include delivery,
+	// except in item_below_target.
+	PriceBasis string    `json:"price_basis"`
+	ObservedAt time.Time `json:"observed_at"`
+	CreatedAt  time.Time `json:"created_at"`
+	DedupKey   string    `json:"-"`
 }
 
 // Store keeps watches and alerts.
 type Store interface {
 	// CreateWatch inserts w, or returns the active watch with the same
-	// kind and target. A different target price replaces that watch's own,
+	// kind, target, price basis, CEP, part number and condition. A different target price replaces that watch's own,
 	// makes it due at w.NextRunAt and drops a check in progress. A new
 	// watch beyond limit active ones is refused with ErrLimit; 0 is no limit.
 	CreateWatch(ctx context.Context, w Watch, limit int) (Watch, error)
@@ -179,6 +211,20 @@ func Evaluate(w Watch, r Result) ([]Alert, State) {
 			next.Price, next.OfferID = &p, r.OfferID
 		}
 	}
+	if l := r.Undelivered; l != nil && w.TargetPrice != nil {
+		switch c, err := l.Price.Cmp(*w.TargetPrice); {
+		case err != nil:
+		case c > 0:
+			next.ItemTargetMet = false
+		case !prev.ItemTargetMet:
+			lead := Result{OfferID: l.OfferID, Price: &l.Price, ObservedAt: l.ObservedAt}
+			alerts = append(alerts, Alert{
+				WatchID: w.ID, Kind: AlertItemBelowTarget, OfferID: l.OfferID, Price: &l.Price, ObservedAt: l.ObservedAt,
+				DedupKey: dedupKey(w, AlertItemBelowTarget, lead),
+			})
+			next.ItemTargetMet = true
+		}
+	}
 	if r.Available != nil {
 		if *r.Available && prev.Available != nil && !*prev.Available {
 			add(AlertBackInStock)
@@ -198,7 +244,7 @@ func dedupKey(w Watch, kind AlertKind, r Result) string {
 		price = fmt.Sprint(r.Price.AmountMinor)
 	}
 	key := fmt.Sprintf("%d|%s|%s|%s|%s", w.ID, kind, r.OfferID, price, r.ObservedAt.UTC().Format(time.RFC3339Nano))
-	if kind == AlertBelowTarget && w.TargetPrice != nil {
+	if (kind == AlertBelowTarget || kind == AlertItemBelowTarget) && w.TargetPrice != nil {
 		key += fmt.Sprintf("|%d", w.TargetPrice.AmountMinor)
 	}
 	return key

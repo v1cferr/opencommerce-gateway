@@ -12,7 +12,10 @@ import (
 
 // RecommendMethod names the ranking rules, so results can be compared
 // across versions and evaluated (V1C-142).
-const RecommendMethod = "confirmed_price_v1"
+const (
+	RecommendMethod = "confirmed_price_v1"
+	DeliveredMethod = "delivered_price_v1"
+)
 
 // Limits on recommend_products.
 const (
@@ -24,6 +27,8 @@ const (
 const (
 	CaveatPriceOnly    = "Ranked by confirmed price only. Specifications, warranty and seller reputation are not weighed, and neither is condition (new, used, refurbished) unless new_only is set: compare them before buying."
 	CaveatNoShipping   = "Shipping is not included in the prices: it depends on the merchant and the destination."
+	CaveatDelivered    = "Ranked by the item's confirmed price plus the delivery cost the shop states for this CEP."
+	CaveatNoDelivery   = "Some shops do not state the delivery cost to this CEP: see to_check, and check it on the shop's page."
 	CaveatPartial      = "Some providers did not answer; cheaper offers may exist."
 	CaveatNoSources    = "No provider is configured or none answered: there is nothing to recommend."
 	CaveatNoConfirmed  = "No offer has both a confirmed price and confirmed stock; see to_check."
@@ -45,6 +50,7 @@ type RecommendInput struct {
 	MPN          string `json:"mpn,omitempty" jsonschema:"optional manufacturer part number, e.g. AB01-04640100: only offers that state it can be the pick; regional suffixes are accepted"`
 	NewOnly      bool   `json:"new_only,omitempty" jsonschema:"leave out offers stated as used or refurbished"`
 	GTIN         string `json:"gtin,omitempty" jsonschema:"optional exact item (GTIN-8, 12, 13 or 14)"`
+	PriceBasis   string `json:"price_basis,omitempty" jsonschema:"item (default) ranks and limits by the item's price; delivered adds the delivery cost to cep, and only offers whose shop states it can be the pick"`
 	Alternatives int    `json:"alternatives,omitempty" jsonschema:"how many alternatives besides the pick, 1 to 20 (default 5)"`
 }
 
@@ -58,8 +64,12 @@ type Choice struct {
 	// whether it is the Pix or the list price.
 	Price     commerce.Money `json:"price"`
 	PriceKind string         `json:"price_kind" jsonschema:"pix or list"`
+	// Total and Shipping are set when ranking by the delivered price.
+	Total    *commerce.Money         `json:"total,omitempty"`
+	Shipping *commerce.ShippingQuote `json:"shipping,omitempty"`
 	// OtherMerchants counts other offers of the same item with a
-	// confirmed price and stock; NextPrice is the cheapest of them.
+	// confirmed price and stock; NextPrice is the cheapest of them, delivered
+	// when that is the basis.
 	OtherMerchants int             `json:"other_merchants"`
 	NextPrice      *commerce.Money `json:"next_price,omitempty"`
 	Reasons        []string        `json:"reasons"`
@@ -70,14 +80,29 @@ type Choice struct {
 // ToCheck is an offer that may be cheaper than the pick but whose price,
 // stock or product is not confirmed. It is never recommended.
 type ToCheck struct {
-	Offer  commerce.Offer `json:"offer"`
-	Reason string         `json:"reason"`
+	Offer commerce.Offer `json:"offer"`
+	// Code is what is missing, one of the Check constants.
+	Code   string `json:"code" jsonschema:"what is missing: constraint, price, stock, product or delivery"`
+	Reason string `json:"reason"`
+	// EstimatedTotal is the confirmed price plus an estimated delivery. It is
+	// not what the shop charges.
+	EstimatedTotal *commerce.Money `json:"estimated_total,omitempty"`
 }
+
+// What an offer in ToCheck is missing.
+const (
+	CheckConstraint = "constraint"
+	CheckPrice      = "price"
+	CheckStock      = "stock"
+	CheckProduct    = "product"
+	CheckDelivery   = "delivery"
+)
 
 // RecommendOutput is the pick, ranked alternatives and what to check.
 type RecommendOutput struct {
 	Notice       string                    `json:"notice"`
 	Method       string                    `json:"method"`
+	PriceBasis   string                    `json:"price_basis"`
 	Pick         *Choice                   `json:"pick,omitempty"`
 	Alternatives []Choice                  `json:"alternatives"`
 	ToCheck      []ToCheck                 `json:"to_check"`
@@ -109,14 +134,27 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 	case n < 0 || n > MaxAlternatives:
 		return RecommendOutput{}, invalid("alternatives must be 1 to %d", MaxAlternatives)
 	}
+	basis, cep, err := parseBasis(in.PriceBasis, in.CEP)
+	if err != nil {
+		return RecommendOutput{}, err
+	}
 	res, err := s.SearchProducts(ctx, SearchInput{Query: in.Query, CEP: in.CEP, MaxPrice: in.MaxPrice, GTIN: in.GTIN, MPN: in.MPN, NewOnly: in.NewOnly, Limit: MaxResults})
 	if err != nil {
 		return RecommendOutput{}, err
 	}
 	out := RecommendOutput{
-		Notice: Notice, Method: RecommendMethod, Alternatives: []Choice{}, ToCheck: []ToCheck{},
+		Notice: Notice, Method: RecommendMethod, PriceBasis: basis, Alternatives: []Choice{}, ToCheck: []ToCheck{},
 		Sources: res.Sources, Partial: res.Partial, Rejected: res.Rejected,
 		Caveats: []string{CaveatPriceOnly, CaveatNoShipping},
+	}
+	var budget *commerce.Money
+	if basis == BasisDelivered {
+		out.Method, out.Caveats[1] = DeliveredMethod, CaveatDelivered
+		if in.MaxPrice != "" { // SearchProducts checked it
+			if m, err := commerce.Parse(in.MaxPrice, commerce.BRL); err == nil {
+				budget = &m
+			}
+		}
 	}
 	// A requested GTIN identifies the item; otherwise the title has to.
 	byTitle := strings.TrimSpace(in.GTIN) == ""
@@ -132,12 +170,15 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 		query += " novo"
 	}
 	type cand struct {
-		offer commerce.Offer
-		price commerce.Money
-		kind  string
+		offer    commerce.Offer
+		price    commerce.Money
+		kind     string
+		shipping *commerce.ShippingQuote
+		cost     commerce.Money // what the ranking compares
 	}
 	groups := map[string][]cand{}
 	var order []string
+	undelivered := false
 	for _, o := range res.Offers {
 		match := relevanceMatch
 		// An offer that states a GTIN passed the constraint on it.
@@ -159,23 +200,44 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 		}
 		// With constraints, only offers that satisfy them for certain.
 		if a, ok := res.Assessments[o.ID]; ok && a.Verdict != resolve.Match {
-			out.ToCheck = append(out.ToCheck, ToCheck{o, "does not confirm every constraint: " + strings.Join(a.Reasons, "; ")})
+			out.ToCheck = append(out.ToCheck, ToCheck{Offer: o, Code: CheckConstraint, Reason: "does not confirm every constraint: " + strings.Join(a.Reasons, "; ")})
 			continue
 		}
 		p, kind, okPrice := bestConfirmedPrice(o)
 		switch {
 		case !okPrice:
-			out.ToCheck = append(out.ToCheck, ToCheck{o, "price not confirmed (" + string(o.ListPrice.Status) + ")"})
+			out.ToCheck = append(out.ToCheck, ToCheck{Offer: o, Code: CheckPrice, Reason: "price not confirmed (" + string(o.ListPrice.Status) + ")"})
 			continue
 		case !inStock(o):
-			out.ToCheck = append(out.ToCheck, ToCheck{o, "stock not confirmed as available (" + string(o.Stock.Status) + ")"})
+			out.ToCheck = append(out.ToCheck, ToCheck{Offer: o, Code: CheckStock, Reason: "stock not confirmed as available (" + string(o.Stock.Status) + ")"})
 			continue
 		case match == relevanceUnknown:
-			out.ToCheck = append(out.ToCheck, ToCheck{o, "the source gives no title, so the product is not confirmed"})
+			out.ToCheck = append(out.ToCheck, ToCheck{Offer: o, Code: CheckProduct, Reason: "the source gives no title, so the product is not confirmed"})
 			continue
 		case match == relevanceSilent:
-			out.ToCheck = append(out.ToCheck, ToCheck{o, "the title does not say whether it is wired or wireless; a part number (mpn) would settle it"})
+			out.ToCheck = append(out.ToCheck, ToCheck{Offer: o, Code: CheckProduct, Reason: "the title does not say whether it is wired or wireless; a part number (mpn) would settle it"})
 			continue
+		}
+		cost, stated := p, (*commerce.ShippingQuote)(nil)
+		if basis == BasisDelivered {
+			var estimated *commerce.ShippingQuote
+			stated, estimated = shippingTo(o, cep)
+			total := plus(p, stated)
+			if total == nil {
+				c := ToCheck{Offer: o, Code: CheckDelivery, Reason: "the shop does not state the delivery cost to this CEP", EstimatedTotal: plus(p, estimated)}
+				if c.EstimatedTotal != nil {
+					c.Reason = "the delivery cost to this CEP is an estimate, not the shop's"
+				}
+				undelivered = true
+				out.ToCheck = append(out.ToCheck, c)
+				continue
+			}
+			if cost = *total; budget != nil {
+				if n, err := cost.Cmp(*budget); err != nil || n > 0 {
+					out.Rejected++
+					continue
+				}
+			}
 		}
 		key := o.ID
 		if g, ok := strings.CutPrefix(o.VariantID, "gtin:"); ok {
@@ -186,11 +248,11 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 		if _, seen := groups[key]; !seen {
 			order = append(order, key)
 		}
-		groups[key] = append(groups[key], cand{o, p, kind})
+		groups[key] = append(groups[key], cand{o, p, kind, stated, cost})
 	}
 
 	better := func(a, b cand) int {
-		if c, _ := a.price.Cmp(b.price); c != 0 {
+		if c, _ := a.cost.Cmp(b.cost); c != 0 {
 			return c
 		}
 		// Same price: more sources, then fresher, then stable by id.
@@ -211,8 +273,12 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 		g := groups[key]
 		slices.SortStableFunc(g, better)
 		c := Choice{Product: key, Offer: g[0].offer, Price: g[0].price, PriceKind: g[0].kind, OtherMerchants: len(g) - 1, Reasons: []string{reasonCheapest}}
+		if basis == BasisDelivered {
+			total := g[0].cost
+			c.Total, c.Shipping = &total, g[0].shipping
+		}
 		if len(g) > 1 {
-			next := g[1].price
+			next := g[1].cost
 			c.NextPrice = &next
 		}
 		if g[0].offer.ListPrice.Status == commerce.StatusCorroborated {
@@ -248,12 +314,16 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 	// Only offers that could beat the pick are worth checking, cheapest
 	// first. One without a price could.
 	if out.Pick != nil {
+		bestCost := out.Pick.Price
+		if out.Pick.Total != nil {
+			bestCost = *out.Pick.Total
+		}
 		out.ToCheck = slices.DeleteFunc(out.ToCheck, func(c ToCheck) bool {
 			p, ok := lowestStated(c.Offer)
 			if !ok {
 				return false
 			}
-			cmp, err := p.Cmp(out.Pick.Price)
+			cmp, err := p.Cmp(bestCost)
 			return err == nil && cmp >= 0
 		})
 	}
@@ -280,6 +350,9 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 		out.Caveats = append(out.Caveats, CaveatNoSources)
 	case out.Pick == nil:
 		out.Caveats = append(out.Caveats, CaveatNoConfirmed)
+	}
+	if undelivered {
+		out.Caveats = append(out.Caveats, CaveatNoDelivery)
 	}
 	if out.OtherProducts > 0 {
 		out.Caveats = append(out.Caveats, CaveatOther)

@@ -264,6 +264,7 @@ func inStock(o commerce.Offer) bool {
 // VerifyInput is a product page to re-read.
 type VerifyInput struct {
 	URL string `json:"url" jsonschema:"https URL of a product page on an allowed domain"`
+	CEP string `json:"cep,omitempty" jsonschema:"optional Brazilian postal code (8 digits): adds what the page states about delivery to it"`
 }
 
 // VerifyOutput is what the page itself states now.
@@ -283,13 +284,15 @@ func (s *Service) VerifyOffer(ctx context.Context, in VerifyInput) (VerifyOutput
 	if err != nil || len(raw) > MaxURLBytes || u.Scheme != "https" || u.Host == "" || u.User != nil {
 		return VerifyOutput{}, invalid("url must be an https URL without credentials, at most %d bytes", MaxURLBytes)
 	}
-	o, err := s.Verifier.LookupOffer(ctx, provider.OfferRef{URL: u.String()})
+	_, cep, err := parseBasis("", in.CEP)
 	if err != nil {
 		return VerifyOutput{}, err
 	}
-	out := VerifyOutput{Notice: Notice, Offer: sanitize(resolve.Freshen(o, s.now(), s.ttl()))}
-	s.record(ctx, []commerce.Offer{out.Offer})
-	return out, nil
+	o, err := s.verify(ctx, u.String(), cep)
+	if err != nil {
+		return VerifyOutput{}, err
+	}
+	return VerifyOutput{Notice: Notice, Offer: o}, nil
 }
 
 // --- quote_shipping ---

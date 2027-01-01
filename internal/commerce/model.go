@@ -282,6 +282,14 @@ func ParseCEP(s string) (CEP, error) {
 	return c, c.Validate()
 }
 
+// Masked is the CEP without what narrows it down to a street.
+func (c CEP) Masked() string {
+	if c.Validate() != nil {
+		return ""
+	}
+	return string(c[:5]) + "-***"
+}
+
 // Validate checks the CEP has exactly 8 digits.
 func (c CEP) Validate() error {
 	if len(c) != 8 || !isDigits(string(c)) {
