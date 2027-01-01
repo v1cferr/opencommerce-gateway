@@ -1,7 +1,7 @@
 // Package service is the gateway's use-case layer. REST and MCP are thin
 // adapters over it, so both expose exactly the same behavior, limits and
-// provenance rules. Every operation is read-only: nothing here buys,
-// reserves, pays or writes to a third party.
+// provenance rules. Nothing here buys, reserves, pays or writes to a third
+// party: the only state is the gateway's own.
 package service
 
 import (

@@ -1,6 +1,7 @@
 # Integrating agents and applications
 
-The gateway offers the same read-only operations over three transports:
+The gateway offers the same operations over three transports. They only read,
+except for watches, which are kept in the gateway itself:
 
 | Transport      | Endpoint                         | Use it for                                      |
 | -------------- | -------------------------------- | ----------------------------------------------- |
