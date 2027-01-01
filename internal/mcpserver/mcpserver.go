@@ -50,6 +50,11 @@ func New(svc *service.Service, version string) *mcp.Server {
 		Description: "Find the best options for a product across configured providers. Returns one pick (the lowest price that is confirmed, with confirmed stock), ranked alternatives (other items, each at its cheapest merchant), cheaper offers that still need checking, and caveats. Give mpn, the manufacturer part number, when the exact model matters: titles often leave out what sets variants apart. With price_basis delivered and a cep it ranks by item plus delivery as the shop states it. Ranking weighs confirmed price only, never specifications or seller reputation; each option lists what its source does not state under uncertain. Tell the user so.",
 		Annotations: ro("Recommend products"),
 	}, adapt(svc.RecommendProducts))
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "plan_basket",
+		Description: "Plan where to buy a whole shopping list or the ingredients of a recipe for the least money: how many packs of what, and in which market. It only plans; nothing is bought or put in a cart. 'best' has a total only when a market's fees are known, which is rare today: otherwise show 'markets' with their 'problems', and never present 'items' as the total. Substitutes are in no plan until you ask the person about 'to_approve' and call again with approved set for those they accept. 'missing' are numbers into 'needs'. Show the caveats. Long lists take up to 25 seconds; if 'incomplete' names something, the same list asked again soon gets further.",
+		Annotations: ro("Plan basket"),
+	}, adapt(svc.PlanBasket))
 	if svc.Verifier != nil {
 		mcp.AddTool(s, &mcp.Tool{
 			Name:        "verify_offer",

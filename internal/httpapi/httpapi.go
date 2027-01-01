@@ -91,6 +91,7 @@ func NewRouter(logger *slog.Logger, db Pinger, svc *service.Service, opts ...Opt
 		r.Get("/v1/search", searchHandler(logger, svc))
 		r.Get("/v1/compare", compareHandler(logger, svc))
 		r.Get("/v1/recommend", recommendHandler(logger, svc))
+		r.Post("/v1/baskets/plan", jsonHandler(logger, svc.PlanBasket))
 		r.Get("/v1/offers", func(w http.ResponseWriter, req *http.Request) {
 			// The id goes in the query string: offer ids embed URLs.
 			out, err := svc.GetOffer(req.Context(), service.GetOfferInput{ID: req.URL.Query().Get("id")})
