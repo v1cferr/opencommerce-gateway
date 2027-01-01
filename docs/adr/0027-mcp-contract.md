@@ -1,6 +1,6 @@
 # ADR 0027: The MCP tools are a versioned contract
 
-Status: Proposed (V1C-143)
+Status: Accepted (V1C-143)
 
 ## Context
 
