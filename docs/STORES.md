@@ -46,6 +46,8 @@ What the offers of a few pages stated, from all over the list of each store. A s
 
 Delivery was stated by none of them.
 
+`guerra-digital` is on the platform Nuvemshop, whose stores answer searches from agents. The gateway asks that endpoint instead of reading pages: one request gives up to 20 offers with price and stock, and no instalments. Why, and what it never does there, is in [ADR 0029](adr/0029-search-of-the-store.md). To read its sitemap instead, name its host in `OCG_DISCOVERY_STORES`.
+
 ## Look at a store
 
 Read its terms of use first. Then:
