@@ -38,6 +38,8 @@ func Describe(err error) (status int, message string) {
 		return http.StatusUnprocessableEntity, "the carrier rejected the request"
 	case errors.Is(err, ErrItemChanged):
 		return http.StatusUnprocessableEntity, ErrItemChanged.Error()
+	case errors.Is(err, ErrListTooLong):
+		return http.StatusUnprocessableEntity, ErrListTooLong.Error()
 	case errors.Is(err, ErrTooManyWatches):
 		return http.StatusConflict, err.Error()
 	case errors.Is(err, provider.ErrNotFound):

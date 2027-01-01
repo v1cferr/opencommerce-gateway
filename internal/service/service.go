@@ -59,6 +59,8 @@ type Service struct {
 	// Terms, when set, says what markets charge besides the items. Without it
 	// a basket has no total.
 	Terms MarketTerms
+	// BasketTime is how long a list may take; 0 is no limit.
+	BasketTime time.Duration
 	// Store, when set, keeps every offer returned by search and verify.
 	Store Store
 	// OnStoreError receives recording failures, which never fail a read.

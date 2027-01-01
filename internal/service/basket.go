@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/basket"
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
@@ -24,9 +25,21 @@ const (
 	CaveatPix        = "Some prices are only for who pays with Pix: see price_kind."
 	CaveatLimited    = "There were too many packs to try every combination. Others may cost less, or reach a minimum order."
 	CaveatQuantity   = "Shops say that an item is available, not how many of it there are."
-	maxBasketChecks  = 5 // for each need
+	CaveatIncomplete = "Some sources were not, or not fully, searched for a part of the list: see incomplete. That something is missing there does not mean that nobody sells it. Pages of stores are kept for some minutes, so the same list asked again soon gets further."
+	CaveatMarkets    = "More markets sell a part of the list. Only the plans that fill the most of it are shown."
 	reasonDisputed   = "a model says that the title is of another product, but its words are not"
 )
+
+// Limits of a list, besides those of the plan in package basket.
+const (
+	maxBasketChecks  = 5 // offers to check, for each need
+	maxBasketMarkets = 10
+	maxSubstitutes   = 5 // for each need
+	maxNot           = 30
+)
+
+// ErrListTooLong is a plan that was not ready in time.
+var ErrListTooLong = errors.New("the list takes too long to plan: ask for fewer things at once, or for fewer markets")
 
 // MarketTerms says what a market adds to the price of the items: delivery,
 // minimum order, coupons. An integration with a market implements it.
@@ -36,34 +49,34 @@ type MarketTerms interface {
 
 // BasketInput is a list to buy.
 type BasketInput struct {
-	Needs []BasketNeed `json:"needs"`
-	CEP   string       `json:"cep,omitempty"`
+	Needs []BasketNeed `json:"needs" jsonschema:"what to buy, 1 to 14 things"`
+	CEP   string       `json:"cep,omitempty" jsonschema:"optional Brazilian postal code (8 digits) to deliver to"`
 	// MaxMarkets is over how many markets the list may be split; 0 is 1.
-	MaxMarkets int `json:"max_markets,omitempty"`
+	MaxMarkets int `json:"max_markets,omitempty" jsonschema:"over how many markets the list may be split, 1 to 3 (default 1)"`
 }
 
 // BasketNeed is one thing on the list.
 type BasketNeed struct {
-	Name string `json:"name"`
+	Name string `json:"name" jsonschema:"what the person calls it; each thing on the list has its own"`
 	BasketWant
 	// Recipe is what is used of it, when that is known. It may be less than
 	// Amount, which is then what to buy. Without Amount, it is bought for the
 	// most that the recipe uses.
-	Recipe *Recipe `json:"recipe,omitempty"`
+	Recipe *Recipe `json:"recipe,omitempty" jsonschema:"what a recipe uses of it: an amount, or a count of a household measure with each and source"`
 	// Substitutes are what the person may accept in its place.
-	Substitutes []Substitute `json:"substitutes,omitempty"`
+	Substitutes []Substitute `json:"substitutes,omitempty" jsonschema:"other products that may do, up to 5; they are in no plan until the person agrees"`
 }
 
 // Recipe is how much of something is used: an Amount, or a Count of a
 // household Measure, such as 14 to 16 of "colher de sopa". What one of them
 // holds depends on the food, so Each comes with the Source that says it.
 type Recipe struct {
-	Amount  string `json:"amount,omitempty"`
-	Count   int64  `json:"count,omitempty"`
-	UpTo    int64  `json:"up_to,omitempty"`
-	Measure string `json:"measure,omitempty"`
-	Each    string `json:"each,omitempty"`
-	Source  string `json:"source,omitempty"`
+	Amount  string `json:"amount,omitempty" jsonschema:"such as 720 ml; then nothing else is given"`
+	Count   int64  `json:"count,omitempty" jsonschema:"how many of the measure"`
+	UpTo    int64  `json:"up_to,omitempty" jsonschema:"the most of them, for a range such as 14 to 16"`
+	Measure string `json:"measure,omitempty" jsonschema:"household measure, such as colher de sopa"`
+	Each    string `json:"each,omitempty" jsonschema:"what one measure of this food holds, such as 16 g"`
+	Source  string `json:"source,omitempty" jsonschema:"the reference that says what it holds; never a guess"`
 }
 
 // uses is the least and the most that the recipe takes.
@@ -134,21 +147,21 @@ func (n BasketNeed) resolved() (BasketNeed, *BasketAmount, error) {
 
 // BasketWant describes a product and how much of it is needed.
 type BasketWant struct {
-	Query string `json:"query"`
+	Query string `json:"query" jsonschema:"the product in Portuguese, as titles of shops name it, without the amount"`
 	// Packaging is the one that is wanted, when it matters, such as "lata".
-	Packaging string `json:"packaging,omitempty"`
+	Packaging string `json:"packaging,omitempty" jsonschema:"only when it matters, such as lata, caixinha, garrafa, pote, sache, pacote or vidro"`
 	// Not are words of other products that the query would also find. Several
 	// words in one entry have to follow each other in the title.
-	Not    []string `json:"not,omitempty"`
-	Amount string   `json:"amount,omitempty"` // such as "395 g", "1.5 l" or "3 un"
+	Not    []string `json:"not,omitempty" jsonschema:"words of other products that the query would also find, up to 30, such as condensado for leite integral"`
+	Amount string   `json:"amount,omitempty" jsonschema:"how much to buy, such as 395 g, 1.5 l or 3 un; optional with a recipe"`
 }
 
 // Substitute is another product and what is different about it.
 type Substitute struct {
-	Why string `json:"why"`
+	Why string `json:"why" jsonschema:"what is different about it, in words for the person"`
 	// Approved: the person agreed to it. Until then it is in no plan, only in
 	// IfApproved.
-	Approved bool `json:"approved,omitempty"`
+	Approved bool `json:"approved,omitempty" jsonschema:"true only after the person agreed to this substitute"`
 	BasketWant
 }
 
@@ -201,6 +214,8 @@ type BasketOutput struct {
 	Caveats []string                  `json:"caveats"`
 	Sources []federation.SourceReport `json:"sources"`
 	Partial bool                      `json:"partial"`
+	// Incomplete are the needs that some source was not fully searched for.
+	Incomplete []string `json:"incomplete"`
 }
 
 // packagings contradict each other. Those on one line are the same.
@@ -225,6 +240,17 @@ func packaging(s string) string {
 }
 
 func (w BasketWant) check() (basket.Amount, error) {
+	if len(w.Not) > maxNot {
+		return basket.Amount{}, invalid("at most %d words can be left out of one thing", maxNot)
+	}
+	for _, n := range w.Not {
+		if err := short("not", n, 100); err != nil {
+			return basket.Amount{}, err
+		}
+	}
+	if err := cmp.Or(short("packaging", w.Packaging, 100), short("amount", w.Amount, 30)); err != nil {
+		return basket.Amount{}, err
+	}
 	a, err := basket.ParseAmount(w.Amount)
 	if err != nil {
 		return a, invalid("%v", err)
@@ -236,6 +262,24 @@ func (w BasketWant) check() (basket.Amount, error) {
 		return a, invalid("packaging %q is not known", w.Packaging)
 	}
 	return a, nil
+}
+
+// queries are what to search for. A search reads few pages of each store, so
+// the packaging is searched for too, and not only looked for in what is found.
+func (w BasketWant) queries() []string {
+	qs := []string{w.Query}
+	if w.Packaging != "" {
+		qs = append(qs, w.Query+" "+w.Packaging)
+	}
+	return qs
+}
+
+// short refuses a text of the caller that is longer than it can need to be.
+func short(field, s string, most int) error {
+	if utf8.RuneCountInString(s) > most {
+		return invalid("%s must have at most %d characters", field, most)
+	}
+	return nil
 }
 
 // text is the product in words, for a model.
@@ -323,46 +367,102 @@ func (w BasketWant) fit(title string, opinion resolve.Sameness) (resolve.Samenes
 	return resolve.Same, size, ""
 }
 
+// parse checks the whole list before anything is searched for, and says how
+// much to buy for what comes from a recipe.
+func (in BasketInput) parse() (BasketInput, []BasketAmount, error) {
+	if len(in.Needs) == 0 || len(in.Needs) > basket.MaxNeeds || in.MaxMarkets < 0 || in.MaxMarkets > basket.MaxMarkets {
+		return in, nil, invalid("a list has 1 to %d needs, and up to %d markets", basket.MaxNeeds, basket.MaxMarkets)
+	}
+	searchable := func(w BasketWant) error {
+		for _, q := range w.queries() {
+			if _, _, err := (SearchInput{Query: q, CEP: in.CEP}).parse(); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	var amounts []BasketAmount
+	names := map[string]bool{}
+	in.Needs = slices.Clone(in.Needs)
+	for i, n := range in.Needs {
+		if n.Name == "" || names[n.Name] {
+			return in, nil, invalid("each need has a name of its own")
+		}
+		names[n.Name] = true
+		if err := short("name", n.Name, 100); err != nil {
+			return in, nil, err
+		}
+		if r := n.Recipe; r != nil {
+			if err := cmp.Or(short("amount", r.Amount, 30), short("each", r.Each, 30), short("measure", r.Measure, 100), short("source", r.Source, 500)); err != nil {
+				return in, nil, err
+			}
+		}
+		if len(n.Substitutes) > maxSubstitutes {
+			return in, nil, invalid("a need has at most %d substitutes", maxSubstitutes)
+		}
+		n, a, err := n.resolved()
+		if err == nil {
+			err = searchable(n.BasketWant)
+		}
+		if err != nil {
+			return in, nil, err
+		}
+		in.Needs[i] = n
+		if a != nil {
+			amounts = append(amounts, *a)
+		}
+		for _, sub := range n.Substitutes {
+			if sub.Why == "" {
+				return in, nil, invalid("a substitute says what is different about it")
+			}
+			_, err := sub.check()
+			if err := cmp.Or(short("why", sub.Why, 300), err, searchable(sub.BasketWant)); err != nil {
+				return in, nil, err
+			}
+		}
+	}
+	return in, amounts, nil
+}
+
 // PlanBasket searches for everything on a list and plans where to buy it for
 // the least money. Only offers with a confirmed price and stock, whose title
 // says what they are and how much is in them, are in a plan. It never fills a
 // cart: see Approval.
-func (s *Service) PlanBasket(ctx context.Context, in BasketInput) (BasketOutput, error) {
+//
+// With a BasketTime, what was not searched for by three quarters of it is
+// left out, and said to be. The rest is for the plan.
+func (s *Service) PlanBasket(parent context.Context, in BasketInput) (BasketOutput, error) {
 	out := BasketOutput{Notice: Notice, Approval: Approval, Needs: []string{}, Markets: []basket.Plan{}, Offers: map[string]commerce.Offer{},
-		ToCheck: []BasketCheck{}, Caveats: []string{CaveatQuantity}, Sources: []federation.SourceReport{}}
-	if len(in.Needs) == 0 || len(in.Needs) > basket.MaxNeeds || in.MaxMarkets < 0 || in.MaxMarkets > basket.MaxMarkets {
-		return out, invalid("a list has 1 to %d needs, and up to %d markets", basket.MaxNeeds, basket.MaxMarkets)
+		ToCheck: []BasketCheck{}, Caveats: []string{CaveatQuantity}, Sources: []federation.SourceReport{}, Incomplete: []string{}}
+	in, amounts, err := in.parse()
+	if err != nil {
+		return out, err
 	}
-	in.Needs = slices.Clone(in.Needs)
-	for i, n := range in.Needs {
-		if n.Name == "" || slices.Contains(out.Needs, n.Name) {
-			return out, invalid("each need has a name of its own")
-		}
+	out.Amounts = amounts
+	for _, n := range in.Needs {
 		out.Needs = append(out.Needs, n.Name)
-		n, a, err := n.resolved()
-		if err != nil {
-			return out, err
+	}
+	ctx, searching := parent, parent
+	if s.BasketTime > 0 {
+		var stop, stopSearch context.CancelFunc
+		ctx, stop = context.WithTimeout(parent, s.BasketTime)
+		defer stop()
+		searching, stopSearch = context.WithTimeout(ctx, s.BasketTime*3/4)
+		defer stopSearch()
+	}
+	late := func(err error) error {
+		if parent.Err() == nil && ctx.Err() != nil {
+			return ErrListTooLong
 		}
-		in.Needs[i] = n
-		if a != nil {
-			out.Amounts = append(out.Amounts, *a)
-		}
-		for _, sub := range n.Substitutes {
-			if _, err := sub.check(); err != nil {
-				return out, err
-			}
-			if sub.Why == "" {
-				return out, invalid("a substitute says what is different about it")
-			}
-		}
+		return err
 	}
 	found := map[string]commerce.Offer{}
 	var options, waiting []basket.Option // waiting for the person to agree
 	for i, n := range in.Needs {
 		var checks []BasketCheck
 		for j, w := range append([]Substitute{{BasketWant: n.BasketWant}}, n.Substitutes...) {
-			offers, err := s.basketOffers(ctx, w.BasketWant, in.CEP, &out)
-			if err != nil {
+			offers, err := s.basketOffers(searching, n.Name, w.BasketWant, in.CEP, &out)
+			if err = cmp.Or(err, parent.Err()); err != nil {
 				return out, err
 			}
 			said, err := s.meanings(ctx, w.text(), offers)
@@ -444,7 +544,11 @@ func (s *Service) PlanBasket(ctx context.Context, in BasketInput) (BasketOutput,
 	req := basket.Request{Needs: len(in.Needs), Options: options, Terms: fees, MaxMarkets: in.MaxMarkets, Now: s.now()}
 	res, err := basket.Optimize(ctx, req)
 	if err != nil {
-		return out, err
+		return out, late(err)
+	}
+	if len(res.Markets) > maxBasketMarkets {
+		res.Markets = res.Markets[:maxBasketMarkets]
+		out.caveat(CaveatMarkets)
 	}
 	out.Best, out.Markets = res.Best, res.Markets
 	limited := res.Limited
@@ -457,7 +561,7 @@ func (s *Service) PlanBasket(ctx context.Context, in BasketInput) (BasketOutput,
 		req.Options = slices.Concat(options, waiting)
 		more, err := basket.Optimize(ctx, req)
 		if err != nil {
-			return out, err
+			return out, late(err)
 		}
 		if p := more.Best; p != nil && p.Substitutes && (res.Best == nil || len(p.Missing) < len(res.Best.Missing)) {
 			out.IfApproved, limited = p, limited || more.Limited
@@ -494,7 +598,7 @@ func (s *Service) PlanBasket(ctx context.Context, in BasketInput) (BasketOutput,
 		}
 	}
 	if out.Partial {
-		out.caveat(CaveatPartial)
+		out.caveat(CaveatIncomplete)
 	}
 	return out, nil
 }
@@ -537,20 +641,23 @@ func (o *BasketOutput) caveat(c string) {
 	}
 }
 
-// basketOffers searches for w. A search reads few pages of each store, so
-// the packaging is searched for too, and not only looked for in what is found.
-func (s *Service) basketOffers(ctx context.Context, w BasketWant, cep string, out *BasketOutput) ([]commerce.Offer, error) {
-	queries := []string{w.Query}
-	if w.Packaging != "" && strings.TrimSpace(w.Query) != "" {
-		queries = append(queries, w.Query+" "+w.Packaging)
-	}
+// basketOffers searches for w, which may fill need, until ctx ends.
+func (s *Service) basketOffers(ctx context.Context, need string, w BasketWant, cep string, out *BasketOutput) ([]commerce.Offer, error) {
 	var offers []commerce.Offer
-	for _, q := range queries {
-		res, err := s.SearchProducts(ctx, SearchInput{Query: q, CEP: cep, Limit: MaxResults, NewOnly: true})
-		if err != nil {
-			return nil, err
+	for _, q := range w.queries() {
+		res := SearchOutput{Partial: true}
+		if ctx.Err() == nil {
+			var err error
+			if res, err = s.SearchProducts(ctx, SearchInput{Query: q, CEP: cep, Limit: MaxResults, NewOnly: true}); err != nil {
+				return nil, err
+			}
 		}
-		out.Partial = out.Partial || res.Partial
+		if res.Partial {
+			out.Partial = true
+			if !slices.Contains(out.Incomplete, need) {
+				out.Incomplete = append(out.Incomplete, need)
+			}
+		}
 		for _, r := range res.Sources {
 			if !slices.ContainsFunc(out.Sources, func(x federation.SourceReport) bool { return x.ProviderID == r.ProviderID && x.Outcome == r.Outcome }) {
 				out.Sources = append(out.Sources, r)
