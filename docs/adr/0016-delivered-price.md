@@ -28,7 +28,9 @@ the page: it appears after the CEP is typed in a form.
   - `below_target`: the total is confirmed and within the target.
   - `item_below_target`: the item alone is within the target, and the store
     does not state the delivery. The person has to check it. It is raised
-    again only after a check confirmed a price and found no such offer.
+    again only after a check confirmed a price and found no such offer. An
+    item that is still within the target, and whose delivery turned out to
+    take it over, is such an offer: nothing got cheaper.
 - **A watch is identified by kind, target, basis, CEP, part number and
   condition.** The same product for two addresses is two watches.
 - **A source that fails is not a price that rose.** While the shop of the

@@ -21,12 +21,14 @@ const textEvidenceID = "ev-text"
 // The patterns are narrow on purpose: "R$ 100,00 5% de desconto no Pix" says
 // that Pix is still to be discounted.
 var (
-	pixLabel = regexp.MustCompile(`(?i)^\s*\(?\s*(?:[-–]\s*\d+\s*%\s*)?(?:à vista\s+)?(?:no|via|com|pelo)\s+pix\b`)
+	pixLabel = regexp.MustCompile(`(?i)^\s*\(?\s*(?:[-–]\s*\d+\s*%\s*)?(?:à vista\s+)?(?:no|via|com|pelo)\s+(?:boleto\s+ou\s+)?pix\b`)
 	// Without ":" or "por" it may be a badge or belong to the price before.
-	pixBefore = regexp.MustCompile(`(?i)\b(?:no|via|com|pelo)\s+pix\s*(?::|\bpor)\s*$`)
+	pixBefore = regexp.MustCompile(`(?i)\bpix\s*:\s*$|\b(?:no|via|com|pelo)\s+pix\s+por\s*$|\bpre[cç]o\s+(?:no|via|com)\s+pix\s*$`)
 	// The label belongs to the price after it, or tells what Pix would give:
 	// "R$ 299,90 no Pix: R$ 284,90", "com Pix você ganha 5% de desconto".
-	pixGives  = regexp.MustCompile(`(?i)^[\s,.]*(?:voc[eê]\s+)?ganh[ae]\s+(?:mais\s+|at[eé]\s+)?(?:\d+\s*%|R\$\s*[\d.,]+)\s*(?:de\s+desconto|off)\b`)
+	pixGives = regexp.MustCompile(`(?i)^[\s,]*(?:voc[eê]\s+)?ganh[ae]\s+(?:mais\s+|at[eé]\s+)?(?:\d+\s*%|R\$\s*[\d.,]+)\s*(?:de\s+desconto|off)\b`)
+	// condition makes that a discount that not everybody gets.
+	condition = regexp.MustCompile(`(?i)^[^$.]{0,60}?(?:cupom|c[oó]digo|primeira|pr[oó]xim)`)
 	nextPrice = regexp.MustCompile(`(?i)^\s*(:|por\b)?\s*R\$\s*(\d[\d.\s]*,\s*\d{2})`)
 	// limit is an amount to spend, as in "frete grátis acima de R$ 199,00".
 	limit = regexp.MustCompile(`(?i)(?:\bacima de|\bcompras? (?:de|a partir de)|\bm[ií]nim[oa](?: de)?|\bfrete[^$]{0,20} a partir de)\s*:?\s*$`)
@@ -90,17 +92,16 @@ func addVisible(o *commerce.Offer, page []byte, sellerKnown bool) {
 }
 
 // labelledPix reports whether the text after price says that it is the Pix
-// price. A lower price right after the label is the one the label is for, if
-// ":" or "por" says so, or if it is no instalment and has no label of its own.
-// In doubt the price is the Pix one: a buyer must not count on paying it with
-// a card.
+// price. A lower price right after the label is the one the label is for only
+// if ":" or "por" says so. In doubt the price is the Pix one: a buyer must not
+// count on paying it with a card.
 func labelledPix(after string, price commerce.Money) bool {
 	label := pixLabel.FindString(after)
 	if label == "" {
 		return false
 	}
 	rest := after[len(label):]
-	if pixGives.MatchString(rest) {
+	if gain := pixGives.FindString(rest); gain != "" && !condition.MatchString(rest[len(gain):]) {
 		return false
 	}
 	m := nextPrice.FindStringSubmatch(rest)
@@ -108,11 +109,7 @@ func labelledPix(after string, price commerce.Money) bool {
 		return true
 	}
 	next, ok := parseBRL(m[2])
-	if !ok || next.AmountMinor >= price.AmountMinor {
-		return true
-	}
-	near := next.AmountMinor >= price.AmountMinor*7/10 // a discount, not an instalment
-	return m[1] == "" && (!near || pixLabel.MatchString(rest[len(m[0]):]))
+	return !ok || next.AmountMinor >= price.AmountMinor || m[1] == ""
 }
 
 // parseBRL reads "1.389,99", also with spaces between its parts.

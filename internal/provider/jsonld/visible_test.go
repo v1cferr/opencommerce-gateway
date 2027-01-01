@@ -57,7 +57,7 @@ func TestPriceIsLabelledAsThePageLabelsIt(t *testing.T) {
 		"same for both":     {"100.00", `<b>R$ 100,00</b> no Pix <b>R$ 100,00</b> em 2x de R$ 50,00 sem juros`, 10000, 10000},
 		"another product":   {"100.00", `<b>R$ 1.100,00</b> no Pix <i>R$ 100,000</i>`, 10000, 0},
 		"pix comes next":    {"299.90", `R$ 299,90 No Pix: R$ 284,90`, 29990, 0},
-		"next, no colon":    {"299.90", `R$ 299,90 no Pix R$ 284,90`, 29990, 0},
+		"next, no colon":    {"299.90", `R$ 299,90 no Pix R$ 284,90`, 0, 29990}, // either way it can be paid with Pix
 		"next, with por":    {"299.90", `R$ 299,90 via Pix por R$ 284,90`, 29990, 0},
 		"card comes next":   {"284.90", `R$ 284,90 no Pix R$ 299,90 em até 10x de R$ 29,99`, 0, 28490},
 		"a gain with pix":   {"299.90", `R$ 299,90 com Pix você ganha 5% de desconto`, 29990, 0},
@@ -71,6 +71,14 @@ func TestPriceIsLabelledAsThePageLabelsIt(t *testing.T) {
 		"what it saves":     {"284.90", `R$ 284,90 no Pix R$ 15,00 de desconto`, 0, 28490},
 		"next product":      {"284.90", `R$ 284,90 no Pix R$ 209,90 no Pix Mouse Outro`, 0, 28490},
 		"half with Pix":     {"299.90", `R$ 299,90 No Pix: R$ 129,90`, 29990, 0},
+		"first purchase":    {"299.90", `R$ 299,90 no Pix. Ganhe 10% de desconto na primeira compra`, 0, 29990},
+		"with a coupon":     {"299.90", `R$ 299,90 no Pix Ganhe 10% OFF com o cupom BEMVINDO`, 0, 29990},
+		"on the next one":   {"299.90", `R$ 299,90 no Pix, ganhe R$ 20,00 de desconto na próxima compra`, 0, 29990},
+		"a coupon price":    {"299.90", `R$ 299,90 no Pix R$ 279,90 com cupom`, 0, 29990},
+		"a product near":    {"299.90", `R$ 299,90 à vista no Pix R$ 269,90 Mouse Outro`, 0, 29990},
+		"only the word":     {"299.90", `Pix: R$ 299,90 Cartão: R$ 333,22`, 0, 29990},
+		"price with Pix":    {"299.90", `Preço no Pix R$ 299,90 Cartão R$ 333,22`, 0, 29990},
+		"boleto or Pix":     {"299.90", `R$ 299,90 à vista no boleto ou Pix`, 0, 29990},
 		"in a script":       {"100.00", `<script>var x = "R$ 100,00 no Pix"</script>`, 10000, 0},
 		"split in spans":    {"389.99", `<span>R$</span> <span>389</span><span>,</span><span>99</span> <span>no Pix</span>`, 0, 38999},
 		"cents apart":       {"1389.99", `R$ 1.389<sup>,99</sup> no Pix`, 0, 138999},
@@ -135,6 +143,11 @@ func TestSellerWarrantyConditionAndPartNumber(t *testing.T) {
 		t.Errorf("warranty = %+v", o.WarrantyMonths)
 	}
 	// The product says one thing and its offer another: both are kept.
+	for _, form := range []string{"Used", "used", "https://schema.org/UsedCondition/", "usedCondition"} {
+		if o = read(t, shopPage("350.00", `,"itemCondition":"`+form+`"`, "")); o.Condition == nil || o.Condition.Value == nil || *o.Condition.Value != commerce.ConditionUsed {
+			t.Errorf("%s: %+v", form, o.Condition)
+		}
+	}
 	for _, second := range []string{"UsedCondition", "RefurbishedCondition"} {
 		o = read(t, `<script type="application/ld+json">{"@type":"Product","name":"Mouse","itemCondition":"NewCondition",
 			"offers":{"price":"350.00","priceCurrency":"BRL","itemCondition":"https://schema.org/`+second+`"}}</script>`)

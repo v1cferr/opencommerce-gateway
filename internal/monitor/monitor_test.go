@@ -578,10 +578,12 @@ func TestWhenTheItemAlertIsOver(t *testing.T) {
 		r    Result
 		over bool
 	}{
-		"another offer has a total": {Result{OfferID: "b", Price: brl(35000), Available: yes(), ObservedAt: at}, true},
-		"its shop did not answer":   {Result{OfferID: "b", Price: brl(35000), Available: yes(), ObservedAt: at, LeadUnseen: true}, false},
-		"a cheaper total hides it":  {Result{OfferID: "b", Price: brl(27000), Available: yes(), ObservedAt: at, LeadHidden: true}, false},
-		"nothing was confirmed":     {Result{ObservedAt: at}, false},
+		"another offer has a total":                       {Result{OfferID: "b", Price: brl(35000), Available: yes(), ObservedAt: at}, true},
+		"its shop did not answer":                         {Result{OfferID: "b", Price: brl(35000), Available: yes(), ObservedAt: at, LeadUnseen: true}, false},
+		"a cheaper total hides it":                        {Result{OfferID: "b", Price: brl(27000), Available: yes(), ObservedAt: at, LeadHidden: true}, false},
+		"its total is known, and the item costs the same": {Result{OfferID: "a", Price: brl(31000), Available: yes(), ObservedAt: at, LeadWithin: true}, false},
+		"and a dearer one lacks its delivery":             {Result{OfferID: "a", Price: brl(31000), Available: yes(), ObservedAt: at, LeadWithin: true, Undelivered: &Lead{OfferID: "c", Price: *brl(36000), ObservedAt: at}}, false},
+		"nothing was confirmed":                           {Result{ObservedAt: at}, false},
 	} {
 		if _, next := Evaluate(w, c.r); next.ItemTargetMet == c.over || (next.ItemOffer == "") != c.over {
 			t.Errorf("%s: %+v", name, next)
