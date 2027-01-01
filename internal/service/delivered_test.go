@@ -12,6 +12,7 @@ import (
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
 	"github.com/v1cferr/opencommerce-gateway/internal/federation"
 	"github.com/v1cferr/opencommerce-gateway/internal/monitor"
+	"github.com/v1cferr/opencommerce-gateway/internal/provider"
 )
 
 const testCEP = "13560-000" // a public CEP of São Carlos, SP
@@ -492,5 +493,95 @@ func TestTheLeadMovesToAnotherShop(t *testing.T) {
 		if n := w.day(i, p[0], p[1]); n != 1 {
 			t.Errorf("day %d: %d alerts", i, n)
 		}
+	}
+}
+
+// onePage answers every address with one offer.
+type onePage struct{ o commerce.Offer }
+
+func (*onePage) Info() provider.Info { return provider.Info{ID: "p"} }
+func (p *onePage) LookupOffer(context.Context, provider.OfferRef) (commerce.Offer, error) {
+	return p.o, nil
+}
+
+// watched runs a daily check of a query watch on what shops offer each day.
+func watched(t *testing.T, basis string, days ...[]commerce.Offer) []monitor.Alert {
+	t.Helper()
+	return watchedFor(t, WatchInput{Query: "exemplo viper m3", PriceBasis: basis}, -1, days...)
+}
+
+// watchedFor does it for any watch. On the day partial, a source fails.
+func watchedFor(t *testing.T, in WatchInput, partial int, days ...[]commerce.Offer) []monitor.Alert {
+	t.Helper()
+	s, f := svc()
+	st, clock := monitor.NewMemoryStore(), now
+	s.Monitor, s.Now, s.WatchInterval = st, func() time.Time { return clock }, time.Hour
+	in.TargetPrice = "299.99"
+	if in.PriceBasis == BasisDelivered {
+		in.CEP = testCEP
+	}
+	page := &onePage{}
+	s.Verifier = page
+	if _, err := s.WatchProduct(context.Background(), in); err != nil {
+		t.Fatal(err)
+	}
+	sched := &monitor.Scheduler{Store: st, Check: s.CheckWatch, Now: s.Now}
+	for i, offers := range days {
+		clock = now.Add(time.Duration(i*24) * time.Hour)
+		f.res = federation.Result{Partial: i == partial, Sources: []federation.SourceReport{{ProviderID: "p", Outcome: federation.OutcomeOK}}}
+		for _, o := range offers {
+			o.ObservedAt, o.Evidence[0].RetrievedAt = clock, clock
+			page.o = o
+			f.res.Offers = append(f.res.Offers, o)
+		}
+		if _, err := sched.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return st.Alerts()
+}
+
+func TestAQueryWatchSeesARestock(t *testing.T) {
+	in := mouse("a.example", "Mouse Exemplo Viper M3", 25000)
+	gone := mouse("a.example", "Mouse Exemplo Viper M3", 25000)
+	gone.Stock = commerce.Known(commerce.StatusVerified, commerce.StockOutOfStock, "e1")
+	unsure := mouse("b.example", "Mouse Exemplo Viper M3", 24000)
+	unsure.Stock = commerce.Unknown[commerce.StockState]()
+	var kinds []monitor.AlertKind
+	for _, a := range watched(t, BasisItem, []commerce.Offer{in}, []commerce.Offer{gone}, []commerce.Offer{gone}, []commerce.Offer{in}, []commerce.Offer{in}) {
+		kinds = append(kinds, a.Kind)
+	}
+	if !slices.Equal(kinds, []monitor.AlertKind{monitor.AlertBelowTarget, monitor.AlertBackInStock}) {
+		t.Errorf("alerts: %v", kinds)
+	}
+	// Nor is it known when a shop did not answer.
+	if got := watchedFor(t, WatchInput{Query: "exemplo viper m3", PriceBasis: BasisItem}, 1, []commerce.Offer{in}, []commerce.Offer{gone}, []commerce.Offer{in}); len(got) != 1 {
+		t.Errorf("alerts: %+v", got)
+	}
+	// Another shop may have it: nobody knows that it is sold out.
+	if got := watched(t, BasisItem, []commerce.Offer{in}, []commerce.Offer{gone, unsure}, []commerce.Offer{in}); len(got) != 1 {
+		t.Errorf("alerts: %+v", got)
+	}
+}
+
+// The item costs the same all the time. Only what is known of its delivery
+// changes.
+func TestDeliveryThatComesAndGoesIsNotNews(t *testing.T) {
+	silent := func(price int64) []commerce.Offer {
+		return []commerce.Offer{mouse("a.example", "Mouse Exemplo Viper M3", price)}
+	}
+	stated := func(price int64) []commerce.Offer {
+		return []commerce.Offer{ship(mouse("a.example", "Mouse Exemplo Viper M3", price), "13560000", 6000, commerce.StatusVerified)}
+	}
+	if got := watched(t, BasisDelivered, silent(25000), stated(25000), silent(25000), stated(25000), silent(25000)); len(got) != 1 {
+		t.Errorf("alerts: %+v", got)
+	}
+	page := WatchInput{URL: silent(25000)[0].URL, PriceBasis: BasisDelivered}
+	if got := watchedFor(t, page, -1, silent(25000), stated(25000), silent(25000)); len(got) != 1 {
+		t.Errorf("alerts of a page: %+v", got)
+	}
+	// It got dearer in between, so the second fall is news.
+	if got := watched(t, BasisDelivered, silent(25000), stated(32000), silent(25000)); len(got) != 2 {
+		t.Errorf("alerts: %+v", got)
 	}
 }
