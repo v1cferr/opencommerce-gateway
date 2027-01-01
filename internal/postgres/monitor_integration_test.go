@@ -6,11 +6,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
 	"github.com/v1cferr/opencommerce-gateway/internal/monitor"
@@ -360,8 +365,107 @@ func TestDeliveredWatchesArePersisted(t *testing.T) {
 		}
 	}
 	// Which offer it was about is remembered, for when its shop is down.
-	if got, err := s.CreateWatch(ctx, delivered, 0); err != nil || got.Last.ItemOffer != "o" || !got.Last.ItemTargetMet {
+	got, err := s.CreateWatch(ctx, delivered, 0)
+	if err != nil || got.Last.ItemOffer != "o" || !got.Last.ItemTargetMet || got.Last.ItemSeenAt == nil || !got.Last.ItemSeenAt.Equal(clock) {
 		t.Errorf("last = %+v, %v", got.Last, err)
+	}
+}
+
+// The shop of the first item is gone for 30 days, and each day another
+// process makes the check. The time of last sight is what it has to go by.
+func TestSecondItemIsToldAcrossRestarts(t *testing.T) {
+	s, ctx := monitorStore(t), context.Background()
+	t0 := time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC) // nothing else is due then
+	w, err := s.CreateWatch(ctx, monitor.Watch{
+		Kind: monitor.KindQuery, Target: fmt.Sprintf("itest:%d", time.Now().UnixNano()), PriceBasis: "delivered", CEP: "01001000",
+		TargetPrice: brlMoney(29999), BaseInterval: time.Hour, NextRunAt: t0,
+	}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for day := range 31 {
+		clock := t0.AddDate(0, 0, day)
+		check := func(_ context.Context, w monitor.Watch) (monitor.Result, error) {
+			if day == 0 {
+				return monitor.Result{ObservedAt: clock, Undelivered: &monitor.Lead{OfferID: "first", Price: *brlMoney(25000), ObservedAt: clock}}, nil
+			}
+			return monitor.Result{
+				ObservedAt: clock, Undelivered: &monitor.Lead{OfferID: "second", Price: *brlMoney(26000), ObservedAt: clock},
+				LeadUnseen: w.Last.ItemOffer == "first", LeadFound: w.Last.ItemOffer == "second",
+			}, nil
+		}
+		process := &monitor.Scheduler{Store: s, Check: check, Now: func() time.Time { return clock }}
+		if st, err := process.Tick(ctx); err != nil || st.Checked != 1 {
+			t.Fatalf("day %d: %+v %v", day, st, err)
+		}
+	}
+	as, err := s.ListAlerts(ctx, 0, 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, a := range as {
+		if a.WatchID == w.ID {
+			got = append(got, a.OfferID)
+		}
+	}
+	if !slices.Equal(got, []string{"first", "second"}) {
+		t.Errorf("alerts about %v, want one for each", got)
+	}
+}
+
+// migrateTo brings the schema to a version, up or down.
+func migrateTo(t *testing.T, s *MonitorStore, version int64) {
+	t.Helper()
+	sub, err := fs.Sub(migrations, "migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := stdlib.OpenDBFromPool(s.pool)
+	defer func() { _ = db.Close() }()
+	p, err := goose.NewProvider(goose.DialectPostgres, db, sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = p.DownTo(context.Background(), version); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = p.UpTo(context.Background(), version); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A watch that told an item before its time was stored is kept, and starts to
+// wait for that shop at its next check.
+func TestWatchFromBeforeTheTimeOfLastSight(t *testing.T) {
+	s, ctx := monitorStore(t), context.Background()
+	t.Cleanup(func() { _, _ = Migrate(ctx, s.pool, slog.New(slog.DiscardHandler)) })
+	w, err := s.CreateWatch(ctx, monitor.Watch{
+		Kind: monitor.KindQuery, Target: fmt.Sprintf("itest:%d", time.Now().UnixNano()), PriceBasis: "delivered", CEP: "01001000",
+		TargetPrice: brlMoney(29999), BaseInterval: time.Hour, NextRunAt: time.Date(2001, 1, 1, 0, 0, 0, 0, time.UTC),
+	}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	migrateTo(t, s, 5)
+	if _, err := s.pool.Exec(ctx, `UPDATE commerce.watches SET last_item_target_met = true, last_item_offer_id = 'first' WHERE id = $1`, w.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Migrate(ctx, s.pool, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.Claim(ctx, w.NextRunAt, time.Minute, 1)
+	if err != nil || len(got) != 1 || got[0].ID != w.ID || !got[0].Last.ItemTargetMet || got[0].Last.ItemSeenAt != nil {
+		t.Fatalf("after the migration: %+v %v", got, err)
+	}
+	second := monitor.Result{Undelivered: &monitor.Lead{OfferID: "second", Price: *brlMoney(26000)}, LeadUnseen: true}
+	as, next := monitor.Evaluate(got[0], second, w.NextRunAt)
+	if len(as) != 0 || next.ItemSeenAt == nil || next.ItemOffer != "first" {
+		t.Fatalf("first check: %+v %+v", as, next)
+	}
+	got[0].Last = next
+	if as, _ = monitor.Evaluate(got[0], second, w.NextRunAt.Add(48*time.Hour)); len(as) != 1 || as[0].OfferID != "second" {
+		t.Errorf("48 hours later: %+v", as)
 	}
 }
 
@@ -373,13 +477,14 @@ func TestItemOfferColumnOnEitherDatabase(t *testing.T) {
 		"without the column": `ALTER TABLE commerce.watches DROP COLUMN last_item_offer_id`,
 		"with it":            `SELECT 1`,
 	} {
+		migrateTo(t, s, 5)
 		for _, q := range []string{before, `DELETE FROM goose_db_version WHERE version_id = 5`} {
 			if _, err := s.pool.Exec(ctx, q); err != nil {
 				t.Fatal(err)
 			}
 		}
-		if n, err := Migrate(ctx, s.pool, slog.New(slog.DiscardHandler)); err != nil || n != 1 {
-			t.Fatalf("%s: %d migrations, %v", name, n, err)
+		if _, err := Migrate(ctx, s.pool, slog.New(slog.DiscardHandler)); err != nil {
+			t.Fatalf("%s: %v", name, err)
 		}
 		if _, err := s.pool.Exec(ctx, `SELECT last_item_offer_id FROM commerce.watches LIMIT 1`); err != nil {
 			t.Errorf("%s: %v", name, err)

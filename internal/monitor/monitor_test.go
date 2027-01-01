@@ -30,38 +30,38 @@ func kinds(as []Alert) []AlertKind {
 func TestEvaluate(t *testing.T) {
 	w := Watch{ID: 1, TargetPrice: brl(180000)}
 	// First confirmed observation already under target.
-	as, s := Evaluate(w, Result{OfferID: "o", Price: brl(175000), Available: yes(), ObservedAt: t0})
+	as, s := Evaluate(w, Result{OfferID: "o", Price: brl(175000), Available: yes(), ObservedAt: t0}, t0)
 	if got := kinds(as); len(got) != 1 || got[0] != AlertBelowTarget {
 		t.Fatalf("first under target: %v", got)
 	}
 	w.Last = s
 	// Further drop: price_drop only (already below target).
-	as, s = Evaluate(w, Result{OfferID: "o", Price: brl(170000), Available: yes(), ObservedAt: t0.Add(time.Hour)})
+	as, s = Evaluate(w, Result{OfferID: "o", Price: brl(170000), Available: yes(), ObservedAt: t0.Add(time.Hour)}, t0)
 	if got := kinds(as); len(got) != 1 || got[0] != AlertPriceDrop {
 		t.Fatalf("drop: %v", got)
 	}
 	w.Last = s
 	// Unconfirmed: no alert and nothing erased.
-	as, s = Evaluate(w, Result{OfferID: "o", ObservedAt: t0.Add(2 * time.Hour)})
+	as, s = Evaluate(w, Result{OfferID: "o", ObservedAt: t0.Add(2 * time.Hour)}, t0)
 	if len(as) != 0 || s.Price == nil || *s.Price != *brl(170000) {
 		t.Fatalf("unconfirmed: %v %+v", kinds(as), s)
 	}
 	// Out of stock, then back: back_in_stock once.
 	w.Last = s
-	_, s = Evaluate(w, Result{OfferID: "o", Available: no(), ObservedAt: t0.Add(3 * time.Hour)})
+	_, s = Evaluate(w, Result{OfferID: "o", Available: no(), ObservedAt: t0.Add(3 * time.Hour)}, t0)
 	w.Last = s
-	as, _ = Evaluate(w, Result{OfferID: "o", Available: yes(), ObservedAt: t0.Add(4 * time.Hour)})
+	as, _ = Evaluate(w, Result{OfferID: "o", Available: yes(), ObservedAt: t0.Add(4 * time.Hour)}, t0)
 	if got := kinds(as); len(got) != 1 || got[0] != AlertBackInStock {
 		t.Fatalf("back in stock: %v", got)
 	}
 	// Available on the first observation is not "back".
-	as, _ = Evaluate(Watch{ID: 2}, Result{OfferID: "o", Available: yes(), ObservedAt: t0})
+	as, _ = Evaluate(Watch{ID: 2}, Result{OfferID: "o", Available: yes(), ObservedAt: t0}, t0)
 	if len(as) != 0 {
 		t.Fatalf("first availability alerted: %v", kinds(as))
 	}
 	// Price rising above target and dropping below again: below_target again.
 	w = Watch{ID: 3, TargetPrice: brl(180000), Last: State{OfferID: "o", Price: brl(190000)}}
-	as, _ = Evaluate(w, Result{OfferID: "o", Price: brl(179900), ObservedAt: t0})
+	as, _ = Evaluate(w, Result{OfferID: "o", Price: brl(179900), ObservedAt: t0}, t0)
 	if got := kinds(as); len(got) != 2 {
 		t.Fatalf("cross below target: %v", got)
 	}
@@ -280,7 +280,7 @@ func TestPriceAlertsWaitForStock(t *testing.T) {
 	step := func(r Result) []AlertKind {
 		t.Helper()
 		r.OfferID, r.ObservedAt = "o", t0
-		as, next := Evaluate(w, r)
+		as, next := Evaluate(w, r, t0)
 		w.Last = next
 		return kinds(as)
 	}
@@ -466,8 +466,8 @@ func TestSoldOutPriceIsNoBaseline(t *testing.T) {
 		{"dropped while sold out", 8000, 8000, []AlertKind{AlertPriceDrop, AlertBackInStock}},
 	} {
 		w := Watch{ID: 1, Last: State{OfferID: "o", Price: brl(10000), Available: yes()}}
-		_, w.Last = Evaluate(w, Result{OfferID: "o", Price: brl(tc.soldOut), Available: no(), ObservedAt: t0})
-		as, _ := Evaluate(w, Result{OfferID: "o", Price: brl(tc.back), Available: yes(), ObservedAt: t0})
+		_, w.Last = Evaluate(w, Result{OfferID: "o", Price: brl(tc.soldOut), Available: no(), ObservedAt: t0}, t0)
+		as, _ := Evaluate(w, Result{OfferID: "o", Price: brl(tc.back), Available: yes(), ObservedAt: t0}, t0)
 		if !slices.Equal(kinds(as), tc.want) || as[0].PreviousPrice == nil || *as[0].PreviousPrice != *brl(10000) {
 			t.Errorf("%s: %+v", tc.name, as)
 		}
@@ -585,7 +585,7 @@ func TestWhenTheItemAlertIsOver(t *testing.T) {
 		"and a dearer one lacks its delivery":             {Result{OfferID: "a", Price: brl(31000), Available: yes(), ObservedAt: at, LeadWithin: true, Undelivered: &Lead{OfferID: "c", Price: *brl(36000), ObservedAt: at}}, false},
 		"nothing was confirmed":                           {Result{ObservedAt: at}, false},
 	} {
-		if _, next := Evaluate(w, c.r); next.ItemTargetMet == c.over || (next.ItemOffer == "") != c.over {
+		if _, next := Evaluate(w, c.r, at); next.ItemTargetMet == c.over || (next.ItemOffer == "") != c.over {
 			t.Errorf("%s: %+v", name, next)
 		}
 	}

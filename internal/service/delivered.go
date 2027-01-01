@@ -106,7 +106,7 @@ func (s *Service) checkPage(ctx context.Context, w monitor.Watch) (monitor.Resul
 	if known && item != w.Last.Item || moved && !known {
 		return monitor.Result{}, ErrItemChanged
 	}
-	r := monitor.Result{OfferID: o.ID, Item: item, ObservedAt: o.ObservedAt}
+	r := monitor.Result{OfferID: o.ID, Item: item, ObservedAt: o.ObservedAt, LeadFound: true}
 	if confirmed(o.Stock.Status) && o.Stock.Value != nil {
 		v := inStock(o)
 		r.Available = &v
@@ -134,7 +134,7 @@ func (s *Service) checkQuery(ctx context.Context, w monitor.Watch) (monitor.Resu
 		return monitor.Result{}, err
 	}
 	unseen := func(id string) bool { return out.Partial && id != "" && !out.seen[id] }
-	r := monitor.Result{ObservedAt: s.now(), Unseen: unseen(w.Last.OfferID), LeadUnseen: unseen(w.Last.ItemOffer)}
+	r := monitor.Result{ObservedAt: s.now(), Unseen: unseen(w.Last.OfferID), LeadUnseen: unseen(w.Last.ItemOffer), LeadFound: out.seen[w.Last.ItemOffer]}
 	// The cheapest offer that only lacks the delivery cost.
 	for _, c := range out.ToCheck {
 		if p, _, ok := bestConfirmedPrice(c.Offer); ok && c.Code == CheckDelivery {

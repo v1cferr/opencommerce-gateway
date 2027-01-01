@@ -177,9 +177,9 @@ func (s *Scheduler) step(ctx context.Context, w Watch, now time.Time, st *Stats)
 		s.logger().WarnContext(ctx, "watch check failed", "watch", w.ID, "failures", w.Failures, "next_run_at", w.NextRunAt, "error", err)
 		return s.Store.Complete(ctx, w, nil)
 	}
-	price, lead := kept(w, r)
+	price, lead := kept(w, r, now)
 	confirmed := r.confirmed() && !price && !lead
-	alerts, next := Evaluate(w, r)
+	alerts, next := Evaluate(w, r, now)
 	changed := changedState(w.Last, next)
 	w.Last = next
 	if confirmed {

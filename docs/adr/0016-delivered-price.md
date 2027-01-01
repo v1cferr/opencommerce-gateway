@@ -36,7 +36,14 @@ the page: it appears after the CEP is typed in a form.
 - **A source that fails is not a price that rose.** While the shop of the
   last price cannot be read, a dearer offer elsewhere changes nothing in the
   watch, so the same price does not alert again when the shop is back. After
-  48 hours without that shop the watch goes on with the others.
+  48 hours without that shop, or two checks when they are further apart, the
+  watch goes on with the others.
+- **The item of `item_below_target` has a time of last sight of its own.** The
+  rule above counts from the last confirmed price, and another shop may confirm
+  one every day. So the watch stores when a check last found that item. When
+  that is 48 hours ago, another item within the target is news, also if it was
+  there all along. Each outage longer than that may tell the other item once
+  more.
 - **A budget is compared with the lower of the list and the Pix price.** ADR
   0012 used the list price. In Brazil the advertised price is mostly the Pix
   one, and `price_kind` says which it is.
