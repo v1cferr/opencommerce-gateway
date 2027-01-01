@@ -71,4 +71,12 @@ Auto-add does not bring issues that already existed.
 
 ## State
 
-Nothing of the above exists yet: see the pull request of this page.
+On 2027-01-01:
+
+- [x] The issues that the Project will hold exist, with what each waits for.
+- [x] Jira shows the pull requests of this repository.
+- [ ] The Project, its fields, views and items. The sign-in of `gh` on the
+      maintainer's machine has no `project` scope yet.
+- [ ] The built-in workflows, by hand, after the Project exists.
+
+Whoever changes one of these edits this list.
