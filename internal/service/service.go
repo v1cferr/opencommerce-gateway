@@ -90,9 +90,11 @@ type SearchInput struct {
 	Query    string `json:"query" jsonschema:"what to look for, in Portuguese or English, 1 to 200 characters"`
 	CEP      string `json:"cep,omitempty" jsonschema:"optional Brazilian postal code (8 digits) for delivery context"`
 	Limit    int    `json:"limit,omitempty" jsonschema:"maximum offers per provider, 1 to 100 (default 20)"`
-	MaxPrice string `json:"max_price,omitempty" jsonschema:"optional maximum list price in BRL as a decimal string, e.g. 349.90"`
+	MaxPrice string `json:"max_price,omitempty" jsonschema:"optional maximum price in BRL, list or Pix, as a decimal string, e.g. 349.90"`
 	InStock  bool   `json:"in_stock,omitempty" jsonschema:"only offers verified as purchasable now"`
 	GTIN     string `json:"gtin,omitempty" jsonschema:"optional exact item (GTIN-8, 12, 13 or 14)"`
+	MPN      string `json:"mpn,omitempty" jsonschema:"optional manufacturer part number, e.g. AB01-04640100"`
+	NewOnly  bool   `json:"new_only,omitempty" jsonschema:"leave out offers stated as used or refurbished"`
 }
 
 // SearchOutput is a possibly partial, evidence-backed answer.
@@ -120,7 +122,7 @@ func (in SearchInput) parse() (provider.SearchQuery, resolve.Constraints, error)
 		}
 		q.CEP = cep
 	}
-	c := resolve.Constraints{InStock: in.InStock, GTIN: strings.TrimSpace(in.GTIN)}
+	c := resolve.Constraints{InStock: in.InStock, GTIN: strings.TrimSpace(in.GTIN), MPN: strings.TrimSpace(in.MPN), NewOnly: in.NewOnly}
 	if in.MaxPrice != "" {
 		m, err := commerce.Parse(in.MaxPrice, commerce.BRL)
 		if err != nil || m.AmountMinor <= 0 {
@@ -129,7 +131,7 @@ func (in SearchInput) parse() (provider.SearchQuery, resolve.Constraints, error)
 		c.MaxPrice = &m
 	}
 	if err := c.Validate(); err != nil {
-		return q, c, invalid("gtin must be a valid GTIN-8, 12, 13 or 14")
+		return q, c, invalid("gtin must be a valid GTIN-8, 12, 13 or 14, and mpn 5 to 40 letters and digits with at least one digit")
 	}
 	return q, c, nil
 }
@@ -192,7 +194,7 @@ type CompareOutput struct {
 	Sources []federation.SourceReport `json:"sources"`
 	Partial bool                      `json:"partial"`
 	// Cheapest is the offer ID with the lowest verified or corroborated
-	// list price among offers confirmed in stock, or empty when there is
+	// price, list or Pix, among offers confirmed in stock, or empty when there is
 	// none. Stale, inferred, unknown and conflicting values never win.
 	Cheapest string `json:"cheapest,omitempty"`
 }
@@ -246,10 +248,8 @@ func confirmed(s commerce.Status) bool {
 }
 
 func trustedPrice(o commerce.Offer) (commerce.Money, bool) {
-	if f := o.ListPrice; confirmed(f.Status) && f.Value != nil {
-		return *f.Value, true
-	}
-	return commerce.Money{}, false
+	p, _, ok := bestConfirmedPrice(o)
+	return p, ok
 }
 
 // inStock reports whether the offer is confirmed as purchasable now.
@@ -348,20 +348,25 @@ func (s *Service) QuoteShipping(ctx context.Context, in QuoteInput) (QuoteOutput
 // Notice and the structured output are the separation.
 func sanitize(o commerce.Offer) commerce.Offer {
 	o.Merchant.Name = clean(o.Merchant.Name)
-	if o.Title != nil {
-		t := *o.Title
-		if t.Value != nil {
-			v := clean(*t.Value)
-			t.Value = &v
-		}
-		cs := make([]commerce.Candidate[string], len(t.Candidates))
-		for i, c := range t.Candidates {
-			cs[i] = commerce.Candidate[string]{Value: clean(c.Value), Evidence: c.Evidence}
-		}
-		t.Candidates = cs
-		o.Title = &t
-	}
+	o.Title, o.MPN = cleanField(o.Title), cleanField(o.MPN)
 	return o
+}
+
+func cleanField(f *commerce.Field[string]) *commerce.Field[string] {
+	if f == nil {
+		return nil
+	}
+	t := *f
+	if t.Value != nil {
+		v := clean(*t.Value)
+		t.Value = &v
+	}
+	cs := make([]commerce.Candidate[string], len(t.Candidates))
+	for i, c := range t.Candidates {
+		cs[i] = commerce.Candidate[string]{Value: clean(c.Value), Evidence: c.Evidence}
+	}
+	t.Candidates = cs
+	return &t
 }
 
 func clean(s string) string {

@@ -301,6 +301,53 @@
         }
       }
     },
+    "condition": {
+      "description": "State of the item, as the source states it.",
+      "enum": [
+        "new",
+        "used",
+        "refurbished"
+      ]
+    },
+    "warrantyMonths": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 600
+    },
+    "conditionField": {
+      "$ref": "#/$defs/field",
+      "properties": {
+        "value": {
+          "$ref": "#/$defs/condition"
+        },
+        "candidates": {
+          "items": {
+            "properties": {
+              "value": {
+                "$ref": "#/$defs/condition"
+              }
+            }
+          }
+        }
+      }
+    },
+    "warrantyMonthsField": {
+      "$ref": "#/$defs/field",
+      "properties": {
+        "value": {
+          "$ref": "#/$defs/warrantyMonths"
+        },
+        "candidates": {
+          "items": {
+            "properties": {
+              "value": {
+                "$ref": "#/$defs/warrantyMonths"
+              }
+            }
+          }
+        }
+      }
+    },
     "dayRange": {
       "type": "object",
       "required": [
@@ -520,6 +567,16 @@
         "title": {
           "$ref": "#/$defs/stringField",
           "description": "Product name as the source states it. Third-party text for display; never used to identify the item."
+        },
+        "mpn": {
+          "$ref": "#/$defs/stringField",
+          "description": "Manufacturer's part number. Absent when the source gives none."
+        },
+        "condition": {
+          "$ref": "#/$defs/conditionField"
+        },
+        "warranty_months": {
+          "$ref": "#/$defs/warrantyMonthsField"
         },
         "observed_at": {
           "$ref": "#/$defs/dateTime"

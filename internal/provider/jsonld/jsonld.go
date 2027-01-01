@@ -118,6 +118,7 @@ func (v *Verifier) LookupOffer(ctx context.Context, ref provider.OfferRef) (comm
 		return commerce.Offer{}, err
 	}
 	o := toOffer(p, resp, method)
+	addVisible(&o, resp.Body, namesSeller(p))
 	return o, o.Validate()
 }
 
@@ -193,12 +194,15 @@ func (v *Verifier) allowed(ctx context.Context, u *url.URL) error {
 // --- JSON-LD extraction ---
 
 type ldProduct struct {
-	name   string
-	gtin   string
-	brand  string
-	sku    string
-	url    string
-	offers []ldOffer
+	name  string
+	gtin  string
+	brand string
+	sku   string
+	mpn   string
+	url   string
+	// condition is schema.org's itemCondition, of the product.
+	condition string
+	offers    []ldOffer
 }
 
 type ldOffer struct {
@@ -207,6 +211,7 @@ type ldOffer struct {
 	availability string
 	seller       string
 	url          string
+	condition    string
 }
 
 func extractProducts(page []byte) ([]ldProduct, error) {
@@ -308,7 +313,7 @@ func str(v any) string {
 }
 
 func product(m map[string]any) ldProduct {
-	p := ldProduct{name: str(m["name"]), brand: str(m["brand"]), sku: str(m["sku"]), url: str(m["url"])}
+	p := ldProduct{name: str(m["name"]), brand: str(m["brand"]), sku: str(m["sku"]), mpn: str(m["mpn"]), url: str(m["url"]), condition: str(m["itemCondition"])}
 	for _, k := range []string{"gtin13", "gtin14", "gtin12", "gtin8", "gtin"} {
 		if g := str(m[k]); g != "" {
 			p.gtin = g
@@ -330,7 +335,7 @@ func product(m map[string]any) ldProduct {
 		of := ldOffer{
 			price: m2num(om["price"]), currency: str(om["priceCurrency"]),
 			availability: str(om["availability"]), seller: str(om["seller"]),
-			url: str(om["url"]),
+			url: str(om["url"]), condition: str(om["itemCondition"]),
 		}
 		if hasType(om, "AggregateOffer") {
 			p.offers = append(p.offers, priceRange(of, m2num(om["lowPrice"]), m2num(om["highPrice"]))...)
@@ -398,6 +403,14 @@ func toOffer(p ldProduct, resp egress.Response, method commerce.Method) commerce
 	if commerce.ValidGTIN(p.gtin) {
 		o.VariantID = "gtin:" + p.gtin
 	}
+	if p.mpn != "" {
+		f := commerce.Known(commerce.StatusVerified, p.mpn, evidenceID)
+		o.MPN = &f
+	}
+	if c, ok := itemCondition(p); ok {
+		f := commerce.Known(commerce.StatusVerified, c, evidenceID)
+		o.Condition = &f
+	}
 
 	// Prices: one distinct value is verified; several distinct values on
 	// the same page are reported as a conflict, never silently picked.
@@ -454,6 +467,39 @@ func toOffer(p ldProduct, resp egress.Response, method commerce.Method) commerce
 		o.Stock = commerce.Known(commerce.StatusVerified, stock[0], evidenceID)
 	}
 	return o
+}
+
+func namesSeller(p ldProduct) bool {
+	return slices.ContainsFunc(p.offers, func(o ldOffer) bool { return o.seller != "" })
+}
+
+// itemCondition is what every statement on the item agrees on.
+func itemCondition(p ldProduct) (commerce.Condition, bool) {
+	var got commerce.Condition
+	stated := []string{p.condition}
+	for _, o := range p.offers {
+		stated = append(stated, o.condition)
+	}
+	for _, s := range stated {
+		var c commerce.Condition
+		switch s[strings.LastIndex(s, "/")+1:] {
+		case "":
+			continue
+		case "NewCondition":
+			c = commerce.ConditionNew
+		case "UsedCondition", "DamagedCondition":
+			c = commerce.ConditionUsed
+		case "RefurbishedCondition":
+			c = commerce.ConditionRefurbished
+		default:
+			return "", false
+		}
+		if got != "" && got != c {
+			return "", false
+		}
+		got = c
+	}
+	return got, got != ""
 }
 
 func containsMoney(ms []commerce.Money, m commerce.Money) bool {
@@ -560,6 +606,12 @@ func combine(chosen ldProduct, ps []ldProduct, page *url.URL, match func(ldProdu
 			p.offers = append(p.offers, x.offers...)
 			if p.name == "" {
 				p.name = x.name
+			}
+			if p.mpn == "" {
+				p.mpn = x.mpn
+			}
+			if p.condition == "" {
+				p.condition = x.condition
 			}
 			if x.sku != "" {
 				skus[x.sku] = true

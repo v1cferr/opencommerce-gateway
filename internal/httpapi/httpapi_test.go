@@ -441,3 +441,20 @@ func TestWatchEndpoints(t *testing.T) {
 		t.Errorf("unwatch twice: %d", code)
 	}
 }
+
+func TestExactItemParameters(t *testing.T) {
+	h := NewRouter(slog.New(slog.DiscardHandler), fakePinger{}, svcFor(fakeSearch{}))
+	for path, want := range map[string]int{
+		"/v1/recommend?q=mouse&mpn=AB01-04640100&new_only=true": http.StatusOK,
+		"/v1/search?q=mouse&mpn=AB01-04640100&new_only=1":       http.StatusOK,
+		"/v1/recommend?q=mouse&mpn=V3":                          http.StatusBadRequest,
+		"/v1/recommend?q=mouse&new_only=maybe":                  http.StatusBadRequest,
+		"/v1/search?q=mouse&in_stock=maybe":                     http.StatusBadRequest,
+	} {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://localhost"+path, nil))
+		if rec.Code != want {
+			t.Errorf("%s = %d %s, want %d", path, rec.Code, rec.Body, want)
+		}
+	}
+}

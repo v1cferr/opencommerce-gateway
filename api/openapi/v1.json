@@ -90,7 +90,7 @@
             "name": "max_price",
             "in": "query",
             "required": false,
-            "description": "Maximum list price, BRL decimal string",
+            "description": "Maximum price, the lower of list and Pix, BRL decimal string",
             "schema": {
               "type": "string",
               "pattern": "^[0-9]+(\\.[0-9]{1,2})?$"
@@ -113,6 +113,26 @@
             "schema": {
               "type": "string",
               "pattern": "^([0-9]{8}|[0-9]{12,14})$"
+            }
+          },
+          {
+            "name": "mpn",
+            "in": "query",
+            "required": false,
+            "description": "Manufacturer part number: only offers that state it are confirmed as the item. Regional suffixes are accepted",
+            "schema": {
+              "type": "string",
+              "minLength": 5,
+              "maxLength": 60
+            }
+          },
+          {
+            "name": "new_only",
+            "in": "query",
+            "required": false,
+            "description": "Leave out offers stated as used or refurbished",
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -230,7 +250,7 @@
             "name": "max_price",
             "in": "query",
             "required": false,
-            "description": "Budget: maximum list price, BRL decimal string",
+            "description": "Maximum price, the lower of list and Pix, BRL decimal string",
             "schema": {
               "type": "string",
               "pattern": "^[0-9]+(\\.[0-9]{1,2})?$"
@@ -244,6 +264,26 @@
             "schema": {
               "type": "string",
               "pattern": "^([0-9]{8}|[0-9]{12,14})$"
+            }
+          },
+          {
+            "name": "mpn",
+            "in": "query",
+            "required": false,
+            "description": "Manufacturer part number: only offers that state it are confirmed as the item. Regional suffixes are accepted",
+            "schema": {
+              "type": "string",
+              "minLength": 5,
+              "maxLength": 60
+            }
+          },
+          {
+            "name": "new_only",
+            "in": "query",
+            "required": false,
+            "description": "Leave out offers stated as used or refurbished",
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -1024,6 +1064,13 @@
             "items": {
               "type": "string"
             }
+          },
+          "uncertain": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What a buyer may care about and the source does not state"
           }
         }
       },

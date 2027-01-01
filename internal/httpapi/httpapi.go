@@ -154,7 +154,10 @@ type apiError struct {
 func searchHandler(logger *slog.Logger, svc *service.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		v := req.URL.Query()
-		in := service.SearchInput{Query: v.Get("q"), CEP: v.Get("cep"), MaxPrice: v.Get("max_price"), GTIN: v.Get("gtin")}
+		in := service.SearchInput{Query: v.Get("q"), CEP: v.Get("cep"), MaxPrice: v.Get("max_price"), GTIN: v.Get("gtin"), MPN: v.Get("mpn")}
+		if !boolParam(w, "new_only", v.Get("new_only"), &in.NewOnly) || !boolParam(w, "in_stock", v.Get("in_stock"), &in.InStock) {
+			return
+		}
 		if raw := v.Get("limit"); raw != "" {
 			n, err := strconv.Atoi(raw)
 			if err != nil || n < 1 {
@@ -163,25 +166,34 @@ func searchHandler(logger *slog.Logger, svc *service.Service) http.HandlerFunc {
 			}
 			in.Limit = n
 		}
-		if raw := v.Get("in_stock"); raw != "" {
-			b, err := strconv.ParseBool(raw)
-			if err != nil {
-				writeJSON(w, http.StatusBadRequest, apiError{"in_stock must be true or false"})
-				return
-			}
-			in.InStock = b
-		}
 		out, err := svc.SearchProducts(req.Context(), in)
 		respond(w, req, logger, out, err)
 	}
 }
 
-// recommendHandler serves GET /v1/recommend?q=&cep=&max_price=&gtin=&alternatives=.
+// boolParam reads an optional true/false parameter, or answers 400.
+func boolParam(w http.ResponseWriter, name, raw string, into *bool) bool {
+	if raw == "" {
+		return true
+	}
+	b, err := strconv.ParseBool(raw)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, apiError{name + " must be true or false"})
+		return false
+	}
+	*into = b
+	return true
+}
+
+// recommendHandler serves GET /v1/recommend?q=&cep=&max_price=&gtin=&mpn=&new_only=&alternatives=.
 // The query string is never logged: the CEP is personal data.
 func recommendHandler(logger *slog.Logger, svc *service.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		v := req.URL.Query()
-		in := service.RecommendInput{Query: v.Get("q"), CEP: v.Get("cep"), MaxPrice: v.Get("max_price"), GTIN: v.Get("gtin")}
+		in := service.RecommendInput{Query: v.Get("q"), CEP: v.Get("cep"), MaxPrice: v.Get("max_price"), GTIN: v.Get("gtin"), MPN: v.Get("mpn")}
+		if !boolParam(w, "new_only", v.Get("new_only"), &in.NewOnly) {
+			return
+		}
 		if raw := v.Get("alternatives"); raw != "" {
 			n, err := strconv.Atoi(raw)
 			if err != nil || n < 1 {

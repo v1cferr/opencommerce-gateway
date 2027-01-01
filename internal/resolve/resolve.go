@@ -212,17 +212,12 @@ func mergeGroup(key string, members []commerce.Offer) commerce.Offer {
 	out.PixPrice = mergeField(collect(members, func(o commerce.Offer) commerce.Field[commerce.Money] { return o.PixPrice }), remap, providerOf, used)
 	out.Installments = mergeField(collect(members, func(o commerce.Offer) commerce.Field[commerce.InstallmentPlan] { return o.Installments }), remap, providerOf, used)
 	out.Stock = mergeField(collect(members, func(o commerce.Offer) commerce.Field[commerce.StockState] { return o.Stock }), remap, providerOf, used)
+	out.MPN = firstField(members, remap, func(o commerce.Offer) *commerce.Field[string] { return o.MPN })
+	out.Condition = mergeOptional(members, remap, providerOf, func(o commerce.Offer) *commerce.Field[commerce.Condition] { return o.Condition })
+	out.WarrantyMonths = mergeOptional(members, remap, providerOf, func(o commerce.Offer) *commerce.Field[int] { return o.WarrantyMonths })
 	// Titles differ in wording between sources without being a conflict:
 	// the first one from the most trusted tier is shown.
-	for _, level := range []int{2, 1, 0} {
-		for i, m := range members {
-			if out.Title == nil && m.Title != nil && m.Title.Value != nil && tier(m.Title.Status) == level {
-				t := remapField(*m.Title, remap[i])
-				t.Candidates = nil
-				out.Title = &t
-			}
-		}
-	}
+	out.Title = firstField(members, remap, func(o commerce.Offer) *commerce.Field[string] { return o.Title })
 	for i, m := range members {
 		for _, q := range m.Shipping {
 			used[i] = used[i] || current(q.Cost.Status) || current(q.DeliveryDays.Status)
@@ -240,6 +235,35 @@ func mergeGroup(key string, members []commerce.Offer) commerce.Offer {
 		}
 	}
 	return out
+}
+
+// firstField is the first value from the most trusted tier.
+func firstField[T any](members []commerce.Offer, remap []map[string]string, get func(commerce.Offer) *commerce.Field[T]) *commerce.Field[T] {
+	for _, level := range []int{2, 1, 0} {
+		for i, m := range members {
+			if f := get(m); f != nil && f.Value != nil && tier(f.Status) == level {
+				t := remapField(*f, remap[i])
+				t.Candidates = nil
+				return &t
+			}
+		}
+	}
+	return nil
+}
+
+// mergeOptional is mergeField for a field that sources may leave out. These
+// do not go stale, so they do not count for the age of the offer.
+func mergeOptional[T comparable](members []commerce.Offer, remap []map[string]string, providerOf map[string]string, get func(commerce.Offer) *commerce.Field[T]) *commerce.Field[T] {
+	f := mergeField(collect(members, func(o commerce.Offer) commerce.Field[T] {
+		if f := get(o); f != nil {
+			return *f
+		}
+		return commerce.Unknown[T]()
+	}), remap, providerOf, make([]bool, len(members)))
+	if f.Status == commerce.StatusUnknown {
+		return nil
+	}
+	return &f
 }
 
 // current reports whether a value with this status can still go stale.

@@ -285,9 +285,9 @@ func TestRecommendBudgetAndLimits(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// Over budget: the R$2199 and R$2399 offers; the Pix offer's list
-	// price (R$2299) is over budget too, so it is ruled out.
-	if out.Pick == nil || out.Pick.Offer.Merchant.Domain != "b.example" || len(out.Alternatives) != 0 || out.Rejected == 0 {
+	// Over budget: the R$2199 and R$2399 offers. The R$2299 one costs R$1999
+	// by Pix, which is within it.
+	if out.Pick == nil || out.Pick.Offer.Merchant.Domain != "f.example" || !slices.Equal(ids(out.Alternatives), []string{"b.example"}) || out.Rejected != 2 {
 		t.Fatalf("pick %+v alternatives %v rejected %d", out.Pick, ids(out.Alternatives), out.Rejected)
 	}
 	if len(out.ToCheck) > 1 {
