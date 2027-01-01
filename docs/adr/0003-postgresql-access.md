@@ -1,7 +1,7 @@
 # ADR 0003: PostgreSQL 17 with pgx, embedded goose migrations, sqlc
 
 Date: 2026-12-17. Status: Accepted. Jira: V1C-137.
-[ADR 0026](0026-sql-without-a-generator.md) proposes to replace the point about
+[ADR 0026](0026-sql-without-a-generator.md) replaces the point about
 sqlc.
 
 ## Context

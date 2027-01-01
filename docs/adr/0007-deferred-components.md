@@ -1,7 +1,7 @@
 # ADR 0007: Components deferred until a measured need
 
 Date: 2026-12-17. Status: Accepted. Jira: V1C-137.
-[ADR 0026](0026-sql-without-a-generator.md) proposes to replace the row about
+[ADR 0026](0026-sql-without-a-generator.md) replaces the row about
 sqlc.
 
 The epic names these components, but the foundation does not need them.

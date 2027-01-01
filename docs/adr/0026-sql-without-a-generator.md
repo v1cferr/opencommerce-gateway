@@ -1,6 +1,6 @@
 # ADR 0026: SQL is written by hand, without a generator
 
-Status: Proposed (V1C-137). It would replace the sqlc point of
+Status: Accepted (V1C-137). It replaces the sqlc point of
 [ADR 0003](0003-postgresql-access.md) and its row in
 [ADR 0007](0007-deferred-components.md).
 

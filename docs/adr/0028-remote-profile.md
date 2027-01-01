@@ -1,6 +1,6 @@
 # ADR 0028: Agents elsewhere get a server of their own
 
-Status: Proposed (V1C-141)
+Status: Accepted (V1C-141)
 
 ## Context
 

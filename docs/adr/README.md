@@ -31,9 +31,9 @@ supersedes it.
 | [0022](0022-browser-for-pages-that-need-it.md) | A real browser, only for pages that need it             | Proposed |
 | [0023](0023-notification-outbox.md)            | Notifications leave through an outbox                   | Proposed |
 | [0024](0024-cart-needs-a-person.md)            | A cart needs a person                                   | Proposed |
-| [0025](0025-plan-basket-for-agents.md)         | Agents can ask for the plan of a list                   | Proposed |
-| [0026](0026-sql-without-a-generator.md)        | SQL is written by hand, without a generator             | Proposed |
+| [0025](0025-plan-basket-for-agents.md)         | Agents can ask for the plan of a list                   | Accepted |
+| [0026](0026-sql-without-a-generator.md)        | SQL is written by hand, without a generator             | Accepted |
 | [0027](0027-mcp-contract.md)                   | The MCP tools are a versioned contract                  | Proposed |
-| [0028](0028-remote-profile.md)                 | Agents elsewhere get a server of their own              | Proposed |
+| [0028](0028-remote-profile.md)                 | Agents elsewhere get a server of their own              | Accepted |
 
 Template: Context, Decision, Alternatives considered, Consequences.
