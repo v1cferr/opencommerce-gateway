@@ -25,7 +25,7 @@ See [Development](docs/DEVELOPMENT.md). In short: generate the two password file
 - [CommerceBench-BR](docs/research/COMMERCEBENCH-BR.md)
 - [Provider audit](docs/research/PROVIDER-AUDIT.md)
 - [Integrating agents and applications (MCP and REST)](docs/INTEGRATIONS.md)
-- [Engineering instructions](CLAUDE.md)
+- [Project management](docs/PROJECT-MANAGEMENT.md) and [instructions for coding agents](AGENTS.md)
 - [Contributing](CONTRIBUTING.md) and [continuous integration](docs/CI.md)
 - [Security](SECURITY.md)
 

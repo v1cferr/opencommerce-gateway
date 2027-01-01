@@ -1,5 +1,10 @@
 # Public roadmap
 
+The direction, in large pieces. What is being worked on now, and what is open
+to contribute, is in the
+[GitHub Project](https://github.com/v1cferr/opencommerce-gateway/projects); see
+[Project management](PROJECT-MANAGEMENT.md).
+
 "Built" means implemented on `main` and covered by automated tests with
 synthetic fixtures. "Live check pending" means that a part of it has
 not been tried against the real service: the Lomadee search and Melhor Envio
