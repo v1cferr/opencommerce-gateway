@@ -4,8 +4,11 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -60,34 +63,110 @@ func connect(t *testing.T, s *mcp.Server) *mcp.ClientSession {
 }
 
 // forbidden words that must never name a tool: the MVP exposes no
-// financial or state-changing capability.
+// financial capability.
 var forbidden = []string{"buy", "checkout", "pay", "order", "purchase", "cart", "reserve", "transfer", "pix"}
 
-func TestToolsAreReadOnly(t *testing.T) {
-	cs := connect(t, New(newService(), "test"))
-	res, err := cs.ListTools(context.Background(), nil)
+// always are the tools that need no configuration, and effects every tool that
+// the gateway can offer. A new one is added here on purpose, with what it may
+// do. openWorld is also for stored offers: their text is of third parties.
+var (
+	always  = []string{"compare_offers", "plan_basket", "recommend_products", "search_products"}
+	effects = map[string]struct{ readOnly, destructive, openWorld bool }{
+		"compare_offers":     {true, false, true},
+		"get_offer":          {true, false, true},
+		"list_alerts":        {true, false, true},
+		"list_watches":       {true, false, true},
+		"plan_basket":        {true, false, true},
+		"price_history":      {true, false, true},
+		"quote_shipping":     {true, false, true},
+		"recommend_products": {true, false, true},
+		"search_products":    {true, false, true},
+		"unwatch":            {false, true, false},
+		"verify_offer":       {true, false, true},
+		"watch_product":      {false, false, true},
+	}
+)
+
+func toolsOf(t *testing.T, svc *service.Service) []*mcp.Tool {
+	t.Helper()
+	res, err := connect(t, New(svc, "test")).ListTools(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var names []string
-	for _, tool := range res.Tools {
-		names = append(names, tool.Name)
-		a := tool.Annotations
-		if a == nil || !a.ReadOnlyHint || a.DestructiveHint == nil || *a.DestructiveHint {
-			t.Errorf("%s is not annotated read-only and non-destructive: %+v", tool.Name, a)
+	return res.Tools
+}
+
+func names(tools []*mcp.Tool) (out []string) {
+	for _, x := range tools {
+		out = append(out, x.Name)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// A capability that is added to the service must be configured in whole, or
+// the tests below would not see its tool.
+func TestWholeServiceHasEveryCapability(t *testing.T) {
+	v := reflect.ValueOf(*whole(t))
+	for i := range v.NumField() {
+		f := v.Type().Field(i)
+		// These change an answer, and bring no tool.
+		if slices.Contains([]string{"Meaning", "Terms"}, f.Name) || f.Type.Kind() != reflect.Interface {
+			continue
 		}
-		for _, w := range forbidden {
-			if strings.Contains(tool.Name, w) {
-				t.Errorf("tool %s looks financial or state-changing", tool.Name)
-			}
-		}
-		if tool.InputSchema == nil {
-			t.Errorf("%s has no input schema", tool.Name)
+		if v.Field(i).IsNil() {
+			t.Errorf("%s is not configured", f.Name)
 		}
 	}
-	// Unconfigured capabilities are not advertised.
-	if strings.Join(names, ",") != "compare_offers,plan_basket,recommend_products,search_products" {
-		t.Errorf("tools = %v", names)
+}
+
+func TestEveryToolIsKnown(t *testing.T) {
+	tools := toolsOf(t, whole(t))
+	if got, want := names(tools), slices.Sorted(maps.Keys(effects)); !slices.Equal(got, want) {
+		t.Errorf("tools = %q, want %q", got, want)
+	}
+	for _, tool := range tools {
+		for _, w := range forbidden {
+			if strings.Contains(tool.Name, w) {
+				t.Errorf("tool %s looks financial", tool.Name)
+			}
+		}
+		if tool.InputSchema == nil || tool.OutputSchema == nil || tool.Description == "" {
+			t.Errorf("%s does not say what it takes and gives", tool.Name)
+		}
+		a, want := tool.Annotations, effects[tool.Name]
+		// The hints that are left out have defaults that assume the worst.
+		if a == nil || a.Title == "" || a.DestructiveHint == nil || a.OpenWorldHint == nil {
+			t.Errorf("%s annotations: %+v", tool.Name, a)
+			continue
+		}
+		if a.ReadOnlyHint != want.readOnly || *a.DestructiveHint != want.destructive || *a.OpenWorldHint != want.openWorld || !a.IdempotentHint {
+			t.Errorf("%s annotations: %+v, destructive %v, open world %v", tool.Name, a, *a.DestructiveHint, *a.OpenWorldHint)
+		}
+	}
+}
+
+// Capabilities that are not configured are not advertised.
+func TestOnlyWhatIsConfiguredIsATool(t *testing.T) {
+	if got := names(toolsOf(t, newService())); !slices.Equal(got, always) {
+		t.Errorf("tools = %q, want %q", got, always)
+	}
+	all := whole(t)
+	for name, tc := range map[string]struct {
+		add  func(*service.Service)
+		want []string
+	}{
+		"a page reader": {func(s *service.Service) { s.Verifier = all.Verifier }, []string{"verify_offer"}},
+		"carriers":      {func(s *service.Service) { s.Quoter = all.Quoter }, []string{"quote_shipping"}},
+		"offers":        {func(s *service.Service) { s.Store = all.Store }, []string{"get_offer", "price_history"}},
+		"watches":       {func(s *service.Service) { s.Monitor = all.Monitor }, []string{"list_alerts", "list_watches", "unwatch", "watch_product"}},
+	} {
+		svc := newService()
+		tc.add(svc)
+		want := slices.Sorted(slices.Values(slices.Concat(always, tc.want)))
+		if got := names(toolsOf(t, svc)); !slices.Equal(got, want) {
+			t.Errorf("with %s: tools = %q, want %q", name, got, want)
+		}
 	}
 }
 
@@ -202,6 +281,14 @@ func (m memStore) LatestOffer(_ context.Context, id string) (commerce.Offer, err
 	return commerce.Offer{}, provider.ErrNotFound
 }
 
+func (m memStore) OfferHistory(ctx context.Context, id string, _ int) ([]service.PastOffer, error) {
+	o, err := m.LatestOffer(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return []service.PastOffer{{Offer: o, Since: o.ObservedAt}}, nil
+}
+
 // An agent can come back to an offer from an earlier search by its id.
 func TestGetOfferAfterSearch(t *testing.T) {
 	svc := newService()
@@ -225,36 +312,10 @@ func TestGetOfferAfterSearch(t *testing.T) {
 	}
 }
 
-// Monitoring tools exist only with the database, and the ones that change
-// state say so in their annotations.
 func TestMonitoringTools(t *testing.T) {
 	svc := newService()
 	svc.Monitor = monitor.NewMemoryStore()
 	cs := connect(t, New(svc, "test"))
-	res, err := cs.ListTools(context.Background(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	ann := map[string]*mcp.ToolAnnotations{}
-	for _, tool := range res.Tools {
-		ann[tool.Name] = tool.Annotations
-		for _, w := range forbidden {
-			if strings.Contains(tool.Name, w) {
-				t.Errorf("tool %s looks financial", tool.Name)
-			}
-		}
-	}
-	for _, name := range []string{"list_watches", "list_alerts"} {
-		if a := ann[name]; a == nil || !a.ReadOnlyHint {
-			t.Errorf("%s must be read-only: %+v", name, a)
-		}
-	}
-	if a := ann["watch_product"]; a == nil || a.ReadOnlyHint || *a.DestructiveHint || !a.IdempotentHint {
-		t.Errorf("watch_product annotations: %+v", a)
-	}
-	if a := ann["unwatch"]; a == nil || a.ReadOnlyHint || !*a.DestructiveHint {
-		t.Errorf("unwatch annotations: %+v", a)
-	}
 	call, err := cs.CallTool(context.Background(), &mcp.CallToolParams{Name: "watch_product", Arguments: map[string]any{"query": "thinkpad t480", "target_price": "1800.00"}})
 	if err != nil || call.IsError {
 		t.Fatalf("watch_product: %v %+v", err, call)
