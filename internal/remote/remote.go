@@ -8,10 +8,12 @@ import (
 	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/time/rate"
 
@@ -143,11 +145,18 @@ func say(w http.ResponseWriter, code int, text string) {
 // someone lives is not to be sent by mistake.
 var postalCode = regexp.MustCompile(`\b\d{5}-\d{3}\b`)
 
+// methods are what a client needs to use tools. Others of the protocol may keep
+// a connection open, and there is nothing here to tell.
+var methods = []string{"initialize", "notifications/initialized", "notifications/cancelled", "ping", "server/discover", "tools/call", "tools/list"}
+
 // guard holds the calls of a client to its limits, and writes each down: who,
 // which tool, how it ended and how long it took. What was asked is not there.
 func (s *Server) guard(c Client, x *seat) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (res mcp.Result, err error) {
+			if !slices.Contains(methods, method) {
+				return nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "not offered here"}
+			}
 			p, ok := req.GetParams().(*mcp.CallToolParamsRaw)
 			if method != "tools/call" || !ok {
 				return next(ctx, method, req)

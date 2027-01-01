@@ -513,6 +513,27 @@ func TestACallEnds(t *testing.T) {
 	}
 }
 
+// A stream that waits for news would keep a connection, and count as no call.
+func TestOnlyWhatToolsNeedIsAnswered(t *testing.T) {
+	p := start(t, nil)
+	token := p.add("a")
+	for method, want := range map[string]int{
+		"tools/list": 200, "server/discover": 200,
+		"subscriptions/listen": 404, "resources/list": 404, "prompts/list": 404, "logging/setLevel": 404, "completion/complete": 404,
+	} {
+		h := bearer(token)
+		h.Set("Mcp-Method", method)
+		h.Set("Mcp-Protocol-Version", "2026-07-28")
+		body := `{"jsonrpc":"2.0","id":1,"method":"` + method + `","params":{"notifications":{"toolsListChanged":true},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"x","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}}}`
+		if got := status(t, "POST", p.url+"/mcp", h, body); got != want {
+			t.Errorf("%s: %d, want %d", method, got, want)
+		}
+	}
+	if c := p.as(token).InitializeResult().Capabilities; c.Tools == nil || c.Tools.ListChanged || c.Logging != nil {
+		t.Errorf("it promises more than it does: %+v", c)
+	}
+}
+
 func TestAPanicIsOneFailedCall(t *testing.T) {
 	p := start(t, nil)
 	p.shop.search = func(context.Context) error { panic("secret detail") }

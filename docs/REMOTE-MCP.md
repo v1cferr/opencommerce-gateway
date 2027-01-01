@@ -85,7 +85,7 @@ The token goes in `Authorization: Bearer …`, or in `X-Ocg-Client-Token` when s
 - **A new token:** remove, and add again.
 - **See who has access:** `gateway remote list`.
 
-A file with a mistake in it, or that others can write to, lets nobody in.
+A file with a mistake in it, or that others can write to, lets nobody in. In a container the file of clients has to be readable by the user that runs there: it has hashes only, so mode 644 in a folder of yours is enough. The server has to see it change, so mount its folder and not the file itself.
 
 | Limit, for each client     | Value  |
 | -------------------------- | ------ |
@@ -113,6 +113,7 @@ The server needs something in front of it that has TLS, a public name and a sign
 
 - It connects outwards, so that no port of your network is opened.
 - It asks people to sign in, and lets in only those you name. The token of the gateway says which client this is, and not which person.
+- It passes on every `Mcp-*` header, which newer versions of the protocol need.
 - It adds the token of a client to each request, and keeps it secret.
 
 Two that fit, from their documentation on 2027-01-01. **Neither was tried with this gateway yet.**
