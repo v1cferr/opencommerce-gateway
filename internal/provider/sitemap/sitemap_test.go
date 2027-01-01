@@ -305,6 +305,28 @@ func TestDeadPagesDoNotUseUpTheSearch(t *testing.T) {
 	}
 }
 
+// Seen with a list of six things: searches waited for each other until little
+// time was left, and the page that was asked for then did not come. The store
+// was as fast as always, and three of these kept it out of the next question.
+func TestDoesNotAskForAPageAtTheLastMoment(t *testing.T) {
+	s := newShop()
+	st := open(t, s, t.TempDir())
+	if err := st.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	st.cfg.Gap, st.next = time.Second, time.Now().Add(17*time.Second) // a tenth of the time is kept for the answer
+	before := len(s.asked)
+	_, err := st.Search(ctx, provider.SearchQuery{Text: "exemplo viper m3"})
+	if !errors.Is(err, provider.ErrRateLimited) || errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("err = %v", err)
+	}
+	if n := len(s.asked) - before; n != 0 {
+		t.Errorf("%d requests", n)
+	}
+}
+
 func TestStaleListIsNotUsed(t *testing.T) {
 	st := open(t, newShop(), t.TempDir())
 	if err := st.Refresh(context.Background()); err != nil {
@@ -557,6 +579,7 @@ func TestGivesWhatItHas(t *testing.T) {
 
 	st = open(t, s, st.cfg.Dir)
 	st.cfg.Pages = jsonld.New(slow{s, "/produto/5/"})
+	st.room = 0 // the whole search has less than a page may take
 	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
 	defer cancel()
 	offers, err := st.Search(ctx, provider.SearchQuery{Text: "exemplo viper m3"})

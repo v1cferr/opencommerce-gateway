@@ -50,7 +50,10 @@ const (
 	// maxWaiting searches may want a page of the store at the same time.
 	maxWaiting = 4
 	// pageTTL lets searches that follow each other share a page read.
-	pageTTL    = 10 * time.Minute
+	pageTTL = 10 * time.Minute
+	// timeToRead is what a page may take. With less than that left it is not
+	// asked for: it would be a request for nothing, and look like a slow store.
+	timeToRead = 3 * time.Second
 	defaultGap = time.Second
 	// pauseTime follows an answer 429.
 	pauseTime = 10 * time.Minute
@@ -103,6 +106,7 @@ type Config struct {
 type Store struct {
 	cfg Config
 
+	room    time.Duration // see timeToRead
 	turn    chan struct{} // held by who asks the store for a page
 	waiting chan struct{} // held by who asks, and by who waits for the turn
 
@@ -139,7 +143,7 @@ func New(cfg Config) (*Store, error) {
 	if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
 		return nil, fmt.Errorf("sitemap: %w", err)
 	}
-	return &Store{cfg: cfg, turn: make(chan struct{}, 1), waiting: make(chan struct{}, maxWaiting), cache: map[string]cached{}}, nil
+	return &Store{cfg: cfg, room: timeToRead, turn: make(chan struct{}, 1), waiting: make(chan struct{}, maxWaiting), cache: map[string]cached{}}, nil
 }
 
 // ProviderID is the provider ID of a store.
@@ -171,7 +175,7 @@ func (s *Store) wait(ctx context.Context) error {
 	if s.cfg.Patient && s.paused.After(start) {
 		start = s.paused // long ago in a replay, which so does not wait
 	}
-	if d, ok := ctx.Deadline(); ok && start.After(d) {
+	if d, ok := ctx.Deadline(); ok && start.Add(s.room).After(d) {
 		s.mu.Unlock()
 		return fmt.Errorf("%w: no turn at %s in time", provider.ErrRateLimited, s.cfg.Host)
 	}
