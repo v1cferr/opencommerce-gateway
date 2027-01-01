@@ -32,6 +32,10 @@ func New(keyFile string) (*Client, error) {
 	if key == "" {
 		return nil, fmt.Errorf("anthropic: the key file %s is empty", keyFile)
 	}
+	// A sign-in token of a coding tool would be charged to another account.
+	if !strings.HasPrefix(key, "sk-ant-api") {
+		return nil, fmt.Errorf("anthropic: %s does not have an API key, which starts with sk-ant-api", keyFile)
+	}
 	return newClient(key, ""), nil
 }
 
