@@ -130,6 +130,7 @@ func (in SearchInput) parse() (provider.SearchQuery, resolve.Constraints, error)
 		}
 		c.MaxPrice = &m
 	}
+	q.MPN = c.MPN
 	if err := c.Validate(); err != nil {
 		return q, c, invalid("gtin must be a valid GTIN-8, 12, 13 or 14, and mpn 5 to 40 letters and digits with at least one digit")
 	}

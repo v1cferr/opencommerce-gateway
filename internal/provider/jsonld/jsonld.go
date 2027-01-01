@@ -95,11 +95,11 @@ func (v *Verifier) LookupOffer(ctx context.Context, ref provider.OfferRef) (comm
 	if err != nil || u.Host == "" {
 		return commerce.Offer{}, fmt.Errorf("jsonld: invalid offer URL")
 	}
-	if err := v.allowed(ctx, u); err != nil {
+	if err := v.Allowed(ctx, u); err != nil {
 		return commerce.Offer{}, err
 	}
 	// A redirect target needs its own permission before it is read.
-	resp, err := v.fetch.Get(ctx, u.String(), v.allowed)
+	resp, err := v.fetch.Get(ctx, u.String(), v.Allowed)
 	if err != nil {
 		return commerce.Offer{}, err
 	}
@@ -139,10 +139,10 @@ func statusErr(code int) error {
 	return fmt.Errorf("jsonld: unexpected HTTP %d", code)
 }
 
-// allowed applies robots.txt (RFC 9309) with one deliberate tightening:
+// Allowed applies robots.txt (RFC 9309) with one deliberate tightening:
 // 401/403 on robots.txt means the site refuses automated clients, so it is
 // treated as "disallow all" instead of RFC 9309's "allow all".
-func (v *Verifier) allowed(ctx context.Context, u *url.URL) error {
+func (v *Verifier) Allowed(ctx context.Context, u *url.URL) error {
 	host := strings.ToLower(u.Host)
 	v.mu.Lock()
 	e, ok := v.robots[host]
@@ -189,6 +189,16 @@ func (v *Verifier) allowed(ctx context.Context, u *url.URL) error {
 		}
 	}
 	return nil
+}
+
+// Sitemaps lists the sitemaps that robots.txt names for the site of u.
+func (v *Verifier) Sitemaps(ctx context.Context, u *url.URL) ([]string, error) {
+	if err := v.Allowed(ctx, u); err != nil {
+		return nil, err
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	return slices.Clone(v.robots[strings.ToLower(u.Host)].data.Sitemaps), nil
 }
 
 // --- JSON-LD extraction ---

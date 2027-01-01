@@ -34,11 +34,11 @@ func validPartNumber(s string) error {
 	return nil
 }
 
-// statesPartNumber reports whether text has the part number want at the start
+// StatesPartNumber reports whether text has the part number want at the start
 // of a word. Shops write it with or without separators, and with a suffix for
 // the region or the packaging: "AB01-0464" is in "AB010464-R3M1", but not in
 // "AB01-04641".
-func statesPartNumber(text, want string) bool {
+func StatesPartNumber(text, want string) bool {
 	want, ok := partNumber(want)
 	if !ok {
 		return false
@@ -71,7 +71,7 @@ func statesPartNumber(text, want string) bool {
 // product: shops also put their own codes in that field.
 func checkPartNumber(o commerce.Offer, want string) (Verdict, string) {
 	for _, f := range []*commerce.Field[string]{o.MPN, o.Title} {
-		if f != nil && f.Value != nil && (f.Status == commerce.StatusVerified || f.Status == commerce.StatusCorroborated) && statesPartNumber(*f.Value, want) {
+		if f != nil && f.Value != nil && (f.Status == commerce.StatusVerified || f.Status == commerce.StatusCorroborated) && StatesPartNumber(*f.Value, want) {
 			return Match, ""
 		}
 	}

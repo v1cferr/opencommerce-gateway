@@ -61,7 +61,7 @@ func (noPurge) PurgeObservations(context.Context, time.Time) (int64, error) { re
 // When the server fails, ctx is still alive: stopping must not depend on it.
 func TestBackgroundStopsWithoutCancellation(t *testing.T) {
 	svc := &service.Service{Monitor: monitor.NewMemoryStore()}
-	stop := startBackground(context.Background(), svc, noPurge{}, config.Config{}, slog.New(slog.DiscardHandler))
+	stop := startBackground(context.Background(), svc, nil, noPurge{}, config.Config{}, slog.New(slog.DiscardHandler))
 	done := make(chan struct{})
 	go func() { stop(); close(done) }()
 	select {
