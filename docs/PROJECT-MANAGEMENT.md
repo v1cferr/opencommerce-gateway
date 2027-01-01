@@ -14,7 +14,7 @@ Each fact has one home. The others link to it.
 | Fact                                           | Home                                                                                   | Who writes it                    |
 | ---------------------------------------------- | -------------------------------------------------------------------------------------- | -------------------------------- |
 | What is to be done, and when it counts as done | [GitHub issue](https://github.com/v1cferr/opencommerce-gateway/issues)                 | Anyone                           |
-| Status, priority and area                      | [GitHub Project](https://github.com/v1cferr/opencommerce-gateway/projects)             | Automation, then maintainers     |
+| Status, priority and area                      | [GitHub Project](https://github.com/users/v1cferr/projects/4)                          | Automation, then maintainers     |
 | The change, its review and how it was verified | Pull request                                                                           | Its author                       |
 | Whether the checks pass                        | GitHub Actions ([Continuous integration](CI.md))                                       | Automation                       |
 | Direction and order of the larger pieces       | [Roadmap](ROADMAP.md)                                                                  | Maintainers, by pull request     |

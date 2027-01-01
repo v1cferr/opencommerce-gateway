@@ -20,8 +20,8 @@ to.
 
 ## The Project
 
-Name: **OpenCommerce Gateway — Public Roadmap**. Public, owned by
-`v1cferr` and linked to this repository.
+Name: **[OpenCommerce Gateway — Public Roadmap](https://github.com/users/v1cferr/projects/4)**.
+Public, owned by `v1cferr` and linked to this repository.
 
 | Field    | Values                                                                                                                                                                   |
 | -------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -31,19 +31,23 @@ Name: **OpenCommerce Gateway — Public Roadmap**. Public, owned by
 
 An issue has one area, the one where most of the work is.
 
-| View                    | Layout | Shows                                              |
-| ----------------------- | ------ | -------------------------------------------------- |
-| Overview                | Table  | Everything that is not done                        |
-| Development Board       | Board  | By status, without the backlog                     |
-| Public Roadmap          | Table  | Issues by priority                                 |
-| Backlog                 | Table  | Backlog and Ready                                  |
-| Providers               | Table  | Areas Providers, Discovery, Extraction and Grocery |
-| Bugs                    | Table  | Label `bug`                                        |
-| Good First Issues       | Table  | Label `good first issue`, open and not assigned    |
-| Research and Benchmarks | Table  | Areas CommerceBench-BR and Inference               |
+| View                                                                           | Layout | Shows                                              |
+| ------------------------------------------------------------------------------ | ------ | -------------------------------------------------- |
+| [Overview](https://github.com/users/v1cferr/projects/4/views/2)                | Table  | Everything that is not done                        |
+| [Development Board](https://github.com/users/v1cferr/projects/4/views/3)       | Board  | By status, without the backlog                     |
+| [Public Roadmap](https://github.com/users/v1cferr/projects/4/views/4)          | Table  | Issues by priority                                 |
+| [Backlog](https://github.com/users/v1cferr/projects/4/views/5)                 | Table  | Backlog and Ready                                  |
+| [Providers](https://github.com/users/v1cferr/projects/4/views/6)               | Table  | Areas Providers, Discovery, Extraction and Grocery |
+| [Bugs](https://github.com/users/v1cferr/projects/4/views/7)                    | Table  | Label `bug`                                        |
+| [Good First Issues](https://github.com/users/v1cferr/projects/4/views/8)       | Table  | Label `good first issue`, open and not assigned    |
+| [Research and Benchmarks](https://github.com/users/v1cferr/projects/4/views/9) | Table  | Areas CommerceBench-BR and Inference               |
 
 *Public Roadmap* is a table because a timeline needs dates, and the project
 promises none.
+
+Views can be created with the REST API. For a Project of a user, the path
+takes the login, `/users/v1cferr/projectsV2/4/views`: with the numeric id
+that GitHub's reference names, it answered 404 on 2027-01-01.
 
 ### Built-in workflows
 
@@ -73,10 +77,12 @@ Auto-add does not bring issues that already existed.
 
 On 2027-01-01:
 
-- [x] The issues that the Project will hold exist, with what each waits for.
+- [x] The issues that the Project holds exist, with what each waits for.
 - [x] Jira shows the pull requests of this repository.
-- [ ] The Project, its fields, views and items. The sign-in of `gh` on the
-      maintainer's machine has no `project` scope yet.
-- [ ] The built-in workflows, by hand, after the Project exists.
+- [x] The Project is public, with its fields, its eight views and the open
+      issues.
+- [ ] The built-in workflows, by hand. Only *Auto-add sub-issues to project*
+      is on, which is GitHub's default. Until then, whoever opens or closes an
+      issue as a maintainer also adds or moves its item.
 
 Whoever changes one of these edits this list.

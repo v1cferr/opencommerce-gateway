@@ -2,7 +2,7 @@
 
 The direction, in large pieces. What is being worked on now, and what is open
 to contribute, is in the
-[GitHub Project](https://github.com/v1cferr/opencommerce-gateway/projects); see
+[GitHub Project](https://github.com/users/v1cferr/projects/4); see
 [Project management](PROJECT-MANAGEMENT.md).
 
 "Built" means implemented on `main` and covered by automated tests with
