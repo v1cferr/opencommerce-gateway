@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"log/slog"
 	"math"
+	"net/url"
 	"time"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/config"
@@ -50,6 +51,47 @@ func (o Options) fetcher(c egress.Config) jsonld.Fetcher {
 	return egress.New(c)
 }
 
+// loosen gives up the limits of p for stores that are not real, and for a
+// measurement, where a refusal would be a wrong number.
+func (o Options) loosen(p federation.Policy) federation.Policy {
+	if o.Gap < 0 || o.Patient {
+		p.RatePerSecond, p.Burst = 1e6, 1e6
+	}
+	if o.Patient {
+		p.Timeout, p.FailureThreshold = cmp.Or(o.SearchTimeout, p.Timeout), math.MaxInt
+	}
+	return p
+}
+
+// pagePolicy is for the pages that verify_offer and the watches read, for each
+// domain of the allowlist. Five in a row are the few offers that an agent
+// checks before it shows them. After that there is one every 5 seconds: no store
+// told us a limit, so this is well under the page a second that a search may
+// read, which it adds to. Watches need less, as they leave 30 seconds between
+// two pages of a host. The time is below the API's own limit.
+var pagePolicy = federation.Policy{
+	Timeout: 25 * time.Second, RatePerSecond: 1.0 / 5, Burst: 5, FailureThreshold: 3, Cooldown: 30 * time.Second,
+	Answers: []error{egress.ErrBlocked, jsonld.ErrDisallowed, jsonld.ErrRedirectedAway, jsonld.ErrAmbiguous},
+}
+
+// quotePolicy stays under the limit of the carriers in any 60 seconds, a burst
+// included. It is never loosened: nothing but the real API answers quotes.
+var quotePolicy = federation.Policy{
+	Timeout: 12 * time.Second, RatePerSecond: float64(melhorenvio.RatePerMinute-10) / 60, Burst: 10, FailureThreshold: 3, Cooldown: 30 * time.Second,
+	Answers: []error{melhorenvio.ErrRejected},
+}
+
+// storeOf names the domain of the allowlist that an address belongs to.
+func storeOf(domains []string) func(string) string {
+	return func(raw string) string {
+		u, err := url.Parse(raw)
+		if err != nil {
+			return ""
+		}
+		return egress.DomainOf(u.Hostname(), domains)
+	}
+}
+
 // newSearchRouter registers every provider whose credentials are
 // configured. With none, searches succeed with no sources: the gateway
 // never falls back to an unconfigured or paid source on its own.
@@ -81,13 +123,7 @@ func newSearchRouter(cfg config.Config, logger *slog.Logger, o Options) (*federa
 		pol := federation.DefaultPolicy
 		pol.Timeout = cmp.Or(o.SearchTimeout, discoveryTimeout)
 		pol.RatePerSecond, pol.Burst = 20, 200
-		if o.Gap < 0 || o.Patient {
-			pol.RatePerSecond, pol.Burst = 1e6, 1e6
-		}
-		if o.Patient {
-			pol.FailureThreshold = math.MaxInt
-		}
-		opts = append(opts, federation.WithPolicy(st.Info().ID, pol))
+		opts = append(opts, federation.WithPolicy(st.Info().ID, o.loosen(pol)))
 	}
 	var ids []string
 	for _, p := range reg.Searchers() {
@@ -131,14 +167,15 @@ func NewService(cfg config.Config, logger *slog.Logger, o Options) (*service.Ser
 		svc.BasketTime = 0
 	}
 	if len(cfg.EgressAllowedDomains) > 0 {
-		svc.Verifier = jsonld.New(o.fetcher(egress.Config{AllowedDomains: cfg.EgressAllowedDomains}))
+		pages := jsonld.New(o.fetcher(egress.Config{AllowedDomains: cfg.EgressAllowedDomains}))
+		svc.Verifier = federation.NewLookup(pages, o.loosen(pagePolicy), storeOf(cfg.EgressAllowedDomains))
 	}
 	if tok := cfg.MelhorEnvioToken.Reveal(); tok != "" {
 		base := melhorenvio.SandboxURL
 		if !cfg.MelhorEnvioSandbox {
 			base = melhorenvio.ProductionURL
 		}
-		svc.Quoter = melhorenvio.New(base, tok, cfg.MelhorEnvioUserAgent)
+		svc.Quoter = federation.NewQuoter(melhorenvio.New(base, tok, cfg.MelhorEnvioUserAgent), quotePolicy)
 	}
 	logger.Info("capabilities", "verify_offer", svc.Verifier != nil, "egress_domains", cfg.EgressAllowedDomains,
 		"quote_shipping", svc.Quoter != nil, "melhorenvio_sandbox", cfg.MelhorEnvioSandbox)

@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -295,5 +296,65 @@ func TestSamePage(t *testing.T) {
 	}
 	if samePage("https://loja.example/", "https://loja.example/p/1") {
 		t.Error("the home page leads to a product")
+	}
+}
+
+// limited refuses what it is asked, as the gateway or the store may.
+type limited struct {
+	*shop
+	err error
+}
+
+func (l *limited) LookupOffer(ctx context.Context, ref provider.OfferRef) (commerce.Offer, error) {
+	if l.err != nil {
+		return commerce.Offer{}, l.err
+	}
+	return l.shop.LookupOffer(ctx, ref)
+}
+
+// A page that the gateway did not ask for says nothing about the product: the
+// watch waits a little and keeps what it knows. A limit that the store set is
+// another thing. Asking again within a minute would not respect it, so the
+// watch slows down as for any failure.
+func TestAPageWatchWaitsForThePolicy(t *testing.T) {
+	s, st, sh := monitored()
+	clock := now
+	s.Now = func() time.Time { return clock }
+	l := &limited{shop: sh}
+	s.Verifier = l
+	if _, err := s.WatchProduct(context.Background(), WatchInput{URL: "https://loja.example/p/t480"}); err != nil {
+		t.Fatal(err)
+	}
+	sched := &monitor.Scheduler{Store: st, Check: s.CheckWatch, Now: s.Now}
+	tick := func() (monitor.Stats, monitor.Watch) {
+		t.Helper()
+		stats, err := sched.Tick(context.Background())
+		ws, err2 := st.ListWatches(context.Background())
+		if err := errors.Join(err, err2); err != nil || len(ws) != 1 {
+			t.Fatalf("%v %v", ws, err)
+		}
+		return stats, ws[0]
+	}
+	_, before := tick()
+	for _, why := range []error{provider.ErrRateLimited, provider.ErrUnavailable} {
+		l.err = fmt.Errorf("%w: %w", federation.ErrNotAsked, why)
+		clock = clock.Add(24 * time.Hour)
+		stats, w := tick()
+		if stats.Deferred != 1 || stats.Failed != 0 || w.Failures != 0 || w.LastError != "" || !w.NextRunAt.Equal(clock.Add(monitor.BusyDelay)) {
+			t.Errorf("%v: %+v, %+v", why, stats, w)
+		}
+		if w.Last.Price == nil || *w.Last.Price != *before.Last.Price || w.Last.Available == nil || !*w.Last.Available {
+			t.Errorf("%v: the watch forgot what it knew: %+v", why, w.Last)
+		}
+	}
+	l.err = provider.ErrRateLimited
+	clock = clock.Add(time.Hour)
+	if stats, w := tick(); stats.Failed != 1 || w.Failures != 1 || w.NextRunAt.Sub(clock) < time.Hour || w.Last.Price == nil {
+		t.Errorf("a limit of the store: %+v, %+v", stats, w)
+	}
+	l.err = nil
+	clock = clock.Add(24 * time.Hour)
+	if stats, w := tick(); stats.Checked != 1 || w.Failures != 0 || len(st.Alerts()) != 0 {
+		t.Errorf("afterwards: %+v, %+v, %+v", stats, w, st.Alerts())
 	}
 }

@@ -2,11 +2,13 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
+	"github.com/v1cferr/opencommerce-gateway/internal/federation"
 	"github.com/v1cferr/opencommerce-gateway/internal/monitor"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider"
 	"github.com/v1cferr/opencommerce-gateway/internal/resolve"
@@ -83,6 +85,11 @@ func withoutShipping(offers []commerce.Offer) []commerce.Offer {
 // checkPage is CheckWatch for one page.
 func (s *Service) checkPage(ctx context.Context, w monitor.Watch) (monitor.Result, error) {
 	o, err := s.verify(ctx, w.Target, w.CEP)
+	// Nobody looked at the page, so there is nothing to hold against it. A limit
+	// that the store itself sets does count: it asks to be read less often.
+	if errors.Is(err, federation.ErrNotAsked) {
+		return monitor.Result{}, monitor.ErrBusy
+	}
 	if err != nil {
 		return monitor.Result{}, err
 	}
