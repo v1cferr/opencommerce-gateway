@@ -1,0 +1,25 @@
+name: Task
+description: Work that was already agreed on, such as an item of the roadmap
+body:
+  - type: markdown
+    attributes:
+      value: Search first, closed issues included. Do not include secrets, personal data, real personal CEPs or anything from a private conversation.
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What will be possible that is not today, and for whom?
+    validations: { required: true }
+  - type: textarea
+    id: criteria
+    attributes:
+      label: Acceptance criteria
+      description: Facts that anyone can check. Merging the code is not one of them.
+      value: "- [ ] "
+    validations: { required: true }
+  - type: textarea
+    id: waits
+    attributes:
+      label: Waits for
+      description: Other issues, decisions, accounts or permissions. "Nothing" is an answer.
+    validations: { required: true }
