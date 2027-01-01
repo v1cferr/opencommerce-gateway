@@ -54,17 +54,31 @@ type Recorder struct {
 	used *int
 }
 
+// Protect makes dir a folder that git ignores, even inside a repository that
+// does not ignore it.
+func Protect(dir string) error {
+	ignore := filepath.Join(dir, ".gitignore")
+	switch b, err := os.ReadFile(ignore); { //nolint:gosec // G304: the operator chooses the folder.
+	case err == nil && string(b) == "*\n":
+		return nil
+	case err == nil:
+		return fmt.Errorf("capture: %s belongs to something else: it has a .gitignore of its own", dir)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return fmt.Errorf("capture: %w", err)
+	}
+	if err := os.WriteFile(ignore, []byte("*\n"), 0o600); err != nil {
+		return fmt.Errorf("capture: %w", err)
+	}
+	return nil
+}
+
 // NewRecorder keeps in dir what next answers, for at most budget requests.
 func NewRecorder(next jsonld.Fetcher, dir string, budget int) (*Recorder, error) {
-	ignore := filepath.Join(dir, ".gitignore")
-	if b, err := os.ReadFile(ignore); err == nil && string(b) != "*\n" { //nolint:gosec // G304: the operator chooses the folder.
-		return nil, fmt.Errorf("capture: %s belongs to something else: it has a .gitignore of its own", dir)
+	if err := Protect(dir); err != nil {
+		return nil, err
 	}
 	if err := os.MkdirAll(filepath.Join(dir, "pages"), 0o700); err != nil {
-		return nil, fmt.Errorf("capture: %w", err)
-	}
-	// Even inside a repository that does not ignore this folder.
-	if err := os.WriteFile(ignore, []byte("*\n"), 0o600); err != nil {
 		return nil, fmt.Errorf("capture: %w", err)
 	}
 	used := 0
@@ -178,6 +192,21 @@ func Open(dir string) (*Replayer, error) {
 	return r, lines.Err()
 }
 
+// Read gives the body of an answer. A link to a file outside the folder is an
+// error.
+func (r *Replayer) Read(e Entry) ([]byte, error) {
+	root, err := os.OpenRoot(r.dir)
+	if err != nil {
+		return nil, fmt.Errorf("capture: %w", err)
+	}
+	defer func() { _ = root.Close() }()
+	b, err := root.ReadFile(e.File)
+	if err != nil {
+		return nil, fmt.Errorf("capture: %w", err)
+	}
+	return b, nil
+}
+
 // Entries lists the last answer of each address.
 func (r *Replayer) Entries() map[string]Entry { return r.entries }
 
@@ -224,8 +253,8 @@ func (r *Replayer) Get(ctx context.Context, raw string, onRedirect egress.Redire
 	}
 	resp := egress.Response{URL: u, StatusCode: e.Status, FetchedAt: e.FetchedAt}
 	if e.File != "" {
-		if resp.Body, err = os.ReadFile(filepath.Join(r.dir, e.File)); err != nil {
-			return egress.Response{}, fmt.Errorf("capture: %w", err)
+		if resp.Body, err = r.Read(e); err != nil {
+			return egress.Response{}, err
 		}
 		if sum := sha256.Sum256(resp.Body); e.SHA256 != "" && hex.EncodeToString(sum[:]) != e.SHA256 {
 			return egress.Response{}, fmt.Errorf("capture: %s changed since it was captured", e.File)
