@@ -83,7 +83,15 @@ type Answer struct {
 	// Also are offers that were read and not shown, for a person to judge:
 	// what was wrongly left out is among them.
 	Also []commerce.Offer `json:"also,omitempty"`
+	// CostMicroUSD is what a model took for this answer.
+	CostMicroUSD int64 `json:"cost_micro_usd,omitempty"`
+
+	unsure unsure
 }
+
+// unsure is what cannot be measured, because a person did not judge enough:
+// the recommendation, or the first five offers.
+type unsure struct{ first, five bool }
 
 // Given is a page that somebody pointed to, as the gateway read it.
 type Given struct {
@@ -320,7 +328,7 @@ func (w World) paced() func(egress.Config) jsonld.Fetcher {
 // lists again if it has to.
 func (w World) open(ctx context.Context, logger *slog.Logger) (*service.Service, error) {
 	svc, stores, err := app.NewService(Config(slices.Clone(w.Stores), filepath.Join(w.Dir, "lists")), logger, options(app.Options{
-		Fetcher: w.paced(), Now: w.Now, Gap: w.Gap, SearchTimeout: 5 * time.Minute, Patient: true,
+		Fetcher: w.paced(), Now: w.Now, Gap: w.Gap, SearchTimeout: 30 * time.Minute, Patient: true,
 	}, w.Meaning))
 	if err != nil || w.Refresh <= 0 {
 		return svc, err

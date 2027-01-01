@@ -83,10 +83,12 @@ type Config struct {
 	// Terms are words, in lower case and without accents, that an address
 	// has when Fits accepts it, if only with other characters between their
 	// letters. They spare the comparison of all the other addresses.
-	Terms  func(query string) []string
-	Now    func() time.Time
-	Gap    time.Duration // between two requests; 0 is one second
-	Logger *slog.Logger
+	Terms func(query string) []string
+	Now   func() time.Time
+	Gap   time.Duration // between two requests; 0 is one second
+	// Patient searches wait for the end of a pause that the store asked for.
+	Patient bool
+	Logger  *slog.Logger
 }
 
 // Store is one store as a search provider.
@@ -149,13 +151,16 @@ func (s *Store) Info() provider.Info {
 // here is this gateway's doing, not the store's.
 func (s *Store) wait(ctx context.Context) error {
 	s.mu.Lock()
-	if s.cfg.Now().Before(s.paused) {
+	if !s.cfg.Patient && s.cfg.Now().Before(s.paused) {
 		s.mu.Unlock()
 		return fmt.Errorf("%w: %s asked for a pause", provider.ErrRateLimited, s.cfg.Host)
 	}
 	start := time.Now()
 	if s.cfg.Gap > 0 && s.next.After(start) {
 		start = s.next
+	}
+	if s.cfg.Patient && s.paused.After(start) {
+		start = s.paused // long ago in a replay, which so does not wait
 	}
 	if d, ok := ctx.Deadline(); ok && start.After(d) {
 		s.mu.Unlock()
