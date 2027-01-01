@@ -676,7 +676,22 @@ func (a ranked) compare(b ranked) int {
 	bad := func(p ranked) int { return min(len(p.Problems), 1) }
 	c := cmp.Or(cmp.Compare(bad(a), bad(b)), cmp.Compare(len(a.Missing), len(b.Missing)))
 	if c == 0 && bad(a) > 0 {
-		return cmp.Compare(a.substitutes, b.substitutes) // there is no total to compare
+		// There is no total to compare. An order under the minimum would not be
+		// accepted, so it comes last. The items alone say less than a total,
+		// and a fee that only one of them states must not count against it.
+		under := func(p ranked) (n int) {
+			if slices.Contains(p.Problems, ProblemMinimum) {
+				n = 1
+			}
+			return n
+		}
+		items := func(p ranked) (sum int64) {
+			for _, o := range p.Orders {
+				sum += o.Items.AmountMinor
+			}
+			return sum
+		}
+		return cmp.Or(cmp.Compare(under(a), under(b)), cmp.Compare(a.substitutes, b.substitutes), cmp.Compare(items(a), items(b)))
 	}
 	return cmp.Or(c, a.value.compare(b.value))
 }
