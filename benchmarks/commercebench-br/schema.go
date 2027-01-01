@@ -7,3 +7,9 @@ import _ "embed"
 //
 //go:embed schema/v1/case.schema.json
 var CaseV1 []byte
+
+// PilotV1 is the JSON Schema of a set of requests that a person judges. It
+// refers to CaseV1.
+//
+//go:embed schema/v1/pilot.schema.json
+var PilotV1 []byte

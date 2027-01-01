@@ -32,6 +32,8 @@ The first two also send the name of a browser instead of their own.
 2. Ask iFood in writing whether comparing its prices with those of others, and keeping results for a benchmark, is allowed.
 3. A client secret cannot be in a public repository. Each person would register their own agent. iFood has to confirm that this is fine.
 
+What was read later, about market terms and confidentiality, is in [Where more offers could come from](ACQUISITION-AND-ACTIONS.md#ifood).
+
 Until then OCB-BR-GROCERY-008 stays in the backlog, and baskets are developed with invented markets, behind an interface that does not know iFood: [ADR 0021](../adr/0021-baskets.md).
 
 ## Not checked

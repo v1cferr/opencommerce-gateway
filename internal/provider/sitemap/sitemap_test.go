@@ -566,6 +566,30 @@ func TestPausesTheWholeStore(t *testing.T) {
 	}
 }
 
+// A measurement waits until the store may be asked again, and a replay, whose
+// clock stands still, does not wait at all.
+func TestPatientStoreWaitsForThePauseToEnd(t *testing.T) {
+	s := newShop()
+	s.status[viper] = 429
+	st := open(t, s, t.TempDir())
+	st.cfg.Patient = true
+	if err := st.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := search(st, "exemplo viper m3"); !errors.Is(err, provider.ErrRateLimited) {
+		t.Fatalf("err = %v", err)
+	}
+	delete(s.status, viper)
+	if _, err := st.Search(context.Background(), provider.SearchQuery{Text: "exemplo viper m3", CEP: "13560000"}); err != nil {
+		t.Errorf("a replay paused: %v", err)
+	}
+	until := time.Now().Add(150 * time.Millisecond)
+	st.paused = until
+	if _, err := st.Search(context.Background(), provider.SearchQuery{Text: "exemplo viper m3", CEP: "01001000"}); err != nil || time.Now().Before(until) {
+		t.Errorf("asked during the pause, or not after it: %v", err)
+	}
+}
+
 // A store that serves the index and refuses most files did not lose its
 // products: the list of yesterday stays, and the store is left alone.
 func TestManyRefusedFilesDoNotEmptyTheList(t *testing.T) {

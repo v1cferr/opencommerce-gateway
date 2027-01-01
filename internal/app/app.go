@@ -6,6 +6,7 @@ package app
 import (
 	"cmp"
 	"log/slog"
+	"math"
 	"time"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/config"
@@ -32,6 +33,11 @@ type Options struct {
 	Gap time.Duration
 	// SearchTimeout replaces the time one store has to answer a search.
 	SearchTimeout time.Duration
+	// Patient searches wait for their turn at a store, however many there are,
+	// for the end of a pause that it asked for, and ask it again after a
+	// failure. The Gap still holds. It is for a
+	// measurement, where an answer without a store would be a wrong number.
+	Patient bool
 	// Meaning lets a model say which offers are the product asked for. No
 	// setting of the gateway turns it on: only the benchmark passes one.
 	Meaning resolve.Meaning
@@ -71,8 +77,11 @@ func newSearchRouter(cfg config.Config, logger *slog.Logger, o Options) (*federa
 		// A search reads a few pages of the store, one by one.
 		pol := federation.DefaultPolicy
 		pol.Timeout = cmp.Or(o.SearchTimeout, discoveryTimeout)
-		if o.Gap < 0 { // nobody to be polite to
+		if o.Gap < 0 || o.Patient {
 			pol.RatePerSecond, pol.Burst = 1e6, 1e6
+		}
+		if o.Patient {
+			pol.FailureThreshold = math.MaxInt
 		}
 		opts = append(opts, federation.WithPolicy(st.Info().ID, pol))
 	}
@@ -94,7 +103,7 @@ func discovery(cfg config.Config, logger *slog.Logger, o Options) ([]*sitemap.St
 	pages := jsonld.New(o.fetcher(egress.Config{AllowedDomains: cfg.EgressAllowedDomains}))
 	files := o.fetcher(egress.Config{AllowedDomains: cfg.EgressAllowedDomains, MaxBodyBytes: 32 << 20, Timeout: time.Minute})
 	for _, h := range cfg.DiscoveryStores {
-		st, err := sitemap.New(sitemap.Config{Host: h, Dir: cfg.DiscoveryDir, Pages: pages, Files: files, Fits: service.AddressFit, Terms: service.AddressTerms, Logger: logger, Now: o.Now, Gap: o.Gap})
+		st, err := sitemap.New(sitemap.Config{Host: h, Dir: cfg.DiscoveryDir, Pages: pages, Files: files, Fits: service.AddressFit, Terms: service.AddressTerms, Logger: logger, Now: o.Now, Gap: o.Gap, Patient: o.Patient})
 		if err != nil {
 			return nil, err
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -102,11 +103,12 @@ func TestPlanBasket(t *testing.T) {
 	if out.Approval != Approval || !strings.Contains(out.Approval, "person") || out.Notice != Notice {
 		t.Errorf("%q", out.Approval)
 	}
-	// The other market has everything only with something else.
-	if len(out.Markets) != 2 || !out.Markets[1].Substitutes || *out.Markets[1].Total != brl(1600) || !slices.Contains(out.Caveats, CaveatSubstitute) {
-		t.Errorf("%+v, %q", out.Markets, out.Caveats)
+	// The other market has everything only with something else, and nobody
+	// agreed to that. The list can be bought without it, so nobody is asked.
+	if len(out.Markets) != 2 || out.Markets[1].Substitutes || !slices.Equal(out.Markets[1].Missing, []int{0}) || out.IfApproved != nil || len(out.ToApprove) != 0 {
+		t.Errorf("%+v, %+v, %+v", out.Markets, out.IfApproved, out.ToApprove)
 	}
-	if _, ok := out.Offers["milk"]; !ok || len(out.Offers) != 4 {
+	if _, ok := out.Offers["milk"]; !ok || len(out.Offers) != 3 {
 		t.Errorf("%d offers", len(out.Offers))
 	}
 	var check []string
@@ -142,15 +144,48 @@ func TestBasketInputIsChecked(t *testing.T) {
 		"too much":   func(in *BasketInput) { in.Needs[0].Amount = "200 kg" },
 		"packaging":  func(in *BasketInput) { in.Needs[0].Packaging = "nice" },
 		"substitute": func(in *BasketInput) { in.Needs[0].Substitutes[0].Why = "" },
-		"markets":    func(in *BasketInput) { in.MaxMarkets = basket.MaxMarkets + 1 },
-		"cep":        func(in *BasketInput) { in.CEP = "1" },
-		"query":      func(in *BasketInput) { in.Needs[0].Query = " " },
+		"a spoon without a weight": func(in *BasketInput) {
+			in.Needs[1].Amount, in.Needs[1].Recipe = "", &Recipe{Count: 4, Measure: "colher de sopa"}
+		},
+		"a spoon without a source": func(in *BasketInput) {
+			in.Needs[1].Amount, in.Needs[1].Recipe = "", &Recipe{Count: 4, Measure: "colher de sopa", Each: "16 g"}
+		},
+		"no spoons": func(in *BasketInput) {
+			in.Needs[1].Recipe = &Recipe{Measure: "colher de sopa", Each: "16 ml", Source: "a table"}
+		},
+		"a range that goes down": func(in *BasketInput) {
+			in.Needs[1].Recipe = &Recipe{Count: 4, UpTo: 3, Measure: "colher de sopa", Each: "16 ml", Source: "a table"}
+		},
+		"too many spoons": func(in *BasketInput) {
+			in.Needs[1].Amount, in.Needs[1].Recipe = "", &Recipe{Count: 1<<60 + 1, Measure: "colher de sopa", Each: "16 ml", Source: "a table"}
+		},
+		"both kinds of recipe": func(in *BasketInput) {
+			in.Needs[1].Recipe = &Recipe{Amount: "10 ml", Count: 1, Measure: "colher de sopa", Each: "16 ml", Source: "a table"}
+		},
+		"an empty recipe":             func(in *BasketInput) { in.Needs[1].Recipe = &Recipe{} },
+		"less to buy than it uses":    func(in *BasketInput) { in.Needs[1].Recipe = &Recipe{Amount: "1501 ml"} },
+		"bought and used differently": func(in *BasketInput) { in.Needs[1].Recipe = &Recipe{Amount: "1 kg"} },
+		"markets":                     func(in *BasketInput) { in.MaxMarkets = basket.MaxMarkets + 1 },
+		"cep":                         func(in *BasketInput) { in.CEP = "1" },
+		"query":                       func(in *BasketInput) { in.Needs[0].Query = " " },
 	} {
 		in := list()
 		change(&in)
 		if _, err := s.PlanBasket(context.Background(), in); !errors.Is(err, ErrInvalidInput) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// Another product is not proposed when it gets the person no further.
+func TestASubstituteForNothingIsNotProposed(t *testing.T) {
+	s, _ := svc(
+		jar("a.example", "Creme de Leite Aurora Lata 300g", 900, commerce.StatusVerified),
+		jar("b.example", "Creme de Leite Aurora Caixinha 200g", 300, commerce.StatusVerified))
+	s.Terms = deliveredFree("a.example", "b.example") // and nobody sells milk
+	out, err := s.PlanBasket(context.Background(), list())
+	if err != nil || out.Best == nil || len(out.Best.Missing) != 1 || out.IfApproved != nil {
+		t.Errorf("%+v, %+v, %v", out.Best, out.IfApproved, err)
 	}
 }
 
@@ -284,5 +319,67 @@ func TestBasketWithMeaning(t *testing.T) {
 	// Alone it does not hide what the words accept.
 	if len(out.ToCheck) != 2 || out.ToCheck[0].Offer.Merchant.Domain != "b.example" || out.ToCheck[1].Offer.Merchant.Domain != "c.example" {
 		t.Errorf("%+v", out.ToCheck)
+	}
+}
+
+// What a recipe uses, what the list says to buy, and what is in the packs are
+// three amounts. A spoon has a weight only from a reference for that food.
+func TestARecipeIsNotWhatIsBought(t *testing.T) {
+	at := func(id, title string) commerce.Offer {
+		o := jar("a.example", title, 500, commerce.StatusVerified)
+		o.ID, o.VariantID, o.URL = id, "lomadee:"+id, "https://a.example/p/"+id
+		return o
+	}
+	s, _ := svc(at("milk", "Leite Integral Vale 200ml"), at("sugar", "Açúcar Refinado Serra 250g"))
+	s.Terms = deliveredFree("a.example")
+	in := BasketInput{Needs: []BasketNeed{
+		{Name: "milk", BasketWant: BasketWant{Query: "leite integral", Amount: "1 l"}, Recipe: &Recipe{Amount: "720 ml"}},
+		{Name: "sugar", BasketWant: BasketWant{Query: "açúcar"}, Recipe: &Recipe{Count: 14, UpTo: 16, Measure: "colher de sopa", Each: "24 g", Source: "a table"}},
+	}}
+	out, err := s.PlanBasket(context.Background(), in)
+	if err != nil || out.Best == nil {
+		t.Fatalf("%+v, %v", out.Best, err)
+	}
+	g := func(n int64) basket.Amount { return basket.Amount{N: n, Unit: basket.Gram} }
+	ml := func(n int64) basket.Amount { return basket.Amount{N: n, Unit: basket.Millilitre} }
+	bought, left, sugar, rest := ml(1000), ml(280), g(500), g(116)
+	want := []BasketAmount{
+		{Need: "milk", Recipe: "720 ml", UsesFrom: ml(720), UsesTo: ml(720), ToBuy: ml(1000), Bought: &bought, Left: &left},
+		{Need: "sugar", Recipe: "14 to 16 x colher de sopa", UsesFrom: g(336), UsesTo: g(384), ToBuy: g(384), Reference: "24 g each: a table", Bought: &sugar, Left: &rest},
+	}
+	if !reflect.DeepEqual(out.Amounts, want) {
+		t.Errorf("got  %+v\nwant %+v", out.Amounts, want)
+	}
+	if in.Needs[1].Amount != "" {
+		t.Error("the list of the caller was changed")
+	}
+}
+
+// Something that was not asked for is in no plan before a person agrees.
+func TestASubstituteWaitsForThePerson(t *testing.T) {
+	s, _ := svc(jar("a.example", "Creme de Leite Aurora Caixinha 200g", 300, commerce.StatusVerified))
+	s.Terms = deliveredFree("a.example")
+	in := list()
+	in.Needs = in.Needs[:1]
+	out, err := s.PlanBasket(context.Background(), in)
+	if err != nil || out.Best != nil || len(out.Markets) != 0 {
+		t.Fatalf("%+v, %+v, %v", out.Best, out.Markets, err)
+	}
+	if p := out.IfApproved; p == nil || !p.Substitutes || *p.Total != brl(600) || !slices.Equal(out.ToApprove, []BasketApproval{{Need: "cream", Why: "in a carton"}}) {
+		t.Errorf("%+v, %+v", p, out.ToApprove)
+	}
+	if !slices.Contains(out.Caveats, CaveatSubstitute) || len(out.Offers) != 1 {
+		t.Errorf("%q, %d offers", out.Caveats, len(out.Offers))
+	}
+	s.Terms = nil // no total, and still something to ask
+	out, err = s.PlanBasket(context.Background(), in)
+	if err != nil || out.IfApproved != nil || len(out.ToApprove) != 1 || !slices.Contains(out.Caveats, CaveatSubstitute) {
+		t.Errorf("%+v, %+v, %v", out.IfApproved, out.ToApprove, err)
+	}
+	s.Terms = deliveredFree("a.example")
+	in.Needs[0].Substitutes[0].Approved = true
+	out, err = s.PlanBasket(context.Background(), in)
+	if err != nil || out.Best == nil || !out.Best.Substitutes || *out.Best.Total != brl(600) || out.IfApproved != nil || len(out.ToApprove) != 0 {
+		t.Errorf("%+v, %+v, %v", out.Best, out.IfApproved, err)
 	}
 }
