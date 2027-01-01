@@ -34,6 +34,7 @@ type Limits struct {
 // writes that down before the call, and what it did cost after it.
 type Guard struct {
 	next   Completer
+	talker Talker
 	path   string
 	limits Limits
 	slots  chan struct{}
@@ -117,6 +118,9 @@ type Spent struct {
 
 // Complete implements Completer.
 func (g *Guard) Complete(ctx context.Context, r Request) (Response, error) {
+	if g.next == nil {
+		return Response{}, fmt.Errorf("%w: this budget is for conversations, not for questions", ErrNotSent)
+	}
 	schema, err := compile(r.Schema)
 	if err != nil {
 		return Response{}, err
@@ -125,31 +129,13 @@ func (g *Guard) Complete(ctx context.Context, r Request) (Response, error) {
 	if err != nil {
 		return Response{}, err
 	}
-	select {
-	case g.slots <- struct{}{}:
-		defer func() { <-g.slots }()
-	case <-ctx.Done():
-		return Response{}, ctx.Err()
-	}
-	e, err := g.reserve(r, worst)
-	if err != nil {
-		return Response{}, err
-	}
-	res, err := g.next.Complete(ctx, r)
-	switch {
-	case errors.Is(err, ErrNotSent):
-		e.State, e.MicroUSD = "settled", 0
-	case res.Usage == (Usage{}):
-		e.State, res.CostMicroUSD = "unknown", worst
-	default:
-		e.State, e.Usage = "settled", res.Usage
-		e.MicroUSD = prices[r.Model].cost(res.Usage)
-		res.CostMicroUSD = e.MicroUSD
-	}
-	if werr := g.write(e); werr != nil {
-		// The reservation stays, so the budget is still safe.
-		return res, errors.Join(err, werr)
-	}
+	var res Response
+	cost, err := g.spend(ctx, r.Task, r.Model, worst, func() (Usage, error) {
+		var err error
+		res, err = g.next.Complete(ctx, r)
+		return res.Usage, err
+	})
+	res.CostMicroUSD = cost
 	if err != nil {
 		return res, err
 	}
@@ -161,6 +147,35 @@ func (g *Guard) Complete(ctx context.Context, r Request) (Response, error) {
 		return res, fmt.Errorf("%w: %w", ErrNoAnswer, err)
 	}
 	return res, nil
+}
+
+// spend makes a call whose worst price fits in every limit, and writes down
+// what it did cost.
+func (g *Guard) spend(ctx context.Context, task, model string, worst int64, call func() (Usage, error)) (cost int64, err error) {
+	select {
+	case g.slots <- struct{}{}:
+		defer func() { <-g.slots }()
+	case <-ctx.Done():
+		return 0, ctx.Err()
+	}
+	e, err := g.reserve(task, model, worst)
+	if err != nil {
+		return 0, err
+	}
+	used, err := call()
+	switch {
+	case errors.Is(err, ErrNotSent):
+		e.State, e.MicroUSD = "settled", 0
+	case used == (Usage{}):
+		e.State = "unknown"
+	default:
+		e.State, e.Usage, e.MicroUSD = "settled", used, prices[model].cost(used)
+	}
+	if werr := g.write(e); werr != nil {
+		// The reservation stays, so the budget is still safe.
+		return e.MicroUSD, errors.Join(err, werr)
+	}
+	return e.MicroUSD, err
 }
 
 func compile(raw json.RawMessage) (*jsonschema.Resolved, error) {
@@ -175,8 +190,8 @@ func compile(raw json.RawMessage) (*jsonschema.Resolved, error) {
 	return res, nil
 }
 
-func (g *Guard) reserve(r Request, worst int64) (entry, error) {
-	e := entry{ID: rand.Text(), At: g.now().UTC(), Task: r.Task, Model: r.Model, MicroUSD: worst, State: "reserved"}
+func (g *Guard) reserve(task, model string, worst int64) (entry, error) {
+	e := entry{ID: rand.Text(), At: g.now().UTC(), Task: task, Model: model, MicroUSD: worst, State: "reserved"}
 	return e, g.locked(func(f *os.File) error {
 		s, err := g.sum(f)
 		if err != nil {
@@ -186,13 +201,13 @@ func (g *Guard) reserve(r Request, worst int64) (entry, error) {
 			name        string
 			used, limit int64
 		}{
-			{"total", s.TotalMicroUSD, g.limits.TotalMicroUSD}, {"day", s.DayMicroUSD, g.limits.DayMicroUSD}, {"task", s.ByTask[r.Task], g.limits.TaskMicroUSD},
+			{"total", s.TotalMicroUSD, g.limits.TotalMicroUSD}, {"day", s.DayMicroUSD, g.limits.DayMicroUSD}, {"task", s.ByTask[task], g.limits.TaskMicroUSD},
 		} {
 			if worst > l.limit-l.used {
 				return fmt.Errorf("%w: it can cost US$ %.6f, and US$ %.6f of the %s limit is left", ErrBudget, usd(worst), usd(max(l.limit-l.used, 0)), l.name)
 			}
 		}
-		if s.callsByTask[r.Task] >= g.limits.CallsPerTask {
+		if s.callsByTask[task] >= g.limits.CallsPerTask {
 			return fmt.Errorf("%w: the task has made its %d calls", ErrBudget, g.limits.CallsPerTask)
 		}
 		return put(f, e)

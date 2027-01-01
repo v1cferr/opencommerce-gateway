@@ -72,9 +72,7 @@ func (c *Client) Complete(ctx context.Context, r inference.Request) (inference.R
 	if err != nil {
 		return inference.Response{}, failure(err)
 	}
-	res := inference.Response{Model: m.Model, Usage: inference.Usage{
-		Input: m.Usage.InputTokens, CacheWrite: m.Usage.CacheCreationInputTokens, CacheRead: m.Usage.CacheReadInputTokens, Output: m.Usage.OutputTokens,
-	}}
+	res := inference.Response{Model: m.Model, Usage: usage(m)}
 	if m.StopReason != sdk.StopReasonEndTurn {
 		return res, fmt.Errorf("%w: it stopped because of %q", inference.ErrNoAnswer, m.StopReason)
 	}

@@ -75,8 +75,12 @@ var (
 	ErrNotSent = errors.New("inference: not sent")
 )
 
-// price is in billionths of a dollar for each token.
-type price struct{ input, cacheWrite, cacheRead, output int64 }
+// price is in billionths of a dollar for each token. With long it is another
+// one for long prompts.
+type price struct {
+	input, cacheWrite, cacheRead, output int64
+	long                                 bool
+}
 
 // PricesAt is when the prices were read from
 // https://platform.claude.com/docs/en/about-claude/pricing.
@@ -84,9 +88,9 @@ const PricesAt = "2026-12-31"
 
 // Only these models can be used: one without a price has no limit.
 var prices = map[string]price{
-	"claude-opus-5-6":   {4000, 5000, 200, 20000},
-	"claude-sonnet-5-6": {2000, 2500, 100, 10000},
-	"claude-haiku-5-5":  {100, 125, 10, 500}, // up to 100,000 tokens of prompt
+	"claude-opus-5-6":   {4000, 5000, 200, 20000, false},
+	"claude-sonnet-5-6": {2000, 2500, 100, 10000, false},
+	"claude-haiku-5-5":  {100, 125, 10, 500, true}, // up to 100,000 tokens of prompt
 }
 
 // maxPrompt bounds a request in bytes. A token has at least one, so the
