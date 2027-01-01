@@ -189,6 +189,13 @@ func withoutPrice(q string) (rest string, found bool) {
 	return rest, found
 }
 
+// ofMemory starts a query for a memory. A bare number of the length of speed
+// is how fast it is.
+var (
+	ofMemory = regexp.MustCompile(`^(?:memoria|pente|ram|ddr\d)$`)
+	speed    = regexp.MustCompile(`^\d{4,5}$`)
+)
+
 // wordSet lists words as words() returns them: no accents, no plural "s".
 func wordSet(s string) map[string]bool {
 	m := map[string]bool{}
@@ -212,6 +219,13 @@ func terms(query string) (ts []string, isNew, hasPrice bool) {
 	}
 	if len(ts) == 0 {
 		ts = all
+	}
+	if len(ts) > 0 && ofMemory.MatchString(ts[0]) {
+		for i, t := range ts {
+			if speed.MatchString(t) {
+				ts[i] = t + "mhz"
+			}
+		}
 	}
 	return ts, isNew, hasPrice
 }
@@ -333,6 +347,9 @@ func find(in, ts []string, i int) int {
 	if at < 0 && i+1 < len(ts) && ts[i+1] == "polegada" { // 15 inches are also 15.6
 		at = slices.IndexFunc(in, func(w string) bool { return strings.HasPrefix(w, term+"d") })
 	}
+	if bare, ok := strings.CutSuffix(term, "mhz"); ok && at < 0 {
+		at = position(in, bare)
+	}
 	if at < 0 && i > 0 {
 		at = position(in, ts[i-1]+term)
 	}
@@ -390,6 +407,10 @@ var spellings = []struct {
 	{regexp.MustCompile(`\bgrip tapes?\b`), "griptape"},
 	{regexp.MustCompile(`(\d)(?: ?["”]| ?''| ?pol(?:egadas?)?\b)`), "$1 polegada "},
 	{regexp.MustCompile(`(\d) ?(?:litros?|lts?|l)\b`), "$1 l "},
+	// The speed of a memory is "DDR4 3200", "3200MHz" and "3200MT/s", and it is
+	// not the 5600 of a processor.
+	{regexp.MustCompile(`(\d{3}) ?(?:mhz|mt/s)\b`), "${1}mhz "},
+	{regexp.MustCompile(`\b(ddr\d)[ -](\d{4,5})\b`), "$1 ${2}mhz"},
 	{regexp.MustCompile(`(\d) ?(?:metros?|mts?|m)\b`), "$1 m "},
 	// A decimal stays one word: an iPad 10.2 is not an iPad 10.
 	{regexp.MustCompile(`(\d)[.,](\d)`), "${1}d$2"},
@@ -542,7 +563,7 @@ func AddressTerms(query string) []string {
 		if units[t] || connections[t] != "" || t == "capa" || amount.MatchString(t) {
 			continue
 		}
-		out = append(out, t)
+		out = append(out, strings.TrimSuffix(t, "mhz")) // find does without it
 	}
 	return out
 }

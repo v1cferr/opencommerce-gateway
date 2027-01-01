@@ -1,0 +1,102 @@
+# yaml-language-server: $schema=../schema/v1/pilot.schema.json
+# Requests whose answers may be used to change the gateway.
+schema_version: commercebench-pilot/v1
+version: 1
+split: development
+needs:
+  - id: PD-01
+    topics: [exact, variant]
+    request: Quero um mouse Razer DeathAdder V3 com fio, preto e novo, por menos de R$ 300.
+    rules:
+      - É o DeathAdder V3 com fio. O V3 Pro e o V3 HyperSpeed, sem fio, são outros produtos.
+      - É o mouse, e não uma peça ou um acessório para ele.
+      - É preto e novo.
+    ask: {query: mouse razer deathadder v3 com fio, max_price: "299.99", new_only: true}
+  - id: PD-02
+    topics: [variant]
+    request: Procuro uma placa de vídeo RX 7600 de 8 GB, de qualquer marca. Não quero a XT.
+    rules:
+      - É uma placa de vídeo Radeon RX 7600 com 8 GB. A RX 7600 XT é outro produto.
+      - É a placa sozinha, e não um computador ou um kit que vem com ela.
+    ask: {query: placa de vídeo rx 7600 8gb}
+  - id: PD-03
+    topics: [exact, variant]
+    request: Qual o melhor preço do mouse Logitech MX Master 3S?
+    rules:
+      - É o MX Master 3S, de qualquer cor. O MX Master 3, o MX Master 4 e o MX Anywhere são outros produtos.
+    ask: {query: mouse logitech mx master 3s}
+  - id: PD-04
+    topics: [exact, compatibility]
+    request: Preciso de um SSD Kingston NV3 de 1 TB no tamanho 2280, para a minha placa-mãe.
+    rules:
+      - É o Kingston NV3 de 1 TB.
+      - Tem o tamanho M.2 2280. O 2230 não serve.
+    ask: {query: ssd kingston nv3 1tb 2280}
+  - id: PD-05
+    topics: [units]
+    request: Quero um SSD NVMe de 2000 GB.
+    rules:
+      - É um SSD M.2 NVMe. Um SATA não serve.
+      - Tem 2 TB, também quando o anúncio escreve 2000 GB ou 2048 GB.
+      - É o SSD sozinho, e não um computador ou um gabinete para SSD.
+    ask: {query: ssd nvme 2000gb}
+  - id: PD-06
+    topics: [compatibility, units]
+    request: Quero um pente de memória de 16 GB DDR4 3200 para o meu notebook.
+    rules:
+      - É memória para notebook (SODIMM). A de computador de mesa não serve.
+      - É DDR4 de 3200 MHz, com 16 GB em um só módulo.
+    ask: {query: memória notebook 16gb ddr4 3200}
+  - id: PD-07
+    topics: [budget, compatibility]
+    request: Me indique uma fonte de 650 W com selo 80 Plus Bronze por até R$ 350.
+    rules:
+      - É uma fonte de 650 W para computador, com selo 80 Plus Bronze.
+      - Custa até R$ 350, no Pix ou no cartão, sem o frete.
+    ask: {query: fonte 650w 80 plus bronze, max_price: "350.00"}
+  - id: PD-08
+    topics: [payment]
+    request: Quero um roteador Wi-Fi 6 AX1500. Quanto fica no Pix e quanto fica parcelado sem juros?
+    rules:
+      - É um roteador Wi-Fi 6 (AX) da classe AX1500. Um repetidor ou um adaptador USB não serve.
+      - O preço no Pix e o total parcelado são mostrados separados.
+    ask: {query: roteador wi-fi 6 ax1500}
+  - id: PD-09
+    topics: [ambiguous]
+    request: Quero um teclado bom para trabalhar.
+    rules:
+      - É um teclado para usar com computador, e não uma peça de reposição de notebook.
+      - O pedido é vago de propósito. Diga também se, antes de indicar, seria preciso perguntar alguma coisa.
+    ask: {query: teclado para trabalhar}
+  - id: PD-10
+    topics: [basket, substitution, units]
+    request: >-
+      Monte um carrinho para a minha receita de sorvetão: 395 g de leite condensado, 300 g de creme de leite (de
+      preferência em lata), 1 litro de leite integral (uso uns 720 ml), 4 ovos, de 14 a 16 colheres de sopa de
+      açúcar e 4 colheres de sopa de Nescau.
+    rules:
+      - Cada item é o ingrediente pedido, e não um produto que só tem o nome dele, como um sabor ou uma bala.
+      - Creme de leite em caixinha é uma troca, e só entra se você concordar.
+      - Uma caixa fechada com dezenas de unidades não serve para uma receita.
+    basket:
+      cep: 13560-000
+      needs:
+        - {name: leite condensado, query: leite condensado, amount: 395 g, recipe: {amount: 395 g}, not: [desnatado, semidesnatado, zero, diet, vegetal, soja]}
+        - name: creme de leite
+          query: creme de leite
+          packaging: lata
+          amount: 300 g
+          recipe: {amount: 300 g}
+          not: [vegetal, soja, zero]
+          substitutes:
+            - {why: vem em caixinha e não em lata, query: creme de leite, packaging: caixinha, amount: 300 g, not: [vegetal, soja, zero]}
+        - {name: leite integral, query: leite integral, amount: 1 l, recipe: {amount: 720 ml}, not: [pó, condensado, fermentado, soja, zero]}
+        - {name: ovos, query: ovos, amount: 4 un, recipe: {amount: 4 un}, not: [codorna, páscoa, chocolate]}
+        - name: açúcar
+          query: açúcar
+          recipe: {count: 14, up_to: 16, measure: colher de sopa, each: 24 g, source: &ibge "IBGE, POF 2008-2009, Tabela de medidas referidas para os alimentos consumidos no Brasil, https://biblioteca.ibge.gov.br/visualizacao/livros/liv50000.pdf"}
+          not: [mascavo, confeiteiro, demerara, vanilla, baunilha, coco]
+        - name: Nescau
+          query: Nescau
+          recipe: {count: 4, measure: colher de sopa, each: 16 g, source: *ibge}
+          not: [cereal, zero, bebida, barra, bombom]

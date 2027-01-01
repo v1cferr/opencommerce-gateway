@@ -72,6 +72,14 @@ func stopwatch(m *inference.Meaning) func() float64 {
 	}
 }
 
+// spent is what the answers of m have cost so far.
+func spent(m *inference.Meaning) int64 {
+	if m == nil {
+		return 0
+	}
+	return m.Used().CostMicroUSD
+}
+
 // complete is an error when m did not answer something. The gateway goes on
 // with the words then, which would be measured as if it were the model.
 func complete(m *inference.Meaning) error {

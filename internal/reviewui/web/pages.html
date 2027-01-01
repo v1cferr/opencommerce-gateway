@@ -1,0 +1,147 @@
+{{define "top" -}}
+<!doctype html>
+<html lang="{{.W.Lang}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>{{.Title}}</title>
+<link rel="stylesheet" href="/assets/style.css">
+<script src="/assets/script.js" defer></script>
+</head>
+<body>
+<main>
+{{- end}}
+
+{{define "bottom"}}
+</main>
+</body>
+</html>
+{{end}}
+
+{{define "list"}}{{template "top" .}}
+<h1>{{.Title}}</h1>
+<p>{{.W.ListIntro}}</p>
+<p class="total"><progress value="{{.Done}}" max="{{.Of}}" aria-hidden="true"></progress> {{printf .W.AnsweredOf .Done .Of}}</p>
+<p>{{if .Next}}<a class="button main" href="/q?id={{.Next}}">{{if .Done}}{{.W.Continue}}{{else}}{{.W.Start}}{{end}}</a>{{else}}<a class="button main" href="/done">{{.W.SeeEnd}}</a>{{end}}</p>
+<ol class="queries">
+{{- range .Queries}}
+<li><a href="/q?id={{.ID}}" lang="pt-BR">{{.Request}}</a>
+<span class="quiet">{{printf $.W.AnsweredOf .Done .Of}}{{if eq .Done .Of}} <strong>{{$.W.Finished}}</strong>{{end}}</span></li>
+{{- end}}
+</ol>
+{{template "bottom"}}{{end}}
+
+{{define "done"}}{{template "top" .}}
+<h1>{{.Title}}</h1>
+<p>{{.W.AllSaved}} {{printf .W.AnsweredOf .Done .Of}}.</p>
+{{if .Next -}}
+<p>{{.W.Missing}}</p>
+<ul class="queries">
+{{- range .Queries}}{{if lt .Done .Of}}
+<li><a href="/q?id={{.ID}}" lang="pt-BR">{{.Request}}</a>
+<span class="quiet">{{printf $.W.AnsweredOf .Done .Of}}</span></li>
+{{- end}}{{end}}
+</ul>
+<p>{{.W.Later}}</p>
+{{- else -}}
+<p>{{.W.ThankYou}}</p>
+<h2>{{.W.NextSteps}}</h2>
+<ol>
+<li>{{.W.CloseStep}}</li>
+<li>{{.W.RunStep}} <code>commercebench pilot score</code></li>
+</ol>
+{{- end}}
+<p class="quiet">{{.W.KeptIn}} <code>{{.Path}}</code></p>
+<p><a class="button" href="/">{{.W.ToList}}</a></p>
+{{template "bottom"}}{{end}}
+
+{{define "problem"}}{{template "top" .}}
+<h1>{{.Title}}</h1>
+<p>{{.Text}}</p>
+<p><a class="button" href="/">{{.W.ToList}}</a></p>
+{{template "bottom"}}{{end}}
+
+{{define "query"}}{{template "top" .}}
+<p class="quiet">{{printf .W.RequestOf .Number .Count}}</p>
+<h1 lang="pt-BR">{{.Query.Request}}</h1>
+{{- with .Query.Rules}}
+<p id="rules">{{$.W.Rules}}:</p>
+<ul aria-labelledby="rules" lang="pt-BR">
+{{- range .}}
+<li>{{.}}</li>
+{{- end}}
+</ul>
+{{- end}}
+<details id="keys" hidden>
+<summary>{{.W.KeysTitle}}</summary>
+<p>{{.W.KeysText}}</p>
+<label><input type="checkbox" checked> {{.W.KeysOn}}</label>
+</details>
+<form id="answers" method="post" action="/q?id={{.Query.ID}}" autocomplete="off" data-saving="{{.W.Saving}}" data-saved="{{.W.Saved}}" data-failed="{{.W.SaveFailed}}">
+<input type="hidden" name="csrf" value="{{.Token}}">
+<h2>{{.W.Offers}}</h2>
+{{- range $i, $o := .Offers}}
+<article class="card" aria-labelledby="title-{{$i}}">
+{{- with .Need}}
+<p class="need">{{$.W.Need}} <strong lang="pt-BR"><bdi>{{.}}</bdi></strong></p>
+{{- end}}
+<h3 id="title-{{$i}}" lang="pt-BR"><bdi>{{.Title}}</bdi></h3>
+{{- with .Seller}}
+<p class="quiet">{{$.W.SoldBy}} <bdi>{{.}}</bdi></p>
+{{- end}}
+{{- with .Facts}}
+<dl>
+{{- range .}}
+<div><dt>{{.Label}}</dt><dd><bdi>{{.Value}}</bdi></dd></div>
+{{- end}}
+</dl>
+{{- end}}
+{{- if .Link}}
+<p><a href="{{.Link}}" rel="noreferrer noopener" target="_blank">{{$.W.OpenStore}} <bdi>{{.Shop}}</bdi></a> <span class="quiet">({{$.W.NewTab}})</span></p>
+{{- else}}
+<p class="quiet">{{$.W.BadAddress}}</p>
+{{- end}}
+{{template "choice" .Matches}}
+{{template "choice" .WouldBuy}}
+{{template "note" .Note}}
+</article>
+{{- else}}
+<p>{{.W.NothingFound}}</p>
+{{- end}}
+<section class="card" aria-labelledby="about">
+<h2 id="about">{{.W.AboutRequest}}</h2>
+{{template "choice" .Clear}}
+{{template "choice" .MissingBetter}}
+{{template "note" .Note}}
+</section>
+<p class="steps">
+<button class="button main" name="go" value="next">{{if eq .Number .Count}}{{.W.SaveEnd}}{{else}}{{.W.SaveNext}}{{end}}</button>
+{{- if gt .Number 1}}
+<button class="button" name="go" value="prev">{{.W.SavePrev}}</button>
+{{- end}}
+<button class="button" name="go" value="list">{{.W.SaveList}}</button>
+</p>
+</form>
+<p id="status" role="status"></p>
+{{template "bottom"}}{{end}}
+
+{{define "choice" -}}
+<fieldset>
+<legend>{{.Legend}}{{with .Help}} <span class="quiet">({{.}})</span>{{end}}</legend>
+<input type="hidden" name="was.{{.Name}}" value="{{.Value}}">
+<div class="options">
+<label><input type="radio" name="{{.Name}}" value="yes"{{if eq .Value "yes"}} checked{{end}}> {{.Yes}}</label>
+<label><input type="radio" name="{{.Name}}" value="no"{{if eq .Value "no"}} checked{{end}}> {{.No}}</label>
+<label><input type="radio" name="{{.Name}}" value="unsure"{{if eq .Value "unsure"}} checked{{end}}> {{.W.Unsure}}</label>
+<label class="none"><input type="radio" name="{{.Name}}" value=""{{if eq .Value ""}} checked{{end}}> {{.W.NoAnswer}}</label>
+</div>
+</fieldset>
+{{- end}}
+
+{{define "note" -}}
+<input type="hidden" name="was.{{.Name}}" value="{{.Value}}">
+<label class="note">{{.Label}} <span class="quiet">({{.W.Optional}})</span>
+<textarea name="{{.Name}}" rows="2" maxlength="{{.Max}}"{{with .Title}} aria-description="{{.}}"{{end}}>
+{{.Value}}</textarea></label>
+{{- end}}

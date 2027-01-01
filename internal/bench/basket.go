@@ -38,6 +38,11 @@ type Plan struct {
 	Buy         map[string]int64 `json:"buy"` // by page
 	Missing     []string         `json:"missing,omitempty"`
 	Substitutes bool             `json:"substitutes,omitempty"`
+	// Left is what the recipe does not use of what is bought. It is judged only
+	// when it is given.
+	Left map[string]string `json:"left,omitempty"`
+	// IfApproved is the one that has something to agree to first.
+	IfApproved *Plan `json:"if_approved,omitempty"`
 }
 
 // BasketVerdict is what is right about one plan.
@@ -145,25 +150,54 @@ func (c Case) checkBasket(s Scenario) error {
 		if st.Plan == nil {
 			continue
 		}
-		for i, m := range st.Plan.Missing {
-			if !need(m) || slices.Contains(st.Plan.Missing[:i], m) {
-				return fmt.Errorf("%q is missing, and is not on the list, or is there twice", m)
+		for _, p := range []*Plan{st.Plan, st.Plan.IfApproved} {
+			if p == nil {
+				continue
+			}
+			if err := c.checkPlan(*p, fills, sells); err != nil {
+				return err
 			}
 		}
-		got := slices.Clone(st.Plan.Missing)
-		for page := range st.Plan.Buy {
-			if fills[page] == "" {
-				return fmt.Errorf("the plan has %s, which fills nothing", page)
-			}
-			if !sells[page] {
-				return fmt.Errorf("the plan has %s, which cannot be bought on that day", page)
-			}
-			if !slices.Contains(got, fills[page]) {
-				got = append(got, fills[page])
-			}
+		if p := st.Plan.IfApproved; p != nil && (!p.Substitutes || p.IfApproved != nil || len(p.Missing) >= len(st.Plan.Missing)) {
+			return fmt.Errorf("a plan to approve has substitutes, and fills more than the one without them")
 		}
-		if len(got) != len(c.Basket.Needs) {
-			return fmt.Errorf("the plan says nothing about some needs")
+	}
+	return nil
+}
+
+// checkPlan finds what is wrong in an expected plan, given which need each page
+// fills and whether it can be bought.
+func (c Case) checkPlan(p Plan, fills map[string]string, sells map[string]bool) error {
+	need := func(name string) *service.BasketNeed {
+		i := slices.IndexFunc(c.Basket.Needs, func(n service.BasketNeed) bool { return n.Name == name })
+		if i < 0 {
+			return nil
+		}
+		return &c.Basket.Needs[i]
+	}
+	for i, m := range p.Missing {
+		if need(m) == nil || slices.Contains(p.Missing[:i], m) {
+			return fmt.Errorf("%q is missing, and is not on the list, or is there twice", m)
+		}
+	}
+	got := slices.Clone(p.Missing)
+	for page := range p.Buy {
+		if fills[page] == "" {
+			return fmt.Errorf("the plan has %s, which fills nothing", page)
+		}
+		if !sells[page] {
+			return fmt.Errorf("the plan has %s, which cannot be bought on that day", page)
+		}
+		if !slices.Contains(got, fills[page]) {
+			got = append(got, fills[page])
+		}
+	}
+	if len(got) != len(c.Basket.Needs) {
+		return fmt.Errorf("the plan says nothing about some needs")
+	}
+	for name := range p.Left {
+		if n := need(name); n == nil || n.Recipe == nil || slices.Contains(p.Missing, name) {
+			return fmt.Errorf("something is left of %q, which has no recipe or is not bought", name)
 		}
 	}
 	return nil
@@ -185,19 +219,27 @@ func (r *Result) basket(ctx context.Context, svc *service.Service, in service.Ba
 			a.Error = err.Error()
 		}
 		want, got := st.planText(), planned(out)
+		if st.Plan != nil && st.Plan.Left != nil {
+			got += leftText(left(out))
+		}
 		a.Verdict = judgeBasket(out, st, want == got)
 		if a.Error != "" {
 			got, a.Verdict.Right = "error: "+a.Error, false
 		}
 		r.Verdicts = append(r.Verdicts, Verdict{Scenario: s.Name, Step: i + 1, WantPick: want, GotPick: got, Pass: want == got})
-		for id, o := range out.Offers {
-			withoutCEP(&o)
-			out.Offers[id] = o
-		}
-		for j := range out.ToCheck {
-			withoutCEP(&out.ToCheck[j].Offer)
-		}
+		hideBasket(out)
 		r.Answers = append(r.Answers, a)
+	}
+}
+
+// hideBasket masks where the person lives in what a run keeps.
+func hideBasket(out service.BasketOutput) {
+	for id, o := range out.Offers {
+		withoutCEP(&o)
+		out.Offers[id] = o
+	}
+	for i := range out.ToCheck {
+		withoutCEP(&out.ToCheck[i].Offer)
 	}
 }
 
@@ -231,7 +273,34 @@ func (st Step) planText() string {
 	if p == nil {
 		return noPlanText(st.NoPlan)
 	}
-	return planText(p.Buy, reais(p.Total), p.Missing, p.Substitutes)
+	text := planText(p.Buy, reais(p.Total), p.Missing, p.Substitutes)
+	if a := p.IfApproved; a != nil {
+		text += ifApproved + planText(a.Buy, reais(a.Total), a.Missing, a.Substitutes)
+	}
+	if p.Left != nil {
+		text += leftText(p.Left)
+	}
+	return text
+}
+
+const ifApproved = "; if a person agrees: "
+
+func leftText(left map[string]string) string {
+	s := "; left over:"
+	for _, need := range slices.Sorted(maps.Keys(left)) {
+		s += " " + left[need] + " of " + need + ","
+	}
+	return strings.TrimSuffix(s, ",")
+}
+
+func left(out service.BasketOutput) map[string]string {
+	m := map[string]string{}
+	for _, a := range out.Amounts {
+		if a.Left != nil {
+			m[a.Need] = a.Left.String()
+		}
+	}
+	return m
 }
 
 func noPlanText(why map[string][]string) string {
@@ -250,19 +319,27 @@ func planned(out service.BasketOutput) string {
 		}
 		return noPlanText(why)
 	}
+	text := planOf(out, *out.Best)
+	if out.IfApproved != nil {
+		text += ifApproved + planOf(out, *out.IfApproved)
+	}
+	return text
+}
+
+func planOf(out service.BasketOutput, p basket.Plan) string {
 	buy := map[string]int64{}
 	var missing []string
-	for _, o := range out.Best.Orders {
+	for _, o := range p.Orders {
 		for _, l := range o.Lines {
 			for _, x := range l.Picks {
 				buy[strings.TrimPrefix(out.Offers[x.ID].URL, "https://")] += x.Count
 			}
 		}
 	}
-	for _, n := range out.Best.Missing {
+	for _, n := range p.Missing {
 		missing = append(missing, out.Needs[n])
 	}
-	return planText(buy, out.Best.Total, missing, out.Best.Substitutes)
+	return planText(buy, p.Total, missing, p.Substitutes)
 }
 
 func planText(buy map[string]int64, total *commerce.Money, missing []string, substitutes bool) string {
