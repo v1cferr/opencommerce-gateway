@@ -100,7 +100,7 @@ func (s *Service) WatchProduct(ctx context.Context, in WatchInput) (WatchOutput,
 		return WatchOutput{}, invalid("cep is only used with price_basis delivered")
 	}
 	w := monitor.Watch{
-		PriceBasis: basis, CEP: cep, MPN: strings.ToUpper(strings.TrimSpace(in.MPN)), NewOnly: in.NewOnly,
+		PriceBasis: basis, CEP: cep, MPN: resolve.PartNumber(strings.TrimSpace(in.MPN)), NewOnly: in.NewOnly,
 		BaseInterval: s.watchInterval(), CurrentInterval: s.watchInterval(), NextRunAt: s.now(),
 	}
 	if (resolve.Constraints{MPN: w.MPN}).Validate() != nil {

@@ -316,6 +316,15 @@ func words(s string) []string {
 	return ws
 }
 
+// SearchTerms is query without the price limit written in it.
+func SearchTerms(query string) string {
+	rest, found := withoutPrice(fold(query))
+	if !found {
+		return query
+	}
+	return rest
+}
+
 // AddressFit compares a query with the words of a page's address, which is
 // all that is known of a product before its page is read.
 func AddressFit(query, address string) sitemap.Fit {

@@ -21,10 +21,18 @@ const textEvidenceID = "ev-text"
 // The patterns are narrow on purpose: "R$ 100,00 5% de desconto no Pix" says
 // that Pix is still to be discounted.
 var (
-	pixLabel  = regexp.MustCompile(`(?i)^\s*(?:[-–]\s*\d+\s*%\s*)?(?:à vista\s+)?(?:no|via|com|pelo)\s+pix\b`)
+	pixLabel = regexp.MustCompile(`(?i)^\s*\(?\s*(?:[-–]\s*\d+\s*%\s*)?(?:à vista\s+)?(?:no|via|com|pelo)\s+pix\b`)
+	// Without ":" or "por" it may be a badge or belong to the price before.
+	pixBefore = regexp.MustCompile(`(?i)\b(?:no|via|com|pelo)\s+pix\s*(?::|\bpor)\s*$`)
+	// limit is an amount to spend, as in "frete grátis acima de R$ 199,00".
+	limit = regexp.MustCompile(`(?i)(?:\bacima de|\bcompras? (?:de|a partir de)|\bm[ií]nim[oa](?: de)?|\bfrete[^$]{0,20} a partir de)\s*:?\s*$`)
+	// other is what shops sell next to the product.
+	other = regexp.MustCompile(`(?i)garantia|seguro|prote[cç][aã]o`)
+	// told is somebody who writes about a price they paid.
+	told      = regexp.MustCompile(`(?i)\b(?:paguei|pagou|pagamos|comprei|comprou|custou|consegui)\b[^$]{0,30}$`)
 	cardLabel = regexp.MustCompile(`(?i)^\s*(?:ou\s+)?(?:em\s+(?:até\s+)?\d+\s*x|\d+\s*x|no\s+cart[aã]o)`)
 	// Up to the next price, so another product's plan is not read.
-	plan         = regexp.MustCompile(`(?i)^[^$]{0,120}?\b(\d{1,2})\s*x\s*(?:de\s*)?R\$\s*([\d.]+,\d{2})\s*(?:s/|sem)\s*juros`)
+	plan         = regexp.MustCompile(`(?i)^[^$]{0,80}?\b(\d{1,2})\s*x\s*(?:de\s*)?R\$\s*([\d.]+,\d{2})\s*(?:s/|sem)\s*juros`)
 	sellerLabel  = regexp.MustCompile(`(?i)^vendido(?: e entregue)? por:?\s*(.*)$`)
 	warrantyText = regexp.MustCompile(`(?i)\bgarantia\s*(?::|de)?\s*(\d{1,3})\s*(dias|m[eê]s|meses|anos?)\b`)
 )
@@ -42,10 +50,14 @@ func addVisible(o *commerce.Offer, page []byte, sellerKnown bool) {
 	if o.ListPrice.Status == commerce.StatusVerified && o.ListPrice.Value != nil {
 		price := *o.ListPrice.Value
 		pix, card := false, false
-		for _, after := range afterPrice(all, price) {
-			pix = pix || pixLabel.MatchString(after)
-			card = card || cardLabel.MatchString(after)
-			if p, ok := interestFree(after); ok && o.Installments.Value == nil {
+		for _, m := range mentions(all, price) {
+			pix = pix || pixLabel.MatchString(m.after) || pixBefore.MatchString(m.before)
+			card = card || cardLabel.MatchString(m.after)
+			// A plan that adds up to less than the price, or to much more, is
+			// for something else. Each part may be rounded, and the price may
+			// be the one with the Pix discount.
+			if p, ok := interestFree(m.after); ok && o.Installments.Value == nil &&
+				p.Total.AmountMinor+int64(p.Count) >= price.AmountMinor && p.Total.AmountMinor/3 <= price.AmountMinor/2 {
 				o.Installments = commerce.Known(commerce.StatusVerified, p, textEvidenceID)
 				used = true
 			}
@@ -101,32 +113,48 @@ func visibleText(page []byte) []string {
 	return out
 }
 
-// maxMentions bounds how many times one price is looked at on a page.
-const maxMentions = 20
+// maxMentions bounds how many times one price is looked at on a page, and
+// mainArea how far from the first one, in bytes: further down there are
+// reviews and other products.
+const (
+	maxMentions = 20
+	mainArea    = 400
+)
 
-// afterPrice returns the text that follows each mention of price.
-func afterPrice(text string, price commerce.Money) []string {
+type mention struct{ before, after string }
+
+// mentions returns the text around each mention of price in the main area.
+// Shops often put the parts of a price in elements of their own.
+func mentions(text string, price commerce.Money) []mention {
 	reais := strconv.FormatInt(price.AmountMinor/100, 10)
 	for i := len(reais) - 3; i > 0; i -= 3 {
-		reais = reais[:i] + "." + reais[i:]
+		reais = reais[:i] + `\s*\.\s*` + reais[i:]
 	}
-	re, err := regexp.Compile(`R\$\s*` + regexp.QuoteMeta(fmt.Sprintf("%s,%02d", reais, price.AmountMinor%100)))
+	re, err := regexp.Compile(`R\$\s*` + reais + fmt.Sprintf(`\s*,\s*%02d`, price.AmountMinor%100))
 	if err != nil {
 		return nil
 	}
-	var out []string
+	var out []mention
+	first := -1
 	for _, at := range re.FindAllStringIndex(text, maxMentions) {
-		after := text[at[1]:]
-		if after == "" || !isDigit(after[0]) {
-			out = append(out, after)
+		before, after := text[:at[0]], text[at[1]:]
+		if after != "" && isDigit(after[0]) || told.MatchString(before) || limit.MatchString(before) {
+			continue
 		}
+		if first < 0 {
+			first = at[0]
+		}
+		if at[0]-first > mainArea {
+			break
+		}
+		out = append(out, mention{before, after})
 	}
 	return out
 }
 
 func interestFree(after string) (commerce.InstallmentPlan, bool) {
 	m := plan.FindStringSubmatch(after)
-	if m == nil {
+	if m == nil || other.MatchString(m[0]) {
 		return commerce.InstallmentPlan{}, false
 	}
 	n, _ := strconv.Atoi(m[1])

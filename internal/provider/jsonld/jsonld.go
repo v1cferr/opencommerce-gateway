@@ -26,6 +26,10 @@ import (
 	"github.com/v1cferr/opencommerce-gateway/internal/provider"
 )
 
+// Version names how pages are read. Raise it when the same page may give
+// another offer, so that recorded results can be told apart.
+const Version = "jsonld/5"
+
 // ID is the provider ID.
 const ID = "jsonld-verifier"
 
@@ -224,6 +228,7 @@ type ldOffer struct {
 	url          string
 	condition    string
 	shipping     []ldShipping
+	until        string // the last moment of the price
 }
 
 func extractProducts(page []byte) ([]ldProduct, error) {
@@ -348,7 +353,7 @@ func product(m map[string]any) ldProduct {
 			price: m2num(om["price"]), currency: str(om["priceCurrency"]),
 			availability: str(om["availability"]), seller: str(om["seller"]),
 			url: str(om["url"]), condition: str(om["itemCondition"]),
-			shipping: shippingDetails(om["shippingDetails"]),
+			shipping: shippingDetails(om["shippingDetails"]), until: str(om["priceValidUntil"]),
 		}
 		if hasType(om, "AggregateOffer") {
 			p.offers = append(p.offers, priceRange(of, m2num(om["lowPrice"]), m2num(om["highPrice"]))...)
@@ -465,7 +470,11 @@ func toOffer(p ldProduct, resp egress.Response, method commerce.Method) commerce
 	switch {
 	case unreadable || len(prices) == 0 || len(priced) < len(sellers):
 	case len(prices) == 1:
-		o.ListPrice = commerce.Known(commerce.StatusVerified, prices[0], evidenceID)
+		status := commerce.StatusVerified
+		if slices.ContainsFunc(p.offers, func(x ldOffer) bool { return ended(x.until, resp.FetchedAt) }) {
+			status = commerce.StatusStale
+		}
+		o.ListPrice = commerce.Known(status, prices[0], evidenceID)
 	default:
 		f := commerce.Field[commerce.Money]{Status: commerce.StatusConflicting}
 		for _, m := range prices {
@@ -480,6 +489,25 @@ func toOffer(p ldProduct, resp egress.Response, method commerce.Method) commerce
 		o.Stock = commerce.Known(commerce.StatusVerified, stock[0], evidenceID)
 	}
 	return o
+}
+
+// brasilia is the time of dates without a zone.
+var brasilia = time.FixedZone("BRT", -3*60*60)
+
+// ended reports whether a price that holds until a date is over. A date that
+// cannot be read says nothing.
+func ended(until string, now time.Time) bool {
+	for _, layout := range []string{time.DateOnly, "02/01/2006"} {
+		if d, err := time.ParseInLocation(layout, until, brasilia); err == nil {
+			return !now.Before(d.AddDate(0, 0, 1))
+		}
+	}
+	for _, layout := range []string{time.RFC3339, "2006-01-02T15:04:05Z0700", "2006-01-02T15:04:05", time.DateTime, "2006-01-02T15:04Z07:00", "2006-01-02T15:04"} {
+		if t, err := time.ParseInLocation(layout, until, brasilia); err == nil {
+			return now.After(t)
+		}
+	}
+	return false
 }
 
 func namesSeller(p ldProduct) bool {

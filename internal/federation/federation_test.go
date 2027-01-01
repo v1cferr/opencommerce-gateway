@@ -294,3 +294,20 @@ func TestProviderErrorsLeakNothing(t *testing.T) {
 		t.Errorf("an echoed query would be logged: %s", got)
 	}
 }
+
+// A provider may have read only some of its pages: what it has is given, and
+// the answer says that it is not whole.
+func TestPartOfAnAnswer(t *testing.T) {
+	r := router(t, fast("half"), &fake{id: "half", fn: func(context.Context, provider.SearchQuery) ([]commerce.Offer, error) {
+		return []commerce.Offer{offer("half:1", "half")}, errors.Join(provider.ErrPartial, provider.ErrRateLimited)
+	}})
+	for range 5 { // and it is not a failure that opens the circuit
+		res, err := r.Search(context.Background(), provider.SearchQuery{Text: "x"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if rep := report(t, res, "half"); !res.Partial || len(res.Offers) != 1 || rep.Outcome != OutcomePartial || rep.Offers != 1 {
+			t.Fatalf("result = %+v", res)
+		}
+	}
+}

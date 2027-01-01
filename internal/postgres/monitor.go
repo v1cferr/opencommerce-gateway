@@ -29,7 +29,7 @@ const watchColumns = `id, kind, target, target_price_minor, active, created_at,
 	base_interval, current_interval, next_run_at, last_run_at, last_success_at,
 	last_confirmed_at, failures, coalesce(last_error, ''), last_offer_id, last_item,
 	last_price_minor, last_available, last_target_met, lease_until,
-	price_basis, cep, mpn, new_only, last_item_target_met`
+	price_basis, cep, mpn, new_only, last_item_target_met, coalesce(last_item_offer_id, '')`
 
 func scanWatch(row pgx.Row) (monitor.Watch, error) {
 	var (
@@ -45,7 +45,7 @@ func scanWatch(row pgx.Row) (monitor.Watch, error) {
 		&base, &current, &w.NextRunAt, &lastRun, &lastSuccess,
 		&confirmed, &w.Failures, &w.LastError, &offerID, &item,
 		&last, &w.Last.Available, &w.Last.TargetMet, &lease,
-		&w.PriceBasis, &w.CEP, &w.MPN, &w.NewOnly, &w.Last.ItemTargetMet)
+		&w.PriceBasis, &w.CEP, &w.MPN, &w.NewOnly, &w.Last.ItemTargetMet, &w.Last.ItemOffer)
 	if err != nil {
 		return w, err
 	}
@@ -241,10 +241,10 @@ UPDATE commerce.watches SET
     last_run_at = $4, last_success_at = $5, failures = $6, last_error = $7,
     last_offer_id = $8, last_price_minor = $9, last_available = $10,
     last_confirmed_at = $11, last_item = $12, last_target_met = $13,
-    last_item_target_met = $15
+    last_item_target_met = $15, last_item_offer_id = $16
 WHERE id = $1 AND lease_until = $14`, w.ID, w.CurrentInterval, w.NextRunAt, w.LastRunAt, w.LastSuccessAt, w.Failures, text(clip(w.LastError, 500)),
 		text(w.Last.OfferID), minorPtr(w.Last.Price), w.Last.Available,
-		w.LastConfirmedAt, text(w.Last.Item), w.Last.TargetMet, w.LeaseUntil, w.Last.ItemTargetMet)
+		w.LastConfirmedAt, text(w.Last.Item), w.Last.TargetMet, w.LeaseUntil, w.Last.ItemTargetMet, text(w.Last.ItemOffer))
 	if err != nil {
 		return fmt.Errorf("postgres: complete watch: %w", err)
 	}

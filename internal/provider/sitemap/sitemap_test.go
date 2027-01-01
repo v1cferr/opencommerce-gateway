@@ -5,6 +5,7 @@ import (
 	"compress/gzip"
 	"context"
 	"errors"
+	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -14,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
 	"github.com/v1cferr/opencommerce-gateway/internal/egress"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider/jsonld"
@@ -255,6 +257,7 @@ func TestStaleListIsNotUsed(t *testing.T) {
 func TestRefusesABombAndABadHost(t *testing.T) {
 	s := newShop()
 	s.files[base+"/produtos.xml.gz"] = gz(strings.Repeat(" ", maxFileBytes+1))
+	s.status[base+"/blog.xml"] = 404
 	st := open(t, s, t.TempDir())
 	if err := st.Refresh(context.Background()); err == nil {
 		t.Error("read a file that unpacks to more than the limit")
@@ -270,6 +273,7 @@ func TestOneBrokenFileDoesNotLoseTheOthers(t *testing.T) {
 		"bad byte":  urlset(base+"/busca/caf\xe9", base+"/blog/outro"),
 		"truncated": urlset(base + "/blog/outro")[:200],
 		"not XML":   "\x00\x01",
+		"not gzip":  "\x1f\x8b broken",
 	} {
 		s := newShop()
 		s.files[base+"/blog.xml"] = blog
@@ -281,5 +285,259 @@ func TestOneBrokenFileDoesNotLoseTheOthers(t *testing.T) {
 		if got, err := search(st, "exemplo viper m3"); err != nil || len(got) != 1 {
 			t.Errorf("%s: %v, %v", name, got, err)
 		}
+	}
+}
+
+// In a title "p/" is short for "para" and marks an accessory. In an address it
+// is only where the store keeps its products.
+func TestWordsOfAnAddress(t *testing.T) {
+	for raw, want := range map[string]string{
+		base + "/p/12/mouse-viper-m3":  "12 mouse viper m3",
+		base + "/mouse-viper-m3/p":     "mouse viper m3",
+		base + "/cabo-p-mouse-viper/9": "cabo p mouse viper 9",
+	} {
+		if got := words(raw); got != want {
+			t.Errorf("%s: %q, want %q", raw, got, want)
+		}
+	}
+}
+
+// What follows a bad byte in the same file is read too. Both were seen in
+// large stores.
+func TestBadByteLosesNothing(t *testing.T) {
+	for _, bad := range []string{"\xe9", "\x1d"} {
+		_, pages, err := parse([]byte(urlset(base+"/caf"+bad, base+"/p/1/mouse-viper-m3")))
+		if err != nil || len(pages) != 2 || pages[1] != base+"/p/1/mouse-viper-m3" {
+			t.Errorf("%q: %q, %v", bad, pages, err)
+		}
+	}
+}
+
+const viper = base + "/produto/1/mouse-gamer-exemplo-viper-m3-preto-ab01-04640100"
+
+// A store may keep robots out of its blog, or fail to serve one file. The
+// product pages are still offered.
+func TestOneRefusedFileIsNotARefusal(t *testing.T) {
+	for name, change := range map[string]func(*shop){
+		"robots.txt": func(s *shop) {
+			s.files[base+"/robots.txt"] = "User-agent: *\nDisallow: /blog\nSitemap: " + base + "/sitemap.xml\n"
+		},
+		"403": func(s *shop) { s.status[base+"/blog.xml"] = 403 },
+		"500": func(s *shop) { s.status[base+"/blog.xml"] = 500 },
+	} {
+		s := newShop()
+		change(s)
+		st := open(t, s, t.TempDir())
+		if err := st.Refresh(context.Background()); err != nil {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		if got, err := search(st, "exemplo viper m3"); err != nil || !slices.Equal(got, []string{viper}) {
+			t.Errorf("%s: %v, %v", name, got, err)
+		}
+	}
+	// A list with a hole does not replace a whole one that is still good.
+	s := newShop()
+	st := open(t, s, t.TempDir())
+	if err := st.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	s.status[base+"/produtos.xml.gz"] = 500
+	st.cfg.Now = func() time.Time { return clock.Add(refreshEvery + time.Hour) }
+	if err := st.Refresh(context.Background()); !errors.Is(err, provider.ErrUnavailable) {
+		t.Errorf("a failed file: %v", err)
+	}
+	if got, err := search(st, "exemplo viper m3"); err != nil || len(got) != 1 {
+		t.Errorf("the good list was lost: %v, %v", got, err)
+	}
+}
+
+func TestAddressesOnTheirOwnLinesAndRepeated(t *testing.T) {
+	s := newShop()
+	cheaper := base + "/produto/5/mouse-gamer-exemplo-viper-m3-preto-de-outro-vendedor-da-loja"
+	s.files[cheaper] = productPage("Mouse Exemplo Viper M3", "300.00")
+	bare := strings.Replace(viper, "https://www.", "http://", 1)
+	s.files[base+"/produtos.xml.gz"] = gz(urlset("\n   "+viper+"\n  ", viper, viper, viper, bare, cheaper))
+	st := open(t, s, t.TempDir())
+	if err := st.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := search(st, "exemplo viper m3"); err != nil || !slices.Equal(got, []string{viper, cheaper}) {
+		t.Errorf("%v, %v", got, err)
+	}
+}
+
+func TestPriceInTheQueryIsNotPartOfAnAddress(t *testing.T) {
+	st := open(t, newShop(), t.TempDir())
+	st.cfg.Terms = func(q string) string { return strings.Replace(q, " até 4500 reais", "", 1) }
+	if err := st.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := search(st, "exemplo viper m3 até 4500 reais"); err != nil || len(got) != 1 {
+		t.Errorf("%v, %v", got, err)
+	}
+}
+
+// slow answers product pages only when the request ends.
+type slow struct {
+	*shop
+	hang string
+}
+
+func (s slow) Get(ctx context.Context, raw string, c egress.RedirectCheck) (egress.Response, error) {
+	if strings.Contains(raw, s.hang) {
+		<-ctx.Done()
+		return egress.Response{}, ctx.Err()
+	}
+	return s.shop.Get(ctx, raw, c)
+}
+
+// What was read before the time ran out, or before a page failed, is given,
+// and it is said that something is missing.
+func TestGivesWhatItHas(t *testing.T) {
+	s := newShop()
+	other := base + "/produto/5/mouse-gamer-exemplo-viper-m3-preto-de-outro-vendedor-da-loja"
+	s.files[other] = productPage("Mouse Exemplo Viper M3", "300.00")
+	s.files[base+"/produtos.xml.gz"] = gz(urlset(viper, other))
+	st := open(t, s, t.TempDir())
+	if err := st.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	s.status[other] = 503
+	if got, err := search(st, "exemplo viper m3"); !errors.Is(err, provider.ErrPartial) || !slices.Equal(got, []string{viper}) {
+		t.Errorf("a page failed: %v, %v", got, err)
+	}
+	delete(s.status, other)
+
+	st = open(t, s, st.cfg.Dir)
+	st.cfg.Pages = jsonld.New(slow{s, "/produto/5/"})
+	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer cancel()
+	offers, err := st.Search(ctx, provider.SearchQuery{Text: "exemplo viper m3"})
+	if !errors.Is(err, provider.ErrPartial) || len(offers) != 1 || ctx.Err() != nil {
+		t.Errorf("a page hung: %d offers, %v, over time: %v", len(offers), err, ctx.Err())
+	}
+
+	// Another search that waits for its turn says so in time, and does not
+	// blame the store.
+	st.turn <- struct{}{}
+	ctx, cancel = context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	if _, err := st.Search(ctx, provider.SearchQuery{Text: "exemplo viper m3", CEP: "13560000"}); !errors.Is(err, provider.ErrRateLimited) || ctx.Err() != nil {
+		t.Errorf("no turn: %v", err)
+	}
+}
+
+func TestStopsWhenTheStoreSaysSo(t *testing.T) {
+	s := newShop()
+	var urls []string
+	for _, n := range []string{"a", "b", "c", "d"} {
+		u := base + "/produto/" + n + "/exemplo-viper-m3-" + n
+		urls, s.status[u] = append(urls, u), 429
+	}
+	s.files[base+"/produtos.xml.gz"] = gz(urlset(urls...))
+	st := open(t, s, t.TempDir())
+	if err := st.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := search(st, "exemplo viper m3"); !errors.Is(err, provider.ErrRateLimited) {
+			t.Errorf("err = %v", err)
+		}
+	}
+	asked := 0
+	for _, u := range urls {
+		asked += s.times(u)
+	}
+	if asked != 1 {
+		t.Errorf("asked %d pages after a 429", asked)
+	}
+}
+
+// The pause covers the whole store, not only the page that was refused.
+func TestPausesTheWholeStore(t *testing.T) {
+	s := newShop()
+	s.status[viper] = 429
+	st := open(t, s, t.TempDir())
+	if err := st.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(cep commerce.CEP) error {
+		_, err := st.Search(context.Background(), provider.SearchQuery{Text: "exemplo viper m3", CEP: cep})
+		return err
+	}
+	for _, cep := range []commerce.CEP{"", "13560000"} {
+		if err := ask(cep); !errors.Is(err, provider.ErrRateLimited) {
+			t.Errorf("err = %v", err)
+		}
+	}
+	if n := s.times(viper); n != 1 {
+		t.Errorf("asked %d times during the pause", n)
+	}
+	delete(s.status, viper)
+	st.cfg.Now = func() time.Time { return clock.Add(pauseTime) }
+	if err := ask(""); err != nil {
+		t.Errorf("after the pause: %v", err)
+	}
+}
+
+// A store that serves the index and refuses most files did not lose its
+// products: the list of yesterday stays, and the store is left alone.
+func TestManyRefusedFilesDoNotEmptyTheList(t *testing.T) {
+	s := newShop()
+	var files strings.Builder
+	files.WriteString(`<sitemapindex>`)
+	for i := range 40 {
+		f := fmt.Sprintf("%s/produtos-%d.xml", base, i)
+		files.WriteString(`<sitemap><loc>` + f + `</loc></sitemap>`)
+		s.files[f] = urlset(fmt.Sprintf("%s/produto/%d/outro", base, 100+i))
+	}
+	s.files[base+"/sitemap.xml"] = files.String() + `</sitemapindex>`
+	s.files[base+"/produtos-0.xml"] = urlset(viper)
+	st := open(t, s, t.TempDir())
+	if err := st.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 39 {
+		s.status[fmt.Sprintf("%s/produtos-%d.xml", base, i)] = 403
+	}
+	before := len(s.asked)
+	st.cfg.Now = func() time.Time { return clock.Add(refreshEvery + time.Hour) }
+	err := st.Refresh(context.Background())
+	if err == nil {
+		t.Error("a list with holes took the place of a whole one")
+	}
+	if n := len(s.asked) - before; n > maxFailed+3 {
+		t.Errorf("asked %d times for files that are refused", n)
+	}
+	if got, err := search(st, "exemplo viper m3"); err != nil || len(got) != 1 {
+		t.Errorf("%v, %v", got, err)
+	}
+	if d := st.pauseAfter(err); d != refreshEvery {
+		t.Errorf("asks again in %v", d)
+	}
+}
+
+// One small file that always fails does not freeze the list, nor makes the
+// store serve all of it every hour.
+func TestOneFileThatAlwaysFails(t *testing.T) {
+	s := newShop()
+	var urls []string
+	for i := range 30 {
+		urls = append(urls, fmt.Sprintf("%s/produto/%d/outro", base, 100+i))
+	}
+	s.files[base+"/produtos.xml.gz"] = gz(urlset(append(urls, viper)...))
+	st := open(t, s, t.TempDir())
+	if err := st.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	s.status[base+"/blog.xml"] = 500
+	st.cfg.Now = func() time.Time { return clock.Add(refreshEvery + time.Hour) }
+	err := st.Refresh(context.Background())
+	if age, _ := st.age(); err != nil || age > time.Hour {
+		t.Errorf("list is %v old, %v", age, err)
+	}
+	if d := st.pauseAfter(err); d < refreshEvery-time.Minute {
+		t.Errorf("asks again in %v", d)
 	}
 }

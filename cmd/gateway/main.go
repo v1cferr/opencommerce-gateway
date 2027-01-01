@@ -23,17 +23,12 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/v1cferr/opencommerce-gateway/internal/app"
 	"github.com/v1cferr/opencommerce-gateway/internal/config"
-	"github.com/v1cferr/opencommerce-gateway/internal/egress"
-	"github.com/v1cferr/opencommerce-gateway/internal/federation"
 	"github.com/v1cferr/opencommerce-gateway/internal/httpapi"
 	"github.com/v1cferr/opencommerce-gateway/internal/mcpserver"
 	"github.com/v1cferr/opencommerce-gateway/internal/monitor"
 	"github.com/v1cferr/opencommerce-gateway/internal/postgres"
-	"github.com/v1cferr/opencommerce-gateway/internal/provider"
-	"github.com/v1cferr/opencommerce-gateway/internal/provider/jsonld"
-	"github.com/v1cferr/opencommerce-gateway/internal/provider/lomadee"
-	"github.com/v1cferr/opencommerce-gateway/internal/provider/melhorenvio"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider/sitemap"
 	"github.com/v1cferr/opencommerce-gateway/internal/service"
 )
@@ -97,7 +92,7 @@ func run(ctx context.Context, getenv func(string) string, stdout io.Writer, read
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
-	svc, stores, err := newService(cfg, logger)
+	svc, stores, err := app.NewService(cfg, logger, world)
 	if err != nil {
 		return err
 	}
@@ -173,88 +168,6 @@ func healthcheck(rawURL string) error {
 	return nil
 }
 
-// newSearchRouter registers every provider whose credentials are
-// configured. With none, searches succeed with no sources: the gateway
-// never falls back to an unconfigured or paid source on its own.
-func newSearchRouter(cfg config.Config, logger *slog.Logger) (*federation.Router, []*sitemap.Store, error) {
-	reg := provider.NewRegistry()
-	var opts []federation.Option
-	if key := cfg.LomadeeAPIKey.Reveal(); key != "" {
-		if err := reg.Register(lomadee.New(key)); err != nil {
-			return nil, nil, err
-		}
-		// Documented limit: 10 requests per minute. Burst 1 plus 9 per
-		// minute can never exceed 10 in any 60-second window.
-		pol := federation.DefaultPolicy
-		pol.RatePerSecond, pol.Burst = float64(lomadee.RatePerMinute-1)/60, 1
-		opts = append(opts, federation.WithPolicy(lomadee.ID, pol))
-	}
-	stores, err := discovery(cfg, logger)
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, st := range stores {
-		if err := reg.Register(st); err != nil {
-			return nil, nil, err
-		}
-		// A search reads a few pages of the store, one by one.
-		pol := federation.DefaultPolicy
-		pol.Timeout = discoveryTimeout
-		opts = append(opts, federation.WithPolicy(st.Info().ID, pol))
-	}
-	var ids []string
-	for _, p := range reg.Searchers() {
-		ids = append(ids, p.Info().ID)
-	}
-	logger.Info("search providers", "enabled", ids)
-	return federation.NewRouter(reg, provider.Region{Country: cfg.Country, Locale: cfg.Locale}, logger, opts...), stores, nil
-}
-
-// discoveryTimeout bounds one store's part of a search. It is below the
-// API's own limit, so that a slow store leaves the others' answers intact.
-const discoveryTimeout = 20 * time.Second
-
-// newFetcher returns the client for pages and files of other sites. Tests
-// replace it: it is the only way out of the gateway to stores.
-var newFetcher = func(c egress.Config) jsonld.Fetcher { return egress.New(c) }
-
-// discovery returns a provider for each store whose sitemap may be read.
-func discovery(cfg config.Config, logger *slog.Logger) ([]*sitemap.Store, error) {
-	var out []*sitemap.Store
-	pages := jsonld.New(newFetcher(egress.Config{AllowedDomains: cfg.EgressAllowedDomains}))
-	files := newFetcher(egress.Config{AllowedDomains: cfg.EgressAllowedDomains, MaxBodyBytes: 32 << 20, Timeout: time.Minute})
-	for _, h := range cfg.DiscoveryStores {
-		st, err := sitemap.New(sitemap.Config{Host: h, Dir: cfg.DiscoveryDir, Pages: pages, Files: files, Fits: service.AddressFit, Logger: logger})
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, st)
-	}
-	return out, nil
-}
-
-// newService wires every capability whose configuration is present.
-func newService(cfg config.Config, logger *slog.Logger) (*service.Service, []*sitemap.Store, error) {
-	router, stores, err := newSearchRouter(cfg, logger)
-	if err != nil {
-		return nil, nil, err
-	}
-	svc := &service.Service{Searcher: router}
-	if len(cfg.EgressAllowedDomains) > 0 {
-		svc.Verifier = jsonld.New(newFetcher(egress.Config{AllowedDomains: cfg.EgressAllowedDomains}))
-	}
-	if tok := cfg.MelhorEnvioToken.Reveal(); tok != "" {
-		base := melhorenvio.SandboxURL
-		if !cfg.MelhorEnvioSandbox {
-			base = melhorenvio.ProductionURL
-		}
-		svc.Quoter = melhorenvio.New(base, tok, cfg.MelhorEnvioUserAgent)
-	}
-	logger.Info("capabilities", "verify_offer", svc.Verifier != nil, "egress_domains", cfg.EgressAllowedDomains,
-		"quote_shipping", svc.Quoter != nil, "melhorenvio_sandbox", cfg.MelhorEnvioSandbox)
-	return svc, stores, nil
-}
-
 // runMCPStdio serves MCP on t until the client disconnects or ctx ends.
 // It needs no database and opens no port. Store lists are shared with a
 // gateway that uses the same OCG_DISCOVERY_DIR.
@@ -264,7 +177,7 @@ func runMCPStdio(ctx context.Context, getenv func(string) string, stderr io.Writ
 		return err
 	}
 	logger := slog.New(slog.NewJSONHandler(stderr, &slog.HandlerOptions{Level: cfg.LogLevel}))
-	svc, stores, err := newService(cfg, logger)
+	svc, stores, err := app.NewService(cfg, logger, world)
 	if err != nil {
 		return err
 	}
@@ -279,8 +192,12 @@ func runMCPStdio(ctx context.Context, getenv func(string) string, stderr io.Writ
 	return mcpserver.New(svc, version).Run(ctx, t)
 }
 
-// monitorTick is how often the scheduler looks for due watches.
-const monitorTick = time.Minute
+// monitorTick is how often the scheduler looks for due watches, and world is
+// what is outside the gateway. The end-to-end test replaces both.
+var (
+	monitorTick = time.Minute
+	world       app.Options
+)
 
 // purger is the part of the offer store that retention needs.
 type purger interface {
@@ -295,7 +212,7 @@ func startBackground(ctx context.Context, svc *service.Service, stores []*sitema
 	ctx, cancel := context.WithCancel(ctx)
 	var wg sync.WaitGroup
 	sched := &monitor.Scheduler{
-		Store: svc.Monitor, Check: svc.CheckWatch, Logger: logger.With("component", "monitor"),
+		Store: svc.Monitor, Check: svc.CheckWatch, Now: svc.Now, Logger: logger.With("component", "monitor"),
 		HostGap:  monitor.DefaultHostGap,
 		Describe: func(err error) string { _, msg := service.Describe(err); return msg },
 	}

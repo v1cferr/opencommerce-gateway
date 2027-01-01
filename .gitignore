@@ -10,6 +10,8 @@ secrets/
 data/
 artifacts/
 benchmark-private/
+# Drafts and reports that stay on this machine
+docs/tmp/
 *.sqlite
 *.log
 # Language caches

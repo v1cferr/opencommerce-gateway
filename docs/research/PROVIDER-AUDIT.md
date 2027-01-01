@@ -71,9 +71,26 @@ repository (`secrets/`, see docs/DEVELOPMENT.md):
 | ---------------- | ------------------------------- | -------------- | ------------------------------------------------------- | ------------------------------------------ |
 | Lomadee          | `internal/provider/lomadee`     | search         | `GET /v1/search` when `OCG_LOMADEE_API_KEY_FILE` is set | Synthetic fixture in the documented format |
 | JSON-LD verifier | `internal/provider/jsonld`      | offer_lookup   | Library only, until the API exposes lookups (V1C-143)   | Synthetic page; robots.txt cases; 20s fuzz |
+| Store sitemaps   | `internal/provider/sitemap`     | search         | `OCG_DISCOVERY_STORES`                                  | Invented stores; live in the ones below    |
 | Melhor Envio     | `internal/provider/melhorenvio` | shipping_quote | Library only: needs an explicit parcel                  | Synthetic fixture in the documented format |
 
 Not yet checked against the live APIs: Lomadee's real response for the
 `search` parameter, and whether Melhor Envio returns an `error` field for
 unavailable services (handled defensively; not in its schema). Both need
 the maintainer's accounts.
+
+## Stores that the gateway may read by itself
+
+Checked in December 2026 with the gateway's own User-Agent and rules (ADR
+0009). robots.txt is not permission to do anything: read the store's terms
+before adding it to `OCG_DISCOVERY_STORES`.
+
+| Answer                                                   | Stores                                                                                                                                                                                                                                                            |
+| -------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| robots.txt allows product pages                          | KaBuM, Patoloco, Havan, Colombo, Gazin, eFácil, Nagem, Oficina dos Bits, Guerra Digital, Chipart, Rocketz, Gigantec, ITX Gamer, StudioPC, Shopinfo, Ibyte, Brasiltronic, Bringit, Americanas, Fast Shop, Mobly, MadeiraMadeira, Bemol, Novo Mundo, Webcontinental |
+| robots.txt refused (401 or 403) or everything disallowed | Magazine Luiza, Terabyte, Casas Bahia, Ponto, Extra, Kalunga, Inpower, Eletrosom, Bondfaro                                                                                                                                                                        |
+| Agents that act for a person are opted out               | Mercado Livre, Amazon Brasil, Buscapé, Zoom                                                                                                                                                                                                                       |
+| robots.txt allows, pages answer 403                      | Pichau, Carrefour                                                                                                                                                                                                                                                 |
+
+None of the stores read so far states the delivery cost in its page's data.
+KaBuM shows it only after the CEP is typed in a form.

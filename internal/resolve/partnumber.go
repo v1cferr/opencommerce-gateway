@@ -27,8 +27,17 @@ func partNumber(s string) (string, bool) {
 	return n, len(n) >= minPartNumber && len(n) <= maxPartNumber && strings.ContainsAny(n, "0123456789")
 }
 
+// PartNumber is the one spelling of a part number, in capitals without
+// separators, or s when it is not one.
+func PartNumber(s string) string {
+	if n, ok := partNumber(s); ok && validPartNumber(s) == nil {
+		return n
+	}
+	return s
+}
+
 func validPartNumber(s string) error {
-	if _, ok := partNumber(s); !ok {
+	if _, ok := partNumber(s); !ok || len(s) > 100 || strings.ContainsFunc(s, unicode.IsControl) {
 		return errors.New("mpn: a part number has 5 to 40 letters and digits, at least one of them a digit")
 	}
 	return nil

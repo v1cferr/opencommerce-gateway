@@ -17,8 +17,8 @@ affiliate sales, and large retailers refuse automated clients outright.
   queries every Searcher concurrently. Each call has a timeout, a
   token-bucket rate limit and a consecutive-failure circuit breaker with
   a half-open trial. The answer lists every provider as `ok`, `timeout`,
-  `error`, `rate_limited` or `circuit_open`, and is flagged partial when
-  any is not `ok`. A provider that ignores cancellation is abandoned, not
+  `error`, `rate_limited`, `circuit_open` or `partial` (some offers are
+  missing, ADR 0015), and is flagged partial when any is not `ok`. A provider that ignores cancellation is abandoned, not
   awaited.
 - **Refuse, never queue, at a rate limit.** A provider's documented limit
   is configured so it cannot be exceeded in any window (Lomadee: burst 1

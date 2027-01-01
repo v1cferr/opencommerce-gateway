@@ -53,6 +53,8 @@ nix develop -c go run ./cmd/gateway
 | `OCG_MIGRATE_ON_START`       | `true`           | Applies embedded migrations at startup                                                   |
 | `OCG_LOMADEE_API_KEY_FILE`   | unset            | File with a Lomadee affiliate API key; enables the Lomadee provider                      |
 | `OCG_EGRESS_ALLOWED_DOMAINS` | unset            | Comma-separated domains `verify_offer` may read (subdomains included); unset disables it |
+| `OCG_DISCOVERY_STORES`       | unset            | Hosts whose sitemap is read to find products; each must be in the allowed domains        |
+| `OCG_DISCOVERY_DIR`          | unset            | Folder for the lists of pages; required with the stores                                  |
 | `OCG_MELHORENVIO_TOKEN_FILE` | unset            | File with a Melhor Envio token; enables `quote_shipping`                                 |
 | `OCG_MELHORENVIO_USER_AGENT` | unset            | Required with the token: application name and contact e-mail                             |
 | `OCG_MELHORENVIO_SANDBOX`    | `true`           | Use the sandbox API; set `false` for production                                          |
@@ -66,6 +68,10 @@ nix develop -c go run ./cmd/gateway
 | `OCG_SHUTDOWN_TIMEOUT`       | `15s`            | Drain time on SIGTERM, at most `5m`                                                      |
 | `OCG_INFERENCE_MODE`         | `mock`           | Only `mock` is accepted (V1C-141)                                                        |
 | `OCG_PAYMENTS_ENABLED`       | `false`          | `true` is refused                                                                        |
+
+Compose keeps the lists in its `discovery` volume. Anywhere else,
+`OCG_DISCOVERY_DIR` is required with `OCG_DISCOVERY_STORES`. The first list of a large store takes
+minutes; until then that store answers `error`.
 
 ## Tests and checks
 
@@ -86,6 +92,15 @@ run the watches that the tests create.
 
 CI runs these checks and a few more on every pull request; see
 [Continuous integration](CI.md).
+
+## Benchmark
+
+```sh
+go run ./cmd/commercebench run      # invented stores, offline, also part of the tests
+```
+
+Runs with real stores are described in
+[CommerceBench-BR](research/COMMERCEBENCH-BR.md). They are never part of CI.
 
 ## Migrations
 

@@ -353,6 +353,10 @@ func (s *Service) QuoteShipping(ctx context.Context, in QuoteInput) (QuoteOutput
 func sanitize(o commerce.Offer) commerce.Offer {
 	o.Merchant.Name = clean(o.Merchant.Name)
 	o.Title, o.MPN = cleanField(o.Title), cleanField(o.MPN)
+	o.Shipping = slices.Clone(o.Shipping) // the provider may keep its own
+	for i := range o.Shipping {
+		o.Shipping[i].Service = clean(o.Shipping[i].Service)
+	}
 	return o
 }
 
