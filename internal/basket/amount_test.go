@@ -32,6 +32,8 @@ func TestSizeOfATitle(t *testing.T) {
 		"3 Aurora Leite Condensado 395g":             "", // three of them, or a name such as "3 Corações"
 		"Leite Integral Vale 1L 1 caixa":             "1000 ml",
 		"Leite Integral Vale Caixa 1L":               "1000 ml",
+		"Suco Aurora 200ml 12 em 1":                  "",
+		"Caixa 12 em 1 Leite Aurora 1L":              "",
 		"Achocolatado Lume 2 em 1 370g":              "370 g",
 		"Leite Integral 3% Vale 1L":                  "1000 ml",
 		"Creme de Leite Caixa com 24 Latas de 300g":  "7200 g",
