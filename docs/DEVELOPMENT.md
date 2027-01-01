@@ -73,6 +73,8 @@ nix develop -c go run ./cmd/gateway
 | `OCG_INFERENCE_MODE`         | `mock`           | Only `mock` is accepted; `commercebench` has its own switch ([ADR 0020](adr/0020-inference-budget.md)) |
 | `OCG_PAYMENTS_ENABLED`       | `false`          | `true` is refused                                                                                      |
 
+`gateway remote` has settings of its own: see [Agents on other machines](REMOTE-MCP.md#start-it).
+
 Compose keeps the lists in its `discovery` volume. Anywhere else,
 `OCG_DISCOVERY_DIR` is required with `OCG_DISCOVERY_STORES`. The first list of a large store takes
 minutes; until then that store answers `error`.

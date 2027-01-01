@@ -122,6 +122,65 @@ for news. Alerts are not pushed.
 }
 ```
 
+## Hermes Agent
+
+In `~/.hermes/config.yaml`, for a gateway that runs here. Keys are as in [its documentation](https://hermesagent.com/docs/user-guide/features/mcp), read on 2027-01-01; **this project was not tried with Hermes yet**.
+
+```yaml
+mcp_servers:
+  opencommerce:
+    url: http://127.0.0.1:8080/mcp
+    headers:
+      Authorization: "Bearer ${OPENCOMMERCE_TOKEN}" # in ~/.hermes/.env, never here
+    tools:
+      include: [search_products, recommend_products, compare_offers, plan_basket, verify_offer, get_offer, price_history]
+```
+
+Without a running gateway, use `command: /absolute/path/to/bin/gateway` and `args: [mcp]` instead of `url` and `headers`. `hermes mcp test opencommerce` shows what it finds.
+
+## ChatGPT and agents on other machines
+
+They do not get this gateway, which has your watches. They get another one with a few tools that only read: see [Agents on other machines](REMOTE-MCP.md).
+
+## MCP Inspector
+
+To see tools and answers without an agent:
+
+```sh
+npx @modelcontextprotocol/inspector --cli http://127.0.0.1:8080/mcp --transport http \
+  --header "Authorization: Bearer $(cat secrets/api_token)" \
+  --method tools/call --tool-name recommend_products --tool-arg "query=mouse razer deathadder v3" --tool-arg mpn=RZ01-04640100
+```
+
+`--method tools/list` lists them, and without `--cli` it opens in a browser.
+
+## What to ask
+
+| You say                                                                                                 | What to expect today                                                                                              |
+| ------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| "Monitore o mouse de modelo RZ01-04640100 e me avise quando houver oferta verificada abaixo de R$ 300." | A watch. It tells an item under the limit from a delivered total: a store that hides its delivery has no total    |
+| "Qual SSD NVMe de 1 TB até R$ 400 eu consigo comprar hoje?"                                             | The cheapest of the few pages that were read, or the cheapest one over the limit. `unread` says how many are left |
+| "Quero 32 GB de RAM: a placa usa DDR4 e tem dois slots, e é um desktop."                                | Offers by price. The gateway does not know what fits: say the specifications, and read the titles                 |
+| "Planeje a compra destes ingredientes: ..."                                                             | Packs, leftovers and what is missing. No supermarket is connected yet, so little will be found                    |
+
+## When something is off
+
+| What you see                                         | Why, and what to do                                                                                                    |
+| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| A store answers `error` right after the start        | The list of its pages is still being read, which takes minutes for a large one. Ask again later                        |
+| Nothing is found for a long question                 | Every word has to be in the title. Use the brand and model, or the kind and one or two features                        |
+| `rate_limited`, or a store that "was not asked"      | The gateway limits itself so that stores are not overloaded. Wait a minute. It does not go around a store that refuses |
+| The pick is not what was meant                       | Give `mpn` or `gtin`. Titles leave out what tells variants apart                                                       |
+| `verify_offer` is missing                            | `OCG_EGRESS_ALLOWED_DOMAINS` is not set. Tools appear only when they can work                                          |
+| `get_offer`, `price_history` and watches are missing | They need the database, which `gateway mcp` does not use                                                               |
+| 401                                                  | The gateway has a token and the client did not send it                                                                 |
+| 403 `unknown Host`                                   | The name in the address is not known: use `127.0.0.1`, or set `OCG_ALLOWED_HOSTS`                                      |
+| "Out of stock" or a price that is not what you see   | Values have a time. Ask for `verify_offer`, which reads the page again                                                 |
+
+## What leaves this machine
+
+Words of a search stay here when a store has a list of pages: only the pages that fit are asked for. Lomadee and Melhor Envio, when they have a key, get what they need to answer. Your agent's provider gets what you write to it, postal code too, and every answer. The database keeps offers, watches with their postal code, and alerts. See the [threat model](THREAT_MODEL.md).
+
 ## Go
 
 [`examples/mcp-client`](../examples/mcp-client/main.go) starts
