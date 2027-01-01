@@ -179,7 +179,14 @@ func pilotTotals(w io.Writer, r bench.Result) error {
 			failed++
 		}
 	}
-	_, err := fmt.Fprintf(w, "%s, strategy %s, %s: %d requests, %d with something to recommend, %d failed. %d requests to stores.\n", r.Case, r.Strategy, r.Mode, len(r.Answers), picked, failed, r.Requests)
+	from := "%d requests to stores."
+	if r.Mode == "replay" {
+		from = "%d answers of stores, from the kept pages."
+	}
+	_, err := fmt.Fprintf(w, "%s, strategy %s, %s: %d requests, %d with something to recommend, %d failed. "+from+"\n", r.Case, r.Strategy, r.Mode, len(r.Answers), picked, failed, r.Requests)
+	if s := r.Metrics.SourcesAnswered; err == nil && s.Right < s.Of {
+		_, err = fmt.Fprintf(w, "In %d of %d searches of one store, it did not answer for all of its pages.\n", s.Of-s.Right, s.Of)
+	}
 	if err == nil && r.Inference != nil {
 		_, err = fmt.Fprintf(w, "%d questions to %s (%d from kept answers), US$ %.4f\n", r.Inference.Calls, r.Inference.Model, r.Inference.Replayed, float64(r.Inference.CostMicroUSD)/1e6)
 	}

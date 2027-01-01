@@ -391,6 +391,8 @@ var spellings = []struct {
 	{regexp.MustCompile(`(\d)(?: ?["”]| ?''| ?pol(?:egadas?)?\b)`), "$1 polegada "},
 	{regexp.MustCompile(`(\d) ?(?:litros?|lts?|l)\b`), "$1 l "},
 	{regexp.MustCompile(`(\d) ?(?:metros?|mts?|m)\b`), "$1 m "},
+	// Memory is "3200", "3200MHz" and "3200MT/s".
+	{regexp.MustCompile(`(\d{3}) ?(?:mhz|mt/s)\b`), "$1 "},
 	// A decimal stays one word: an iPad 10.2 is not an iPad 10.
 	{regexp.MustCompile(`(\d)[.,](\d)`), "${1}d$2"},
 	{regexp.MustCompile(`\bmouse pads?\b`), "mousepad"},

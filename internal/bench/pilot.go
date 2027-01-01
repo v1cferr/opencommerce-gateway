@@ -416,6 +416,7 @@ func PilotReport(w io.Writer, p Pilot, scores []PilotScore, a reviewui.Answers, 
 	add("rightly recommended nothing", func(x PilotScore) string { return x.Result.Metrics.Abstained.text() })
 	add("list: offers that are the thing", func(x PilotScore) string { return x.BasketItems.text() })
 	add("list: things with an offer", func(x PilotScore) string { return x.BasketFilled.text() })
+	add("stores that answered in full", func(x PilotScore) string { return x.Result.Metrics.SourcesAnswered.text() })
 	add("time per request, p50", func(x PilotScore) string { return fmt.Sprintf("%.1f ms", x.Result.Metrics.LatencyP50) })
 	add("time per request, p95", func(x PilotScore) string { return fmt.Sprintf("%.1f ms", x.Result.Metrics.LatencyP95) })
 	add("questions to a model", func(x PilotScore) string { return fmt.Sprint(x.Result.Metrics.PaidRequests) })

@@ -320,7 +320,7 @@ func (w World) paced() func(egress.Config) jsonld.Fetcher {
 // lists again if it has to.
 func (w World) open(ctx context.Context, logger *slog.Logger) (*service.Service, error) {
 	svc, stores, err := app.NewService(Config(slices.Clone(w.Stores), filepath.Join(w.Dir, "lists")), logger, options(app.Options{
-		Fetcher: w.paced(), Now: w.Now, Gap: w.Gap, SearchTimeout: 5 * time.Minute,
+		Fetcher: w.paced(), Now: w.Now, Gap: w.Gap, SearchTimeout: 5 * time.Minute, Patient: true,
 	}, w.Meaning))
 	if err != nil || w.Refresh <= 0 {
 		return svc, err

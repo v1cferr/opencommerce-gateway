@@ -3,6 +3,8 @@ package bench
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -12,6 +14,7 @@ import (
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
 	"github.com/v1cferr/opencommerce-gateway/internal/egress"
+	"github.com/v1cferr/opencommerce-gateway/internal/federation"
 	"github.com/v1cferr/opencommerce-gateway/internal/inference"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider/jsonld"
 	"github.com/v1cferr/opencommerce-gateway/internal/reviewui"
@@ -97,6 +100,43 @@ func pilotRun(t *testing.T, p Pilot, s Scenario, m *inference.Meaning) Result {
 		t.Fatal(err)
 	}
 	return r
+}
+
+// A set asks many things in a row. None of them may go without an answer
+// because of that, or because a store refused some pages before.
+func TestPilotWaitsInsteadOfGivingUp(t *testing.T) {
+	p, s := pilotOf()
+	n := p.Needs[0]
+	p.Needs = nil
+	for i := range 6 {
+		n.ID = fmt.Sprintf("PD-%02d", i+1)
+		p.Needs = append(p.Needs, n)
+	}
+	refused := Offer{Page: "tres.example/p/mouse-exemplo-viper", Title: "Mouse Exemplo Viper", Price: "1.00"}
+	s.Steps[0].Offers = append(s.Steps[0].Offers, refused)
+	r, err := RunPilot(context.Background(), p, World{Mode: "live", Dir: t.TempDir(), Stores: s.Hosts(), Gap: time.Microsecond, Refresh: time.Minute,
+		Fetcher: func(egress.Config) jsonld.Fetcher {
+			m := NewMarket(s, time.Now)
+			return fetch(func(ctx context.Context, raw string, c egress.RedirectCheck) (egress.Response, error) {
+				if raw == refused.URL() {
+					return egress.Response{}, errors.New("the store is broken")
+				}
+				return m.Get(ctx, raw, c)
+			})
+		}}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.Metrics.SourcesAnswered; got != (Share{12, 18}) {
+		t.Errorf("sources that answered: %+v", got)
+	}
+	for _, a := range r.Answers {
+		for _, src := range a.Output.Sources {
+			if src.Outcome == federation.OutcomeRateLimited || src.Outcome == federation.OutcomeCircuitOpen {
+				t.Errorf("%s: %s was not asked: %s", a.Query, src.ProviderID, src.Outcome)
+			}
+		}
+	}
 }
 
 // A person judges the offers of both strategies without a sign of who made

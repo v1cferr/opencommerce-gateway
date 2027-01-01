@@ -260,6 +260,10 @@ func TestTitleRelevance(t *testing.T) {
 		{"acucar 1kg", "Acucar Aurora 10x 1000g", relevanceMatch},
 		// Each of two sizes is read, wherever the first one is.
 		{"ssd 2tb", "SSD Aurora (2000GB 550MB)", relevanceMatch},
+		{"memoria 8gb ddr4 2666", "Memória Aurora 8GB DDR4 2666MHz", relevanceMatch},
+		{"memoria 8gb ddr4 2666mhz", "Memória Aurora 8GB DDR4 2666", relevanceMatch},
+		{"memoria 8gb ddr5 5600 mhz", "Memória Aurora 8GB DDR5 5600MT/s", relevanceMatch},
+		{"memoria 8gb ddr4 2666", "Memória Aurora 8GB DDR4 3000MHz", relevanceOther},
 		{"ssd 1tb", "1000GB 3500MB SSD Kingston", relevanceMatch},
 		{"pen drive 2gb", "Pen Drive Aurora (64GB 2000MB)", relevanceOther},
 		{"notebook 8gb", "Notebook Aurora 8192MB RAM 256GB SSD", relevanceMatch},
