@@ -3,6 +3,9 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -10,6 +13,11 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/v1cferr/opencommerce-gateway/internal/app"
+	"github.com/v1cferr/opencommerce-gateway/internal/bench"
+	"github.com/v1cferr/opencommerce-gateway/internal/egress"
+	"github.com/v1cferr/opencommerce-gateway/internal/provider/jsonld"
 )
 
 func remoteEnv(t *testing.T) map[string]string {
@@ -134,6 +142,48 @@ func TestRemoteStaysOnThisMachine(t *testing.T) {
 	}
 }
 
+// What a person looked for is in the address of a page, and addresses are in
+// the errors of everything that reads one.
+func TestRemoteLogHasNoAddresses(t *testing.T) {
+	old := world
+	t.Cleanup(func() { world = old })
+	for name, fail := range map[string]error{
+		"broken":  &url.Error{Op: "Get", URL: "https://loja.example/p/teste-de-gravidez-aurora", Err: errors.New("reset for /p/teste-de-gravidez-aurora")},
+		"refused": fmt.Errorf("%w: loja.example/p/teste-de-gravidez-aurora", jsonld.ErrDisallowed),
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := bench.Scenario{Steps: []bench.Step{{Offers: []bench.Offer{{Page: "loja.example/p/teste-de-gravidez-aurora", Title: "Teste de Gravidez Aurora", Price: "19.90"}}}}}
+			market := bench.NewMarket(s, time.Now)
+			world = app.Options{Fetcher: func(egress.Config) jsonld.Fetcher { return failing{market, fail} }, Gap: time.Millisecond}
+			env := remoteEnv(t)
+			env["OCG_DISCOVERY_DIR"], env["OCG_EGRESS_ALLOWED_DOMAINS"], env["OCG_DISCOVERY_STORES"] = t.TempDir(), "loja.example", "loja.example"
+			env["OCG_LOG_LEVEL"] = "debug"
+			var logs safeBuffer
+			cs := startRemote(t, env, &logs)
+			waitFor(t, "the store's list", &logs, func() bool { return strings.Contains(logs.String(), `"msg":"store list refreshed"`) })
+			if _, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "search_products", Arguments: map[string]any{"query": "teste de gravidez"}}); err != nil {
+				t.Fatal(err)
+			}
+			if got := logs.String(); !strings.Contains(got, "store page not read") || strings.Contains(got, "gravidez") {
+				t.Errorf("%s", got)
+			}
+		})
+	}
+}
+
+// failing reads the lists of a market, and no page.
+type failing struct {
+	jsonld.Fetcher
+	err error
+}
+
+func (f failing) Get(ctx context.Context, u string, check egress.RedirectCheck) (egress.Response, error) {
+	if strings.Contains(u, "/p/") {
+		return egress.Response{}, f.err
+	}
+	return f.Fetcher.Get(ctx, u, check)
+}
+
 func TestRemoteNeedsItsFile(t *testing.T) {
 	if _, err := remoteSays(t, map[string]string{}); err == nil || !strings.Contains(err.Error(), "OCG_REMOTE_CLIENTS_FILE") {
 		t.Errorf("not set: %v", err)
@@ -141,7 +191,10 @@ func TestRemoteNeedsItsFile(t *testing.T) {
 	if _, err := remoteSays(t, remoteEnv(t)); err == nil {
 		t.Error("it starts without the file")
 	}
-	for _, args := range [][]string{{"add"}, {"add", "a"}, {"add", "a", "-token-file", "x", "more"}, {"remove"}, {"what"}} {
+	if _, err := remoteSays(t, remoteEnv(t), "add", "a", "-token-file", filepath.Join(t.TempDir(), "t"), "-tools", ""); err == nil {
+		t.Error("no tools became all tools")
+	}
+	for _, args := range [][]string{{"add"}, {"add", "a"}, {"add", "a", "-token-file", "x", "more"}, {"list", "a"}, {"remove"}, {"what"}} {
 		if _, err := remoteSays(t, remoteEnv(t), args...); err == nil || !strings.Contains(err.Error(), "usage") {
 			t.Errorf("%v: %v", args, err)
 		}
