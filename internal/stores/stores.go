@@ -41,6 +41,12 @@ const (
 	Unread      Terms = "unread"    // there may be some, and nobody read them
 )
 
+// Search names a way to ask a store that is better than reading its sitemap.
+type Search string
+
+// Nuvemshop is the endpoint for agents of that platform.
+const Nuvemshop Search = "nuvemshop"
+
 // Store is one entry of the catalog.
 type Store struct {
 	ID   string `json:"id"`
@@ -48,10 +54,12 @@ type Store struct {
 	// Host is that of its product pages.
 	Host string `json:"host"`
 	// Sells are kinds of goods, for people who choose stores.
-	Sells    []string `json:"sells"`
-	Status   Status   `json:"status"`
-	Terms    Terms    `json:"terms"`
-	TermsURL string   `json:"terms_url,omitempty"`
+	Sells  []string `json:"sells"`
+	Status Status   `json:"status"`
+	Terms  Terms    `json:"terms"`
+	// Search is how the gateway finds its products: in its sitemap when empty.
+	Search   Search `json:"search,omitempty"`
+	TermsURL string `json:"terms_url,omitempty"`
 	// Checked is the day of the last look at any of this.
 	Checked string `json:"checked"`
 	// Shows is what the pages that were read stated.
@@ -106,6 +114,9 @@ func parse(b []byte) ([]Store, error) {
 		case NotFound, Unread:
 		default:
 			bad("terms %q are not known", s.Terms)
+		}
+		if s.Search != "" && s.Search != Nuvemshop {
+			bad("search %q is not known", s.Search)
 		}
 		switch s.Status {
 		case Live:
