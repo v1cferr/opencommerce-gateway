@@ -11,16 +11,16 @@ The project is pre-alpha and has no release yet: pin a commit.
 
 ## At a glance
 
-| What           | Value                                                                                                      |
-| -------------- | ---------------------------------------------------------------------------------------------------------- |
-| Address        | `127.0.0.1:8080`. Without Compose, `OCG_HTTP_ADDR`; with it, `OCG_HTTP_PORT` is the port on the host       |
-| Endpoint       | `POST /mcp`                                                                                                |
-| Transport      | Streamable HTTP, without sessions, answers as JSON. stdio with `gateway mcp`. Not the old HTTP+SSE         |
-| MCP versions   | `2024-11-05`, `2025-03-26`, `2025-06-18` and `2025-11-25` were tried. To an unknown one it offers the last |
-| Authentication | `Authorization: Bearer <token>`, one token for the whole gateway, from `OCG_API_TOKEN_FILE`. No OAuth      |
-| Health         | `GET /healthz` and `GET /readyz`, without a token                                                          |
-| TLS            | None. It ends at the proxy                                                                                 |
-| Side effects   | Two tools change the gateway's own watches. None buys, reserves, pays or writes to a third party           |
+| What           | Value                                                                                                 |
+| -------------- | ----------------------------------------------------------------------------------------------------- |
+| Address        | `127.0.0.1:8080`. Without Compose, `OCG_HTTP_ADDR`; with it, `OCG_HTTP_PORT` is the port on the host  |
+| Endpoint       | `POST /mcp`                                                                                           |
+| Transport      | Streamable HTTP, without sessions, answers as JSON. stdio with `gateway mcp`. Not the old HTTP+SSE    |
+| MCP versions   | `2024-11-05`, `2025-03-26`, `2025-06-18`, `2025-11-25` and `2026-07-28`                               |
+| Authentication | `Authorization: Bearer <token>`, one token for the whole gateway, from `OCG_API_TOKEN_FILE`. No OAuth |
+| Health         | `GET /healthz` and `GET /readyz`, without a token                                                     |
+| TLS            | None. It ends at the proxy                                                                            |
+| Side effects   | Two tools change the gateway's own watches. None buys, reserves, pays or writes to a third party      |
 
 ## Transport
 
@@ -28,18 +28,26 @@ The project is pre-alpha and has no release yet: pin a commit.
   `application/json` and `text/event-stream`. Without both the answer is 400.
 - Each request stands alone. There is no `Mcp-Session-Id`, so requests may go to
   different instances, and a restart loses no client.
-- `GET` and `DELETE` on `/mcp` answer 405, as the specification allows: the
-  gateway never starts a message. It does not tell a client that the list of
-  tools changed, so a client has to ask for it again after an upgrade.
-- Answers are whole JSON documents. A proxy may hold them back or compress them.
+- `GET` and `DELETE` on `/mcp` answer 405, as the specification allows.
+- Answers are whole JSON documents, which a proxy may hold back or compress. The
+  one exception is `subscriptions/listen` of version `2026-07-28`: a stream that
+  ends after 30 seconds.
+- The tools do not change while a gateway runs, although it announces
+  `listChanged`. After an upgrade a client has to ask for them again.
+- From version `2026-07-28` on, the headers `Mcp-Method` and, for a call,
+  `Mcp-Name` are mandatory. Without them the answer is 400.
 
 ## Authentication
 
 Put at least 32 random characters in a file and name it in `OCG_API_TOKEN_FILE`:
 
 ```sh
-umask 077 && openssl rand -hex 32 > secrets/api_token
+mkdir -p -m 700 secrets
+(umask 022; openssl rand -hex 32 > secrets/api_token)
 ```
+
+The folder keeps others out. The file itself has to be readable by all, because
+the gateway in the container is another user: with mode 600 it does not start.
 
 `/mcp` and `/v1` then answer 401 without it. The token says that a request is
 allowed, not who sent it: whoever has it can use every tool. To change it, write
@@ -78,10 +86,13 @@ one is not an error.
 - "Reads" is `readOnlyHint: true`. `unwatch` is also `destructiveHint: true`.
   Hints are for the client: the gateway lets whoever has the token use all.
 - Searches and re-read pages leave what they saw of public offers in the
-  database, without the question or the CEP.
-- `list_watches` and `list_alerts` only read, but what they show is personal:
-  what somebody wants to buy, and for how much. Leave them, and the two that
-  change watches, out of the list of a client that is not yours.
+  database, without the question. If a CEP was given and the store stated the
+  delivery, its first five digits are kept with the cost.
+- Some tools only read, and what they show is personal. `list_watches` and
+  `list_alerts` have what somebody wants to buy, and for how much.
+  `price_history` has the regions that were asked about, as `13560-***`. Leave
+  these three, and the two that change watches, out of the list of a client that
+  is not yours.
 - Allow tools by name, and not by pattern, so that a new one waits for you.
 
 ## Health checks
@@ -98,17 +109,17 @@ check from end to end, with the token, use
 
 ## Limits
 
-| What                          | Limit                                    | Beyond it                        |
-| ----------------------------- | ---------------------------------------- | -------------------------------- |
-| Body of a request             | 1 MiB                                    | 413                              |
-| Headers                       | 16 KiB                                   | 431                              |
-| Work for a request            | 30 seconds                               | The work is ended                |
-| Time to send a request        | 5 seconds for the headers, 15 for all    | The connection is closed         |
-| A connection without requests | 60 seconds                               | It is closed                     |
-| Pages of one store            | 5 in a row, then one every 5 seconds     | Tool error that says 429         |
-| `plan_basket`                 | 14 things, 25 seconds                    | 400, or the rest in `incomplete` |
-| `watch_product`               | `OCG_MAX_WATCHES` at the same time (100) | Tool error                       |
-| Requests of one client        | **None**                                 | Limit them in the proxy          |
+| What                          | Limit                                    | Beyond it                               |
+| ----------------------------- | ---------------------------------------- | --------------------------------------- |
+| Body of a request             | 1 MiB                                    | 413                                     |
+| Headers                       | 16 KiB, and about 4 KiB of tolerance     | 431                                     |
+| Work for a request            | 30 seconds                               | The work is ended                       |
+| Time to send a request        | 5 seconds for the headers, 15 for all    | The connection is closed                |
+| A connection without requests | 60 seconds                               | It is closed                            |
+| Pages of one store            | 5 in a row, then one every 5 seconds     | Tool error that says 429                |
+| `plan_basket`                 | 14 things, 25 seconds                    | Tool error, or the rest in `incomplete` |
+| `watch_product`               | `OCG_MAX_WATCHES` at the same time (100) | Tool error                              |
+| Requests of one client        | **None**                                 | Limit them in the proxy                 |
 
 Give a proxy a timeout of at least 40 seconds. The list of tools with every
 schema is about 115 KB, which matters to a client that puts all of it in front
@@ -116,8 +127,9 @@ of a model.
 
 A tool that fails answers with HTTP 200, `isError: true` and a text such as
 `error 429: ...`. The numbers are those of the
-[REST API](INTEGRATIONS.md#rest). Any HTTP status other than 200 is about the
-request itself.
+[REST API](INTEGRATIONS.md#rest). Arguments that the schema refuses have a text
+without a number. A notification is answered with 202. An HTTP status of 400 or
+more is about the request itself, and not about the tool.
 
 ## Behind a reverse proxy or a tunnel
 
@@ -125,8 +137,8 @@ What the proxy has to do:
 
 - end TLS, and pass `POST` on to `/mcp`. A path prefix is fine if it is taken
   off first;
-- pass `Authorization`, `Content-Type`, `Accept` and `Mcp-Protocol-Version` on,
-  or put the token of the gateway in `Authorization` itself;
+- pass `Content-Type`, `Accept` and every header that starts with `Mcp-` on, and
+  `Authorization` too, or put the token of the gateway there itself;
 - say who may come in. The gateway only knows one token;
 - limit the requests of each client;
 - publish `/mcp` and nothing else. `/v1` takes the same token, and `/readyz` says
@@ -136,15 +148,26 @@ What the proxy has to do:
 that a browser makes for a page of another site are refused with 403, whatever
 the token, and there is no CORS: connect from a program or a server.
 
-A tunnel that runs in a container does not reach the loopback of the host. Put
-it in the same Docker network and use `http://gateway:8080/mcp`, which opens no
-port.
+A tunnel that runs in a container does not reach the loopback of the host. Give it
+a network that it shares with the gateway and not with PostgreSQL, in a
+`compose.override.yaml` beside `compose.yaml`:
+
+```yaml
+services:
+  gateway:
+    networks: [default, edge]
+networks:
+  edge:
+    name: ocg-edge
+```
+
+The tunnel joins `ocg-edge` and uses `http://gateway:8080/mcp`. No port is opened.
 
 This is tested: see `internal/httpapi/proxy_test.go` for a public name with TLS,
 `Host` kept and replaced, a prefix, a proxy that adds the token, and two
 instances. On 2027-01-01 a gateway with PostgreSQL also passed
 `mcpcontract check` behind Caddy 2.11.9 with TLS and HTTP/2, and another
-container of the same Docker network reached `http://gateway:8080/mcp`. No service of a
+container in `ocg-edge` reached `http://gateway:8080/mcp` and not PostgreSQL. No service of a
 tunnel, and no client other than the official Go SDK, was tried for this document.
 
 ## Settings for production
@@ -240,10 +263,12 @@ another address, even if the proxy redirects to a page to sign in.
 
    A line with `INCOMPATIBLE` about a tool that you use means: change the client
    or its list first.
-2. Keep a copy of the database. Migrations run at the start:
+2. Keep a copy of the database. Migrations run at the start, and there is no way
+   back without it. It has the whole CEP of each delivered watch: keep it in
+   `secrets/`, which Git ignores, or outside the repository.
 
    ```sh
-   docker compose exec -T postgres pg_dump -U ocg_admin -Fc opencommerce > backup.dump
+   (umask 077; docker compose exec -T postgres pg_dump -U ocg_admin -Fc opencommerce > secrets/backup.dump)
    ```
 
 3. Check out the new commit, set `OCG_VERSION` to it, and run
@@ -253,14 +278,17 @@ another address, even if the proxy redirects to a page to sign in.
 5. Restart the clients, or have them ask for the tools again.
 
 To go back, check out the commit from before with its `OCG_VERSION`. If a
-migration ran in between, restore the copy too, with the gateway stopped: an
-older gateway with a newer database is not tested.
+migration ran in between, the old gateway needs the old database. This **deletes
+the database** and makes it again from the copy. What was seen since is lost:
 
 ```sh
 docker compose stop gateway
-docker compose exec -T postgres pg_restore -U ocg_admin --clean --if-exists -d opencommerce < backup.dump
+docker compose exec -T postgres pg_restore -U ocg_admin --clean --if-exists --create -d postgres < secrets/backup.dump
 docker compose up -d --build --wait
 ```
 
-On 2027-01-01 the copy and the restore were tried with a watch in the database,
-on one version of the gateway. Going back over a migration was not.
+Leave out none of the options: without `--create` a table of the newer version
+stays behind, and the next upgrade fails.
+
+Tried on 2027-01-01 with Compose and one watch: from `main` at 4202dfc (schema 5)
+to this version (schema 7), back with the copy, and up again.

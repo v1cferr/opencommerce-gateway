@@ -41,5 +41,8 @@ of a name and of its test in one commit would have passed.
 - A change of an output type in Go is a change of the contract, and shows in the
   review.
 - Limits that are only in a description, such as "1 to 100", are not compared.
-- Two changes of the contract at the same time have a conflict in `version`. That
-  is wanted.
+- Two changes of the contract at the same time may choose the same version, and Git
+  sees no conflict. The second one fails in CI once it is brought up to date with
+  `main`, which the merge requires.
+- CI also runs when a pull request is edited, because that is how GitHub tells of
+  another base branch.
