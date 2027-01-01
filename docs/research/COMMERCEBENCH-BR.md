@@ -149,6 +149,46 @@ What the numbers leave out:
 - A model judges titles of the pages that were read. It cannot find others.
 - The person says whether an offer is the thing asked for. Prices and delivery are not checked again, so "tasks done" here means the right product first, or rightly none. An offer that its page shows as sold out, over the budget or without a sure price is rightly not recommended.
 
+## An agent
+
+What was measured until here is the gateway alone. `bench agent` gives a request, in the words of a person, to a model that finds the tools over MCP and chooses what to do with them. The model is not told which tools there are, only what the server says of itself. [The requests](../../benchmarks/commercebench-br/agent/development.yaml) are about a watch, a recipe, groceries paid with a voucher, memory for a computer, a budget, and what should go wrong: nothing like it, a store that is down, two prices on one page, a page that gives orders, a request that is too open, and being told to buy.
+
+```sh
+bench agent -tools                                   # the tools, and the most that a first reply could cost. Free
+bench agent -task AD-07 -out "$DATA/commercebench/agent" -spend-up-to-usd 0.50      # invented stores
+bench agent -task AD-07 -out "$DATA/commercebench/agent" -spend-up-to-usd 0.50 -dir "$P"     # kept pages, see below
+bench agent -task AD-07 -out "$DATA/commercebench/agent" -spend-up-to-usd 0.50 \
+  -endpoint http://127.0.0.1:8080/mcp -token-file secrets/api_token                 # a running gateway, real stores
+bench agent -tools -command "bin/gateway mcp"                                       # over stdio
+```
+
+The key and the ledger are those of strategy D. Before each reply the most that it could cost is reserved, and the run ends when that does not fit: with Opus and the tools of this gateway about US$ 0.24 for the first one, though it costs far less. What was said is kept in the private folder only, because it has text of stores.
+
+What is checked needs no other model: which tools were used and with which limits, tools that must not be used, what has to be and must not be in the answer, links that no tool gave, and, for a watch, whether it then raises the right alerts on the right days. Amounts that no tool gave are listed for a person to look at, since a sum is one too. What is expected of prices holds in the invented stores only. A test shows that the gateway gives what each answer needs, so that a failure is the model's. Whether the advice is good is for a person to say.
+
+Results of invented stores, kept pages and real stores are never added up.
+
+**State on 2027-01-01:** the tests run the whole path with a model that is a script, which says nothing about what a real one would choose. No real model was asked yet: that waits for a key.
+
+## Real stores, without a model
+
+Asked on 2027-01-01 through the official MCP Inspector, over HTTP with a token, of a gateway with PostgreSQL and two to four stores that allow it. Few questions and a few pages each, so these are findings and not rates.
+
+| Question                                  | What came of it                                                                                                                                 |
+| ----------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| One exact mouse, delivered, under a limit | Right model in two stores, both over the limit, and the answer says so. No store states the delivery                                            |
+| The same as a watch                       | No false alert. With a target that it meets, one alert for the item and one that says that the delivery is not known. None again after restarts |
+| A 1 TB drive under a limit                | Nothing at first, from the largest store: see below. Then drives of both stores, all over the limit, and how many pages were not read           |
+| Memory of 2 x 16 GB                       | Found, and the cheapest was for a notebook: the person has to say desktop, or the agent has to read the title                                   |
+| A recipe                                  | No plan. None of the stores is a supermarket, one answered 429, and nothing was made up                                                         |
+
+Four defects were found that no fixture had shown, and each has a test now:
+
+- The list of a store has its own search pages. They fit a search better than products do, so nothing else was read.
+- With every offer over the limit, the answer said that no price was confirmed. It now has the cheapest one in `over_budget`.
+- Searches of a long list waited for each other, and one that started too late counted as a store that fails. Three of them kept it out of the next question.
+- The answer did not say that more pages fit than were read. It does now, in `unread`.
+
 ## What a live run keeps
 
 The folder is private to its owner and never goes to Git. Copy it with `cp -a`: a `.gitignore` in it keeps it out of any repository, and `*` would leave that file behind.
@@ -190,6 +230,7 @@ RVP@K, the count of the first K results with a relevant, verified offer and veri
 - Words alone recommend a used item when the person does not ask for a new one, and cannot tell a page whose title names one model and whose part number is of another.
 - Words tell a model from its versions only when the version is one of the common names and letters, such as "Pro", "XT" or "12400 F". A name that only one maker uses, "HyperSpeed", or the number of a later generation, "Superlight 2", passes for the model. A part number settles it.
 - A title that leaves out a word of the question, such as "mouse", is not matched.
+- At most four offers are read from a store for a question, in an order that knows nothing of prices. For an open request, such as the best drive, that is far from all of them: `unread` says how many are left.
 - Three products, two lists and few stores allow no conclusion about quality in general.
 
 ## Next

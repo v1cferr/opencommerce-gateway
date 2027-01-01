@@ -49,6 +49,12 @@ the source; fields past their freshness window come back `stale`.
   `price_basis: delivered`. Most stores do not state the delivery cost: those
   offers come under `to_check` with the code `delivery`. Give the link and say
   that the total is not confirmed. Never add an estimate up as a price.
+- When nothing fits `max_price`, `over_budget` is the cheapest offer that was
+  found. Say what it costs, and that it is over the limit.
+- `unread` in a source is how many more of its pages fit the words. Then the
+  pick is the cheapest of those that were read. A brand or a model narrows it.
+- Search with few words: the brand and model, or the kind of product and one or
+  two features. Every word has to be in the title.
 - Give `mpn` when the person wants one exact model. A title often leaves out
   what matters, such as "wired".
 - With `plan_basket`, show `best`, or else `markets` with the `problems` that
