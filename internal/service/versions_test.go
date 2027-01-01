@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
+	"github.com/v1cferr/opencommerce-gateway/internal/provider/sitemap"
 	"github.com/v1cferr/opencommerce-gateway/internal/resolve"
 )
 
@@ -239,5 +240,19 @@ func TestTheCaveatOfAVersionWithoutAPrice(t *testing.T) {
 	out, err := s.RecommendProducts(context.Background(), RecommendInput{Query: "zentro falco v3"})
 	if err != nil || !slices.Contains(out.Caveats, CaveatVersion) {
 		t.Errorf("%q, %v", out.Caveats, err)
+	}
+}
+
+// An address with an unknown word after the model is read, after the ones that
+// fit for certain.
+func TestAnUnclearVersionInAnAddress(t *testing.T) {
+	for address, want := range map[string]sitemap.Fit{
+		"mouse zentro falco v3 preto":      sitemap.Fits,
+		"mouse zentro falco v3 hyperglide": sitemap.Maybe,
+		"mouse zentro falco v3 pro":        sitemap.Other,
+	} {
+		if got := AddressFit("zentro falco v3", address); got != want {
+			t.Errorf("%q: %v, want %v", address, got, want)
+		}
 	}
 }
