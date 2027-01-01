@@ -2,7 +2,7 @@
 
 Source-available, local-first, Brazil-first agentic commerce infrastructure for reliable product and service discovery, price intelligence, continuous monitoring, and eventually human-authorized transactions.
 
-**Status: pre-alpha.** Search, product pages, recommendations and price monitoring work over REST and MCP, and are tested against synthetic fixtures. Finding products through the sitemaps of stores that allow it, and reading their pages, was also tried on a few real stores. The Lomadee search and Melhor Envio shipping APIs have not been called live yet. No claim is made about coverage or accuracy. There are no payment features. The [roadmap](docs/ROADMAP.md) says what exists and what does not.
+**Status: pre-alpha.** Search, product pages, recommendations and price monitoring work over REST and MCP, and are tested against synthetic fixtures. Finding products through the sitemaps of stores that allow it, and reading their pages, was also tried on a few real stores. The Lomadee search answers, mostly with [old data](docs/research/PROVIDER-AUDIT.md#lomadee-live). The Melhor Envio shipping API has not been called live yet. No claim is made about coverage or accuracy. There are no payment features. The [roadmap](docs/ROADMAP.md) says what exists and what does not.
 
 ## Quick start
 

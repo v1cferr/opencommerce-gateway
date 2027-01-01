@@ -6,6 +6,7 @@ package lomadee
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -78,7 +79,8 @@ type productsResponse struct {
 	Data []json.RawMessage `json:"data"` // each a product
 }
 
-// id is a string for some stores, and a number for others.
+// id is a string for some stores, and a number for others. Each store has its
+// own: two of them use the same one for different products.
 type id string
 
 func (i *id) UnmarshalJSON(b []byte) error {
@@ -91,17 +93,17 @@ func (i *id) UnmarshalJSON(b []byte) error {
 }
 
 type product struct {
-	ID        id        `json:"id"`
-	Available *bool     `json:"available"`
-	UpdatedAt time.Time `json:"updatedAt"`
-	Name      string    `json:"name"`
-	URL       string    `json:"url"`
-	Options   []option  `json:"options"`
+	ID        id                `json:"id"`
+	Available *bool             `json:"available"`
+	UpdatedAt time.Time         `json:"updatedAt"`
+	Name      string            `json:"name"`
+	URL       string            `json:"url"`
+	Options   []json.RawMessage `json:"options"` // each an option
 }
 
 type option struct {
 	ID        id        `json:"id"`
-	EAN       string    `json:"ean"`
+	EAN       id        `json:"ean"`
 	Name      string    `json:"name"`
 	Available *bool     `json:"available"`
 	Seller    string    `json:"seller"`
@@ -113,16 +115,28 @@ type pricing struct {
 	Price     json.Number `json:"price"`
 }
 
-// amount is the price. The documentation says integers in cents, and the API
-// sends reais, with decimals when there are any. So a fraction in either
-// number shows the unit, and without one the price is not known: it could be
-// wrong by 100 times.
-func (p pricing) amount() (commerce.Money, bool) {
-	if !strings.Contains(string(p.Price)+string(p.ListPrice), ".") {
-		return commerce.Money{}, false
+// amount is the price, or 0 when there is none. The documentation says integers
+// in cents, and the API sends reais, with decimals when there are any. So the
+// unit is known from a fraction in the price, or in a list price that is not
+// below it. Without one the price could be wrong by 100 times: not ok.
+func (p pricing) amount() (m commerce.Money, ok bool) {
+	if f, err := p.Price.Float64(); p.Price == "" || err == nil && f == 0 {
+		return commerce.Money{}, true
 	}
 	m, err := commerce.Parse(string(p.Price), commerce.BRL)
-	return m, err == nil && m.AmountMinor > 0
+	if err != nil || m.AmountMinor < 0 {
+		return commerce.Money{}, false
+	}
+	if hasFraction(p.Price) {
+		return m, true
+	}
+	list, err := commerce.Parse(string(p.ListPrice), commerce.BRL)
+	return m, err == nil && hasFraction(p.ListPrice) && list.AmountMinor >= m.AmountMinor
+}
+
+func hasFraction(n json.Number) bool {
+	_, frac, _ := strings.Cut(string(n), ".")
+	return strings.Trim(frac, "0") != ""
 }
 
 // Search runs GET /affiliate/products?search=...
@@ -165,7 +179,11 @@ func (c *Client) Search(ctx context.Context, q provider.SearchQuery) ([]commerce
 			unread = fmt.Errorf("lomadee: unexpected product: %w", err)
 			continue
 		}
-		offers = append(offers, c.toOffers(p, req.URL.Redacted(), retrievedAt)...)
+		of, err := c.toOffers(p, retrievedAt)
+		offers = append(offers, of...)
+		if err != nil {
+			unread = err
+		}
 	}
 	switch {
 	case len(offers) == 0 && unread != nil:
@@ -195,11 +213,12 @@ func statusErr(code int) error {
 
 // toOffers maps one product to one offer per option (variant + seller).
 // Values come from Lomadee's copy of the retailer's catalog, last updated
-// at updatedAt: they are verified only while fresh, stale afterwards.
-func (c *Client) toOffers(p product, apiURL string, retrievedAt time.Time) []commerce.Offer {
+// at updatedAt: they are verified only while fresh, stale afterwards. An error
+// comes with the offers that could be read.
+func (c *Client) toOffers(p product, retrievedAt time.Time) ([]commerce.Offer, error) {
 	page, err := url.Parse(p.URL)
-	if err != nil || page.Scheme != "https" || page.Host == "" || p.UpdatedAt.IsZero() {
-		return nil // no citable source or no observation time: drop
+	if err != nil || page.Scheme != "https" || page.Host == "" || p.UpdatedAt.IsZero() || p.ID == "" {
+		return nil, errors.New("lomadee: a product has no page, date or ID")
 	}
 	status := commerce.StatusVerified
 	if retrievedAt.Sub(p.UpdatedAt) > FreshFor {
@@ -207,13 +226,25 @@ func (c *Client) toOffers(p product, apiURL string, retrievedAt time.Time) []com
 	}
 	domain := strings.TrimPrefix(strings.ToLower(page.Hostname()), "www.")
 
-	var out []commerce.Offer
-	for _, opt := range p.Options {
+	var (
+		out    []commerce.Offer
+		unread error
+	)
+	for _, raw := range p.Options {
+		var opt option
+		if err := json.Unmarshal(raw, &opt); err != nil {
+			unread = fmt.Errorf("lomadee: unexpected option: %w", err)
+			continue
+		}
+		if opt.ID == "" {
+			unread = errors.New("lomadee: an option has no ID")
+			continue
+		}
 		evID := "ev-lomadee-" + string(p.ID)
 		o := commerce.Offer{
 			SchemaVersion: commerce.SchemaVersion,
-			ID:            "lomadee:" + string(p.ID) + ":" + string(opt.ID),
-			VariantID:     "lomadee:" + string(opt.ID),
+			ID:            "lomadee:" + domain + ":" + string(p.ID) + ":" + string(opt.ID),
+			VariantID:     "lomadee:" + domain + ":" + string(opt.ID),
 			Merchant:      commerce.Merchant{ID: domain, Name: firstNonEmpty(opt.Seller, domain), Domain: domain},
 			URL:           page.String(),
 			ObservedAt:    p.UpdatedAt.UTC(),
@@ -226,8 +257,8 @@ func (c *Client) toOffers(p product, apiURL string, retrievedAt time.Time) []com
 				RetrievedAt: retrievedAt, Method: commerce.MethodOfficialAPI,
 			}},
 		}
-		if commerce.ValidGTIN(opt.EAN) {
-			o.VariantID = "gtin:" + opt.EAN
+		if commerce.ValidGTIN(string(opt.EAN)) {
+			o.VariantID = "gtin:" + string(opt.EAN)
 		}
 		if name := strings.TrimSpace(firstNonEmpty(p.Name, opt.Name)); name != "" {
 			t := commerce.Known(status, name, evID)
@@ -239,7 +270,7 @@ func (c *Client) toOffers(p product, apiURL string, retrievedAt time.Time) []com
 		}
 		out = append(out, o)
 	}
-	return out
+	return out, unread
 }
 
 // availability needs both flags to confirm stock, and one explicit false to
@@ -259,6 +290,9 @@ func priceField(ps []pricing, status commerce.Status, evID string) commerce.Fiel
 	for _, p := range ps {
 		m, ok := p.amount()
 		if !ok {
+			return commerce.Unknown[commerce.Money]() // it may say another price
+		}
+		if m.AmountMinor == 0 {
 			continue
 		}
 		dup := false

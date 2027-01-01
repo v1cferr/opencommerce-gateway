@@ -85,10 +85,12 @@ for rates, and enough to show that the service is not as documented:
 
 - **Prices are in reais with decimals** (`1499.9`), and the documentation says
   integers in cents. Read as documented, a price would be wrong by 100 times.
-  A price counts only when it or the list price has a fraction, which shows the
-  unit. Of 72, six had none: five were not real prices (0 and 1), and one was a
-  book for 27.
-- **An `id` is a string for some stores and a number for others.**
+  A price counts only when it has a fraction, or a list price that is not below
+  it does, which shows the unit. Of 72, six had none: five were not real prices
+  (0 and 1), and one was a book for 27.
+- **An `id` is a string for some stores and a number for others**, and is not
+  unique: two stores had the same ones for different products. Ours has the
+  store in it.
 - **Everything was old:** the newest product was updated 23 days before, and
   the oldest eleven months. All of it is reported as stale, so none of it is a price
   to trust before the page of the store was read.

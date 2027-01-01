@@ -37,8 +37,8 @@ func TestSearchMapsTheAnswer(t *testing.T) {
 		_, _ = w.Write(body)
 	})
 	offers, err := c.Search(context.Background(), provider.SearchQuery{Text: "fone bluetooth"})
-	if err != nil {
-		t.Fatal(err)
+	if !errors.Is(err, provider.ErrPartial) {
+		t.Errorf("a product was left out, and the answer does not say so: %v", err)
 	}
 	if len(offers) != 3 {
 		t.Fatalf("got %d offers, want 3 (the product without URL is dropped)", len(offers))
@@ -68,7 +68,7 @@ func TestSearchMapsTheAnswer(t *testing.T) {
 	}
 
 	white := offers[1]
-	if white.VariantID != "lomadee:42" || *white.Stock.Value != commerce.StockOutOfStock || white.Merchant.Name != "loja.example" {
+	if white.VariantID != "lomadee:loja.example:42" || *white.Stock.Value != commerce.StockOutOfStock || white.Merchant.Name != "loja.example" {
 		t.Errorf("white = %q %+v %+v", white.VariantID, white.Stock, white.Merchant)
 	}
 
@@ -167,19 +167,25 @@ func TestMissingAvailabilityIsUnknown(t *testing.T) {
 // ways, 100 times apart, so it is no price.
 func TestPriceUnit(t *testing.T) {
 	for pricing, want := range map[string]int64{
-		`{"price":1499.9,"listPrice":1499.9}`: 149990,
-		`{"price":422.91,"listPrice":469}`:    42291,
-		`{"price":299,"listPrice":349.9}`:     29900,
-		`{"price":27,"listPrice":60}`:         0,
-		`{"price":5098,"listPrice":5098}`:     0,
-		`{"price":5098}`:                      0,
-		`{"price":0,"listPrice":5.5}`:         0,
-		`{"price":-10.5,"listPrice":5.5}`:     0,
-		`{"price":10.555,"listPrice":11.5}`:   0,
-		`{"price":1.5e3,"listPrice":11.5}`:    0,
-		`{"price":null,"listPrice":11.5}`:     0,
-		`{"listPrice":11.5}`:                  0,
-		`{"price":99999999999999999999999.5}`: 0,
+		`{"price":1499.9,"listPrice":1499.9}`:                             149990,
+		`{"price":422.91,"listPrice":469}`:                                42291,
+		`{"price":299,"listPrice":349.9}`:                                 29900,
+		`{"price":27,"listPrice":60}`:                                     0,
+		`{"price":5098,"listPrice":5098}`:                                 0,
+		`{"price":5098}`:                                                  0,
+		`{"price":0,"listPrice":5.5}`:                                     0,
+		`{"price":-10.5,"listPrice":5.5}`:                                 0,
+		`{"price":10.555,"listPrice":11.5}`:                               0,
+		`{"price":1.5e3,"listPrice":11.5}`:                                0,
+		`{"price":null,"listPrice":11.5}`:                                 0,
+		`{"price":34990.0,"listPrice":39990.0}`:                           0,
+		`{"price":34990,"listPrice":0.0}`:                                 0,
+		`{"price":34990,"listPrice":399.9}`:                               0,
+		`{"price":1499.90,"listPrice":1000}`:                              149990,
+		`{"price":150,"listPrice":150},{"price":179.9,"listPrice":199.9}`: 0,
+		`{"price":0,"listPrice":0},{"price":179.9,"listPrice":199.9}`:     17990,
+		`{"listPrice":11.5}`:                                              0,
+		`{"price":99999999999999999999999.5}`:                             0,
 	} {
 		c := serve(t, func(w http.ResponseWriter, _ *http.Request) {
 			_, _ = fmt.Fprintf(w, `{"data":[{"id":"p","name":"Fone","url":"https://loja.example/p","updatedAt":"2026-12-17T11:00:00Z","options":[{"id":7,"pricing":[%s]}]}]}`, pricing)
@@ -193,7 +199,7 @@ func TestPriceUnit(t *testing.T) {
 		if want == 0 && got.Status != commerce.StatusUnknown || want != 0 && (got.Value == nil || got.Value.AmountMinor != want) {
 			t.Errorf("%s: %+v, want %d", pricing, got, want)
 		}
-		if offers[0].ID != "lomadee:p:7" {
+		if offers[0].ID != "lomadee:loja.example:p:7" {
 			t.Errorf("ID = %q", offers[0].ID)
 		}
 	}
@@ -205,12 +211,31 @@ func TestAProductThatCannotBeRead(t *testing.T) {
 	for data, want := range map[string]int{
 		good + `,{"id":{}}`:              1,
 		`{"id":"q","options":7},` + good: 1,
-		`{"id":true}`:                    0,
+		good + `,` + strings.Replace(good, `"url":"https://loja.example/p",`, "", 1):         1,
+		good + `,` + strings.Replace(good, `"id":"p"`, `"id":null`, 1):                       1,
+		strings.Replace(good, `[{"id":"o"`, `[{"id":"a","ean":{}},{"id":null},{"id":"o"`, 1): 1,
+		`{"id":true}`: 0,
 	} {
 		c := serve(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprintf(w, `{"data":[%s]}`, data) })
 		offers, err := c.Search(context.Background(), provider.SearchQuery{Text: "x"})
 		if len(offers) != want || err == nil || errors.Is(err, provider.ErrNotFound) || errors.Is(err, provider.ErrPartial) != (want > 0) {
 			t.Errorf("%s: %d offers, %v", data, len(offers), err)
 		}
+	}
+}
+
+// Stores number their products by themselves, so the same number in two of
+// them is not the same product. An EAN may come as a number too.
+func TestIDsAreOfAStore(t *testing.T) {
+	const one = `{"id":1,"name":"Fone","url":"https://%s.example/p","updatedAt":"2026-12-17T11:00:00Z","options":[{"id":7,"ean":%s}]}`
+	c := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = fmt.Fprintf(w, `{"data":[`+one+`,`+one+`,`+one+`]}`, "a", "null", "b", "null", "c", "7891234567895")
+	})
+	offers, err := c.Search(context.Background(), provider.SearchQuery{Text: "x"})
+	if err != nil || len(offers) != 3 {
+		t.Fatalf("%d offers, %v", len(offers), err)
+	}
+	if offers[0].ID == offers[1].ID || offers[0].VariantID == offers[1].VariantID || offers[2].VariantID != "gtin:7891234567895" {
+		t.Errorf("%q %q, %q %q, %q", offers[0].ID, offers[0].VariantID, offers[1].ID, offers[1].VariantID, offers[2].VariantID)
 	}
 }
