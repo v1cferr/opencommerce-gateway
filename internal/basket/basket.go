@@ -54,6 +54,9 @@ type Terms struct {
 	Coupons          []Coupon        `json:"coupons,omitempty"`
 }
 
+// known says whether the total of an order can be known.
+func (t Terms) known() bool { return t.DeliveryFee != nil && t.ServiceFee != nil }
+
 // Coupon takes an amount or a percentage off the items. One can be used in an
 // order.
 type Coupon struct {
@@ -151,7 +154,7 @@ func Optimize(ctx context.Context, r Request) (Result, error) {
 	for _, name := range slices.Sorted(maps.Keys(offered)) {
 		m := newMarket(ctx, name, r.Terms[name], offered[name], r)
 		all = append(all, m)
-		if m.terms.DeliveryFee != nil && m.terms.ServiceFee != nil {
+		if m.terms.known() {
 			known = append(known, m)
 		}
 	}
@@ -302,7 +305,8 @@ type market struct {
 	now     time.Time
 	has     needs
 	choices [][]choice      // for each need, cheapest first
-	values  []value         // for each set of needs
+	values  []value         // for each set of needs, when the fees are known
+	whole   value           // for all that it has, when they are not
 	picked  map[needs][]int // choices of the sets where they are not the cheapest
 	limited bool
 }
@@ -314,7 +318,10 @@ type choice struct {
 }
 
 func newMarket(ctx context.Context, name string, t Terms, os []Option, r Request) *market {
-	m := &market{ctx: ctx, name: name, terms: t, now: r.Now, choices: make([][]choice, r.Needs), values: make([]value, 1<<r.Needs), picked: map[needs][]int{}}
+	m := &market{ctx: ctx, name: name, terms: t, now: r.Now, choices: make([][]choice, r.Needs), picked: map[needs][]int{}}
+	if t.known() {
+		m.values = make([]value, 1<<r.Needs)
+	}
 	var limit int64
 	for _, x := range m.marks() {
 		limit = max(limit, x)
@@ -449,7 +456,11 @@ func (m *market) price(set needs, work int) {
 			}
 		}
 	}
-	m.values[set] = v
+	if m.values == nil {
+		m.whole = v
+	} else {
+		m.values[set] = v
+	}
 }
 
 // sums are the amounts below a limit that the choices for some needs can add
@@ -665,7 +676,22 @@ func (a ranked) compare(b ranked) int {
 	bad := func(p ranked) int { return min(len(p.Problems), 1) }
 	c := cmp.Or(cmp.Compare(bad(a), bad(b)), cmp.Compare(len(a.Missing), len(b.Missing)))
 	if c == 0 && bad(a) > 0 {
-		return cmp.Compare(a.substitutes, b.substitutes) // there is no total to compare
+		// There is no total to compare. An order under the minimum would not be
+		// accepted, so it comes last. The items alone say less than a total,
+		// and a fee that only one of them states must not count against it.
+		under := func(p ranked) (n int) {
+			if slices.Contains(p.Problems, ProblemMinimum) {
+				n = 1
+			}
+			return n
+		}
+		items := func(p ranked) (sum int64) {
+			for _, o := range p.Orders {
+				sum += o.Items.AmountMinor
+			}
+			return sum
+		}
+		return cmp.Or(cmp.Compare(under(a), under(b)), cmp.Compare(a.substitutes, b.substitutes), cmp.Compare(items(a), items(b)))
 	}
 	return cmp.Or(c, a.value.compare(b.value))
 }
@@ -677,7 +703,10 @@ func (r Request) plan(parts []part) ranked {
 	var filled needs
 	for _, x := range parts {
 		o := Order{Market: x.name, Items: commerce.Money{Currency: commerce.BRL}, Discount: commerce.Money{Currency: commerce.BRL}}
-		v, picked := x.values[x.needs], x.picked[x.needs]
+		v, picked := x.whole, x.picked[x.needs]
+		if x.values != nil {
+			v = x.values[x.needs]
+		}
 		if picked == nil {
 			picked = make([]int, r.Needs)
 		}

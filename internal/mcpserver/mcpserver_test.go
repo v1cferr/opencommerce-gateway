@@ -86,7 +86,7 @@ func TestToolsAreReadOnly(t *testing.T) {
 		}
 	}
 	// Unconfigured capabilities are not advertised.
-	if strings.Join(names, ",") != "compare_offers,recommend_products,search_products" {
+	if strings.Join(names, ",") != "compare_offers,plan_basket,recommend_products,search_products" {
 		t.Errorf("tools = %v", names)
 	}
 }

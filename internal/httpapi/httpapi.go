@@ -25,8 +25,9 @@ type Pinger interface {
 
 const (
 	readinessTimeout = 2 * time.Second
-	requestTimeout   = 30 * time.Second
-	maxBodyBytes     = 1 << 20 // 1 MiB; no endpoint accepts large uploads.
+	// RequestTimeout ends the work for a request.
+	RequestTimeout = 30 * time.Second
+	maxBodyBytes   = 1 << 20 // 1 MiB; no endpoint accepts large uploads.
 )
 
 // Option customizes the router.
@@ -63,7 +64,7 @@ func NewRouter(logger *slog.Logger, db Pinger, svc *service.Service, opts ...Opt
 	r.Use(middleware.RequestID)
 	r.Use(requestLogger(logger))
 	r.Use(middleware.Recoverer)
-	r.Use(middleware.Timeout(requestTimeout))
+	r.Use(middleware.Timeout(RequestTimeout))
 	r.Use(limitBody(maxBodyBytes))
 
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -91,6 +92,7 @@ func NewRouter(logger *slog.Logger, db Pinger, svc *service.Service, opts ...Opt
 		r.Get("/v1/search", searchHandler(logger, svc))
 		r.Get("/v1/compare", compareHandler(logger, svc))
 		r.Get("/v1/recommend", recommendHandler(logger, svc))
+		r.Post("/v1/baskets/plan", jsonHandler(logger, svc.PlanBasket))
 		r.Get("/v1/offers", func(w http.ResponseWriter, req *http.Request) {
 			// The id goes in the query string: offer ids embed URLs.
 			out, err := svc.GetOffer(req.Context(), service.GetOfferInput{ID: req.URL.Query().Get("id")})
@@ -258,7 +260,7 @@ func NewServer(addr string, h http.Handler, logger *slog.Logger) *http.Server {
 		Handler:           h,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      requestTimeout + 5*time.Second,
+		WriteTimeout:      RequestTimeout + 5*time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    16 << 10,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),

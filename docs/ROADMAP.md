@@ -35,7 +35,7 @@ The reasons and the sources are in [Where more offers could come from](research/
 
 | #  | Item                                             | Issue                                                                                                                              | Depends on                                  | Needs the maintainer                        |
 | -- | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- | ------------------------------------------- |
-| 1  | `plan_basket` over MCP and REST                  | [#39](https://github.com/v1cferr/opencommerce-gateway/issues/39)                                                                   | -                                           | -                                           |
+| 1  | `plan_basket` over MCP and REST (built)          | [#39](https://github.com/v1cferr/opencommerce-gateway/issues/39)                                                                   | -                                           | -                                           |
 | 2  | Two known limits of watches and names            | [#40](https://github.com/v1cferr/opencommerce-gateway/issues/40), [#41](https://github.com/v1cferr/opencommerce-gateway/issues/41) | The pilot, for the second                   | -                                           |
 | 3  | Outbox and ntfy                                  | [#42](https://github.com/v1cferr/opencommerce-gateway/issues/42)                                                                   | ADR 0023                                    | Phone, and where the server runs            |
 | 4  | Signed webhooks                                  | [#43](https://github.com/v1cferr/opencommerce-gateway/issues/43)                                                                   | 3                                           | -                                           |
@@ -50,9 +50,8 @@ The reasons and the sources are in [Where more offers could come from](research/
 
 ### 1. `plan_basket` over MCP and REST
 
-- **Goal:** an agent gives a list or a recipe, and gets the plan that only the benchmark can ask for today.
-- **Why now:** it is built and tested, and needs nobody else. No real market tells us its fees, so most answers will have no total and will say why.
-- **Done when:** contract tests of both, an example for an agent, a limit on size and time, substitutes that stay out until a person agrees, and a record that replaces "only the benchmark uses it" in ADR 0021.
+- **Built:** an agent gives a list or a recipe, and gets the plan that only the benchmark could ask for, over both. See [ADR 0025](adr/0025-plan-basket-for-agents.md) and [the example](INTEGRATIONS.md#a-shopping-list).
+- **Limits:** no real market tells us its fees, so most answers have no total and say why. It was tested with invented markets only; 6 would bring real ones.
 
 ### 2. Two known limits
 

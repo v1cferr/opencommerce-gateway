@@ -650,3 +650,36 @@ func TestOneFileThatAlwaysFails(t *testing.T) {
 		t.Errorf("asks again in %v", d)
 	}
 }
+
+// Searches wait for each other at a store, but only a few of them. One more
+// gets its answer at once, without this store.
+func TestFewSearchesWaitForAStore(t *testing.T) {
+	st := open(t, newShop(), t.TempDir())
+	if err := st.Refresh(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(i int) error {
+		_, err := st.Search(t.Context(), provider.SearchQuery{Text: "exemplo viper m3", CEP: commerce.CEP(fmt.Sprintf("0100100%d", i))})
+		return err
+	}
+	st.turn <- struct{}{} // the store is busy
+	done := make(chan error)
+	for i := range maxWaiting {
+		go func() { done <- ask(i) }()
+	}
+	for len(st.waiting) < maxWaiting {
+		time.Sleep(time.Millisecond)
+	}
+	if err := ask(9); !errors.Is(err, provider.ErrRateLimited) {
+		t.Errorf("one more: %v", err)
+	}
+	<-st.turn
+	for range maxWaiting {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	if err := ask(9); err != nil {
+		t.Errorf("afterwards: %v", err)
+	}
+}

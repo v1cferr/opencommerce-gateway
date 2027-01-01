@@ -44,6 +44,8 @@ const (
 	maxURLs      = 2_000_000
 	maxFileBytes = 64 << 20
 	maxPages     = 4
+	// maxWaiting searches may want a page of the store at the same time.
+	maxWaiting = 4
 	// pageTTL lets searches that follow each other share a page read.
 	pageTTL    = 10 * time.Minute
 	defaultGap = time.Second
@@ -95,7 +97,8 @@ type Config struct {
 type Store struct {
 	cfg Config
 
-	turn chan struct{} // held by who asks the store for a page
+	turn    chan struct{} // held by who asks the store for a page
+	waiting chan struct{} // held by who asks, and by who waits for the turn
 
 	mu     sync.Mutex
 	next   time.Time // when the store may be asked again
@@ -130,7 +133,7 @@ func New(cfg Config) (*Store, error) {
 	if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
 		return nil, fmt.Errorf("sitemap: %w", err)
 	}
-	return &Store{cfg: cfg, turn: make(chan struct{}, 1), cache: map[string]cached{}}, nil
+	return &Store{cfg: cfg, turn: make(chan struct{}, 1), waiting: make(chan struct{}, maxWaiting), cache: map[string]cached{}}, nil
 }
 
 // ProviderID is the provider ID of a store.
@@ -551,6 +554,24 @@ func (s *Store) cached(key string) (cached, bool) {
 	return c, ok
 }
 
+// queue refuses a search when several wait already, so that one does not take
+// long because of the others. A measurement waits for its place.
+func (s *Store) queue(ctx context.Context) error {
+	select {
+	case s.waiting <- struct{}{}:
+		return nil
+	default:
+	}
+	if s.cfg.Patient {
+		select {
+		case s.waiting <- struct{}{}:
+			return nil
+		case <-ctx.Done():
+		}
+	}
+	return fmt.Errorf("%w: other searches wait for %s", provider.ErrRateLimited, s.cfg.Host)
+}
+
 // page reads one page, or repeats what it said a moment ago. The store gets
 // one request for a page at a time.
 func (s *Store) page(ctx context.Context, raw string, cep commerce.CEP) (commerce.Offer, error) {
@@ -558,6 +579,10 @@ func (s *Store) page(ctx context.Context, raw string, cep commerce.CEP) (commerc
 	if c, ok := s.cached(key); ok {
 		return c.offer, c.err
 	}
+	if err := s.queue(ctx); err != nil {
+		return commerce.Offer{}, err
+	}
+	defer func() { <-s.waiting }()
 	select {
 	case s.turn <- struct{}{}:
 		defer func() { <-s.turn }()

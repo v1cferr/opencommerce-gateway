@@ -165,15 +165,6 @@ func startGatewayEnv(t *testing.T, env map[string]string, logs *safeBuffer) (str
 	return "", nil
 }
 
-func waitFor(t *testing.T, what string, logs *safeBuffer, ok func() bool) {
-	t.Helper()
-	for end := time.Now().Add(20 * time.Second); !ok(); time.Sleep(10 * time.Millisecond) {
-		if time.Now().After(end) {
-			t.Fatalf("no sign of %s\n%s", what, logs.String())
-		}
-	}
-}
-
 func lastAlertID(t *testing.T, dsn string) (last int64) {
 	t.Helper()
 	pool, err := postgres.Open(context.Background(), dsn, "")
