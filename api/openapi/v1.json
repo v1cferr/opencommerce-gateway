@@ -550,6 +550,9 @@
           "429": {
             "$ref": "#/components/responses/Err"
           },
+          "500": {
+            "$ref": "#/components/responses/Err"
+          },
           "501": {
             "$ref": "#/components/responses/Err"
           },
@@ -605,6 +608,9 @@
           "429": {
             "$ref": "#/components/responses/Err"
           },
+          "500": {
+            "$ref": "#/components/responses/Err"
+          },
           "501": {
             "$ref": "#/components/responses/Err"
           },
@@ -618,7 +624,7 @@
       "get": {
         "operationId": "list_watches",
         "summary": "Active watches",
-        "description": "Each watch with its schedule, last confirmed state, failures and a stale flag (last success older than twice its interval).",
+        "description": "Each watch with its schedule, last confirmed state, failures and a stale flag (nothing confirmed for more than twice its interval, even if checks succeed).",
         "responses": {
           "200": {
             "description": "OK",
@@ -1390,7 +1396,7 @@
           },
           "destination": {
             "type": "string",
-            "description": "The first five digits of the CEP"
+            "description": "The first five digits of the CEP, and the others hidden: 01001-***"
           },
           "mpn": {
             "type": "string"

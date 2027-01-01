@@ -9,6 +9,12 @@
       "minLength": 1,
       "maxLength": 200
     },
+    "offerId": {
+      "description": "Identifies an offer or what it sells. It may hold the address of the page, so it is as long as one.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 2112
+    },
     "dateTime": {
       "description": "RFC 3339 timestamp with an explicit offset.",
       "type": "string",
@@ -454,8 +460,8 @@
           "$ref": "#/$defs/cep"
         },
         "service": {
-          "type": "string",
-          "minLength": 1
+          "description": "Name of the delivery. Empty when the source gives none.",
+          "type": "string"
         },
         "cost": {
           "$ref": "#/$defs/moneyField"
@@ -553,10 +559,10 @@
           "const": "v1"
         },
         "id": {
-          "$ref": "#/$defs/id"
+          "$ref": "#/$defs/offerId"
         },
         "variant_id": {
-          "$ref": "#/$defs/id"
+          "$ref": "#/$defs/offerId"
         },
         "merchant": {
           "$ref": "#/$defs/merchant"

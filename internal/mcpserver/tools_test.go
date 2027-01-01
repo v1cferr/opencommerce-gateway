@@ -12,6 +12,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/v1cferr/opencommerce-gateway/api"
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
 	"github.com/v1cferr/opencommerce-gateway/internal/egress"
 	"github.com/v1cferr/opencommerce-gateway/internal/monitor"
@@ -48,11 +49,11 @@ func fixture(t *testing.T, path string) []byte {
 func whole(t *testing.T) *service.Service {
 	t.Helper()
 	carriers := fixture(t, "melhorenvio/testdata/calculate.json")
-	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(carriers) }))
-	t.Cleanup(api.Close)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write(carriers) }))
+	t.Cleanup(srv.Close)
 	svc := newService()
 	svc.Verifier = jsonld.New(onePage(fixture(t, "jsonld/testdata/product-page.html")))
-	svc.Quoter = melhorenvio.New(api.URL, "test-token", "ocg-test (ops@example.invalid)")
+	svc.Quoter = melhorenvio.New(srv.URL, "test-token", "ocg-test (ops@example.invalid)")
 	svc.Store, svc.Monitor = memStore{}, monitor.NewMemoryStore()
 	return svc
 }
@@ -111,5 +112,47 @@ func TestQuoteShippingOverHTTP(t *testing.T) {
 	// What a shipper would pay is never the store's own freight.
 	if q := out.Quotes[0]; q.Cost.Status != commerce.StatusInferred || q.DestinationCEP != "20040002" || out.Evidence[0].ProviderID != melhorenvio.ID {
 		t.Errorf("quote = %+v, evidence = %+v", q, out.Evidence)
+	}
+}
+
+// Every tool answers with what the REST contract says of the same operation.
+func TestEveryToolHonorsContract(t *testing.T) {
+	cs := overHTTP(t, whole(t))
+	basket, err := os.ReadFile("../../examples/mcp-client/basket.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, tc := range []struct {
+		tool, component string
+		in              any
+	}{ // in this order: the last ones need what the first ones found
+		{"search_products", "SearchOutput", service.SearchInput{Query: "fone", MaxPrice: "400.00"}},
+		{"compare_offers", "CompareOutput", service.CompareInput{Query: "fone", GTIN: "7891234567895"}},
+		{"recommend_products", "RecommendOutput", service.RecommendInput{Query: "fone"}},
+		{"plan_basket", "BasketOutput", json.RawMessage(basket)},
+		{"verify_offer", "VerifyOutput", service.VerifyInput{URL: pageURL, CEP: "01001-000"}},
+		{"quote_shipping", "QuoteOutput", parcel},
+		{"get_offer", "GetOfferOutput", service.GetOfferInput{ID: "jsonld:" + pageURL}},
+		{"price_history", "PriceHistoryOutput", service.PriceHistoryInput{ID: "jsonld:" + pageURL}},
+		{"watch_product", "WatchOutput", service.WatchInput{URL: pageURL, TargetPrice: "300.00"}},
+		{"list_watches", "ListWatchesOutput", service.ListWatchesInput{}},
+		{"list_alerts", "ListAlertsOutput", service.ListAlertsInput{}},
+		{"unwatch", "UnwatchOutput", service.UnwatchInput{ID: 1}},
+	} {
+		seen[tc.tool] = true
+		contract, err := api.CompileOpenAPIV1(tc.component)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out map[string]any
+		if err := contract.Validate(call(t, cs, tc.tool, tc.in, &out)); err != nil {
+			t.Errorf("%s: %s refuses the answer: %v\n%v", tc.tool, tc.component, err, out)
+		}
+	}
+	for name := range effects {
+		if !seen[name] {
+			t.Errorf("%s is not checked", name)
+		}
 	}
 }
