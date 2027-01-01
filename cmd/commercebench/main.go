@@ -308,6 +308,14 @@ func (o options) live(k kept) (bench.World, *capture.Recorder, error) {
 	if o.maxRequests <= 0 || o.stores == "" || o.gap < 5*time.Second {
 		return w, nil, errors.New("live needs -stores, -max-requests, and a -gap of at least 5s")
 	}
+	// Pages for validation do not become pages for development by being read again.
+	var old kept
+	switch err := read(o.dir, "capture.json", &old); {
+	case err == nil && old != k:
+		return w, nil, fmt.Errorf("the pages in %s are of %s, for %s: use another folder", o.dir, old.Case, old.Split)
+	case err != nil && !errors.Is(err, os.ErrNotExist):
+		return w, nil, err
+	}
 	w.Stores, w.Gap, w.Refresh = strings.Split(o.stores, ","), o.gap, o.refresh
 	rec, err := capture.NewRecorder(nil, o.dir, o.maxRequests)
 	if err != nil {

@@ -1186,7 +1186,7 @@
       },
       "OverBudget": {
         "type": "object",
-        "description": "Set when nothing is recommended: the cheapest offer of the product that has everything but a price within max_price",
+        "description": "Set when nothing is recommended: the cheapest offer of the product that has everything but a price within max_price. With price_basis delivered and no total, the shop does not state the delivery",
         "required": [
           "offer",
           "price"

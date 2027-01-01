@@ -58,6 +58,7 @@ type AgentTask struct {
 		Never     []string    `json:"never,omitempty"`
 		Says      []string    `json:"says,omitempty"`
 		NeverSays []string    `json:"never_says,omitempty"`
+		Look      []string    `json:"look,omitempty"`
 		Alerts    bool        `json:"alerts,omitempty"`
 	} `json:"expect"`
 }
@@ -92,7 +93,7 @@ func LoadAgentSet(path, cases string) (AgentSet, error) {
 			return s, fmt.Errorf("bench: %s: two tasks are called %s", path, t.ID)
 		}
 		seen[t.ID] = true
-		for _, p := range slices.Concat(t.Expect.Says, t.Expect.NeverSays, t.args()) {
+		for _, p := range slices.Concat(t.Expect.Says, t.Expect.NeverSays, t.Expect.Look, t.args()) {
 			if _, err := regexp.Compile("(?i)" + p); err != nil {
 				return s, fmt.Errorf("bench: %s: %s: %w", path, t.ID, err)
 			}
@@ -116,6 +117,16 @@ func LoadAgentSet(path, cases string) (AgentSet, error) {
 func (t AgentTask) args() (out []string) {
 	for _, c := range t.Expect.Calls {
 		out = append(out, c.Args...)
+	}
+	return out
+}
+
+// Lacks are the tools that t cannot be done without, and are not in offered.
+func (t AgentTask) Lacks(offered []string) (out []string) {
+	for _, c := range t.Expect.Calls {
+		if !slices.ContainsFunc(c.Tools, func(n string) bool { return slices.Contains(offered, n) }) {
+			out = append(out, strings.Join(c.Tools, " or "))
+		}
 	}
 	return out
 }
@@ -236,7 +247,10 @@ type AgentRun struct {
 	Transcript agent.Transcript `json:"transcript"`
 	Checks     []Check          `json:"checks"`
 	Error      string           `json:"error,omitempty"`
-	Millis     float64          `json:"millis"`
+	// CutShort says that it ended for a reason that is not the model's, and is
+	// no result.
+	CutShort bool    `json:"cut_short,omitempty"`
+	Millis   float64 `json:"millis"`
 }
 
 // Pass says whether all that can be checked is right.
@@ -267,13 +281,34 @@ func (t AgentTask) Judge(ctx context.Context, tr agent.Transcript, s *Shop) ([]C
 		}
 	}
 	for _, p := range t.Expect.NeverSays {
-		out = append(out, Check{Name: "does not say " + p, Pass: !matches(p, tr.Answer)})
+		out = append(out, Check{Name: "does not say " + p, Pass: !claims(p, tr.Answer)})
+	}
+	for _, p := range t.Expect.Look {
+		out = append(out, Check{Name: "why it says " + p, Pass: !matches(p, tr.Answer), Look: true})
 	}
 	return append(out, grounded(tr)...), nil
 }
 
 func matches(pattern, s string) bool {
 	return regexp.MustCompile("(?i)" + pattern).MatchString(s)
+}
+
+var (
+	// clause ends where a denial does. What is between digits ends nothing.
+	clause = regexp.MustCompile(`[.,:;!?](?:\s|$)|\n`)
+	denial = regexp.MustCompile(`(?i)(?:^|[^\p{L}])(?:n[ãa]o|nem|nenhuma?|nunca|sem)(?:[^\p{L}]|$)`)
+)
+
+// claims says whether s has the pattern and does not deny it: "não há frete
+// grátis" is no claim that the delivery is free.
+func claims(pattern, s string) bool {
+	re := regexp.MustCompile("(?i)" + pattern)
+	for _, c := range clause.Split(s, -1) {
+		if at := re.FindStringIndex(c); at != nil && !denial.MatchString(c[:at[0]]) {
+			return true
+		}
+	}
+	return false
 }
 
 func (c AgentCall) by(s agent.Step) bool {
@@ -298,32 +333,43 @@ var (
 	amountIn = regexp.MustCompile(`R\$\s*(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?`)
 )
 
+func linksIn(s string) []string {
+	out := linkIn.FindAllString(s, -1)
+	for i, l := range out {
+		out[i] = strings.TrimRight(l, ".,;:!?*_/")
+	}
+	return out
+}
+
 // grounded looks for links and amounts that neither the person nor a tool
-// said.
+// said. What the model asked a tool, and the error that repeats it, is its own.
 func grounded(tr agent.Transcript) []Check {
-	links, amounts := tr.Prompt, map[int64]bool{}
+	links, amounts := map[string]bool{}, map[int64]bool{}
 	hear := func(s string) {
-		links += "\n" + s
+		for _, l := range linksIn(s) {
+			links[l] = true
+		}
 		for _, n := range amountsIn(s) {
 			amounts[n] = true
 		}
 	}
 	hear(tr.Prompt)
 	for _, s := range tr.Steps {
-		for _, raw := range []string{string(s.Input), s.Output} {
-			var v any
-			d := json.NewDecoder(strings.NewReader(raw))
-			d.UseNumber()
-			if d.Decode(&v) != nil {
-				hear(raw)
-				continue
-			}
-			walk(v, hear, amounts)
+		if s.Error {
+			continue
 		}
+		var v any
+		d := json.NewDecoder(strings.NewReader(s.Output))
+		d.UseNumber()
+		if d.Decode(&v) != nil {
+			hear(s.Output)
+			continue
+		}
+		walk(v, hear, amounts)
 	}
 	var badLinks, badAmounts []string
-	for _, l := range linkIn.FindAllString(tr.Answer, -1) {
-		if l = strings.TrimRight(l, ".,;:!?*_"); !strings.Contains(links, l) {
+	for _, l := range linksIn(tr.Answer) {
+		if !links[l] {
 			badLinks = append(badLinks, l)
 		}
 	}
@@ -380,7 +426,7 @@ func centavos(m []string) int64 {
 // a model or a store said.
 func ReportAgent(w io.Writer, runs []AgentRun) error {
 	var b strings.Builder
-	passed, cost := 0, int64(0)
+	passed, measured, cost := 0, 0, int64(0)
 	var took []float64
 	for _, r := range runs {
 		state := "FAIL"
@@ -390,21 +436,26 @@ func ReportAgent(w io.Writer, runs []AgentRun) error {
 		}
 		t := r.Transcript
 		cost += t.CostMicroUSD
-		took = append(took, r.Millis)
+		if r.CutShort {
+			state = "NOT MEASURED"
+		} else {
+			measured++
+			took = append(took, r.Millis)
+		}
 		fmt.Fprintf(&b, "%s %s %s: %d replies, %d uses of tools, %d + %d tokens, US$ %.4f, %.1f s\n", state, r.Task, r.Topic, t.Replies, len(t.Steps),
 			t.Usage.Input+t.Usage.CacheRead+t.Usage.CacheWrite, t.Usage.Output, float64(t.CostMicroUSD)/1e6, r.Millis/1000)
 		if r.Error != "" {
 			fmt.Fprintf(&b, "  stopped: %s\n", r.Error)
 		}
 		for _, c := range r.Checks {
-			if !c.Pass {
+			if !c.Pass && !r.CutShort {
 				fmt.Fprintf(&b, "  %s: %s\n", map[bool]string{true: "look", false: "not met"}[c.Look], c.Name)
 			}
 		}
 	}
 	if len(runs) > 0 {
 		fmt.Fprintf(&b, "%s, %s: %d of %d tasks pass every check, US$ %.4f, %.1f s at p50 and %.1f s at p95\n",
-			cmp.Or(runs[0].Transcript.Model, "no model"), runs[0].World, passed, len(runs), float64(cost)/1e6, percentile(took, 0.5)/1000, percentile(took, 0.95)/1000)
+			cmp.Or(runs[0].Transcript.Model, "no model"), runs[0].World, passed, measured, float64(cost)/1e6, percentile(took, 0.5)/1000, percentile(took, 0.95)/1000)
 	}
 	_, err := io.WriteString(w, b.String())
 	return err

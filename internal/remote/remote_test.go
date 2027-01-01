@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -298,15 +299,23 @@ func TestDeliveriesAreNotTold(t *testing.T) {
 }
 
 func TestAPostalCodeInTheWordsIsRefused(t *testing.T) {
-	p := start(t, nil)
+	p := start(t, func(l *Limits) { l.Calls = 100 })
 	cs := p.as(p.add("a"))
-	for _, q := range []string{"mouse para 13560-000", "13560-000"} {
+	for _, q := range []string{"mouse para 13560-000", "13560-000", "cep13560-000", "mouse\n13560-000", "13560-000_", "13560 - 000", "13560–000", "13560‑000"} {
 		if r := call(t, cs, "search_products", map[string]any{"query": q}); !r.IsError || !strings.Contains(text(r), "postal code") {
 			t.Errorf("%q: %s", q, text(r))
 		}
 	}
 	if p.shop.asked() != 0 || strings.Contains(p.logs.String(), "13560") {
 		t.Errorf("it went on: %d searches\n%s", p.shop.asked(), p.logs)
+	}
+	nested := map[string]any{"needs": []any{map[string]any{"name": "leite para 13560-000", "query": "leite"}}}
+	if r := call(t, cs, "plan_basket", nested); !strings.Contains(text(r), "postal code") {
+		t.Errorf("in a list: %s", text(r))
+	}
+	// Written as an escape, it is the same once it is read.
+	if got := status(t, "POST", p.url+"/mcp", bearer(p.add("b")), `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_products","arguments":{"query":"13560\u002d000"}}}`); got != 200 || p.shop.asked() != 0 {
+		t.Errorf("escaped: %d, %d searches", got, p.shop.asked())
 	}
 	if r := call(t, cs, "search_products", map[string]any{"query": "mouse AB01-04640100"}); r.IsError {
 		t.Errorf("a part number was taken for one: %s", text(r))
@@ -418,11 +427,13 @@ func TestAMistakeInTheFileClosesTheDoor(t *testing.T) {
 			t.Errorf("%s: %d", name, got)
 		}
 	}
-	put(string(good)+"# seen\n", 0o666)
-	if got := status(t, "POST", p.url+"/mcp", h, list); got != 401 {
-		t.Errorf("anyone can write to it: %d", got)
+	for _, mode := range []os.FileMode{0o666, 0o660, 0o602} {
+		put(string(good), mode)
+		if got := status(t, "POST", p.url+"/mcp", h, list); got != 401 {
+			t.Errorf("others can write to it, %v: %d", mode, got)
+		}
 	}
-	put(string(good)+"# seen twice\n", 0o600)
+	put(string(good), 0o600)
 	if got := status(t, "POST", p.url+"/mcp", h, list); got != 200 {
 		t.Errorf("put right: %d", got)
 	}
@@ -431,6 +442,89 @@ func TestAMistakeInTheFileClosesTheDoor(t *testing.T) {
 	}
 	if got := status(t, "POST", p.url+"/mcp", h, list); got != 401 {
 		t.Errorf("without the file: %d", got)
+	}
+}
+
+// A file restored from a copy has an old time, and may have the same size.
+func TestAnotherFileWithTheSameTimeAndSize(t *testing.T) {
+	p := start(t, nil)
+	old := p.add("a")
+	i, err := os.Stat(p.file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(p.file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := status(t, "POST", p.url+"/mcp", bearer(old), list); got != 200 {
+		t.Fatal(got)
+	}
+	b = bytes.Replace(b, []byte(hashOf(old)), []byte(hashOf("another")), 1)
+	if err := errors.Join(os.WriteFile(p.file, b, 0o600), os.Chtimes(p.file, i.ModTime(), i.ModTime())); err != nil {
+		t.Fatal(err)
+	}
+	if got := status(t, "POST", p.url+"/mcp", bearer(old), list); got != 401 {
+		t.Errorf("the old token: %d", got)
+	}
+}
+
+func TestTwoCommandsAtTheSameTime(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "clients")
+	token := func(s string) string { return filepath.Join(filepath.Dir(file), s) }
+	var wg sync.WaitGroup
+	for i := range 20 {
+		if err := Add(file, "gone", token("g"+strconv.Itoa(i)), nil); err != nil {
+			t.Fatal(err)
+		}
+		wg.Go(func() {
+			if err := Add(file, "new"+strconv.Itoa(i), token("n"+strconv.Itoa(i)), nil); err != nil {
+				t.Error(err)
+			}
+		})
+		wg.Go(func() {
+			if err := Remove(file, "gone"); err != nil {
+				t.Error(err)
+			}
+		})
+		wg.Wait()
+		c, err := Open(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, _ := c.List()
+		if len(got) != i+1 || slices.ContainsFunc(got, func(x Client) bool { return x.Name == "gone" }) {
+			t.Fatalf("round %d: %+v", i, got)
+		}
+	}
+}
+
+// Many requests in one would count as one.
+func TestOneRequestAtATime(t *testing.T) {
+	p := start(t, nil)
+	h := bearer(p.add("a"))
+	for _, body := range []string{"[" + list + "," + list + "]", " \n\t[" + list + "]", "[]"} {
+		if got := status(t, "POST", p.url+"/mcp", h, body); got != 400 {
+			t.Errorf("%q: %d", body, got)
+		}
+	}
+}
+
+func TestRefusalsCountToo(t *testing.T) {
+	p := start(t, func(l *Limits) { l.Calls = 4 }) // two in a row
+	cs := p.as(p.add("a", "verify_offer"))
+	for range 5 {
+		call(t, cs, "search_products", mouse)
+	}
+	if n := strings.Count(p.logs.String(), `"outcome":"denied"`); n != 2 {
+		t.Errorf("%d were let through to the rule", n)
+	}
+}
+
+// The limits are in docs/REMOTE-MCP.md too.
+func TestTheLimitsThatAreDocumented(t *testing.T) {
+	if DefaultLimits != (Limits{Requests: 120, Calls: 20, AtOnce: 3, MaxBytes: 64 << 10, Timeout: 30 * time.Second}) {
+		t.Errorf("%+v", DefaultLimits)
 	}
 }
 
@@ -510,6 +604,27 @@ func TestACallEnds(t *testing.T) {
 	begin := time.Now()
 	if r := call(t, p.as(p.add("a")), "search_products", mouse); !r.IsError || time.Since(begin) > 5*time.Second {
 		t.Errorf("after %v: %s", time.Since(begin), text(r))
+	}
+}
+
+// A stream that waits for news would keep a connection, and count as no call.
+func TestOnlyWhatToolsNeedIsAnswered(t *testing.T) {
+	p := start(t, nil)
+	token := p.add("a")
+	for method, want := range map[string]int{
+		"tools/list": 200, "server/discover": 200,
+		"subscriptions/listen": 404, "resources/list": 404, "prompts/list": 404, "logging/setLevel": 404, "completion/complete": 404,
+	} {
+		h := bearer(token)
+		h.Set("Mcp-Method", method)
+		h.Set("Mcp-Protocol-Version", "2026-07-28")
+		body := `{"jsonrpc":"2.0","id":1,"method":"` + method + `","params":{"notifications":{"toolsListChanged":true},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"x","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}}}`
+		if got := status(t, "POST", p.url+"/mcp", h, body); got != want {
+			t.Errorf("%s: %d, want %d", method, got, want)
+		}
+	}
+	if c := p.as(token).InitializeResult().Capabilities; c.Tools == nil || c.Tools.ListChanged {
+		t.Errorf("it promises more than it does: %+v", c)
 	}
 }
 

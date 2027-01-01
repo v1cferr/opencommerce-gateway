@@ -11,13 +11,13 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
-	"time"
+	"syscall"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/mcpserver"
 )
@@ -77,19 +77,14 @@ func known(tools []string) error {
 	return nil
 }
 
-// Clients are those in a file, which is read again when it changes: who is
-// taken out of it is refused from the next request on.
-type Clients struct {
-	path string
+// maxFile bounds the file of clients.
+const maxFile = 64 << 10
 
-	mu   sync.Mutex
-	at   time.Time
-	size int64
-	list []Client
-	err  error
-}
+// Clients are those in a file. It is small, and read for each request: who is
+// taken out of it is refused from the next one on, however it was changed.
+type Clients struct{ path string }
 
-// Open reads the file at path.
+// Open checks the file at path.
 func Open(path string) (*Clients, error) {
 	c := &Clients{path: path}
 	_, err := c.List()
@@ -99,28 +94,23 @@ func Open(path string) (*Clients, error) {
 // List returns the clients. Without a file that can be read and is right there
 // are none: a mistake in it closes the door.
 func (c *Clients) List() ([]Client, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	i, err := os.Stat(c.path)
+	f, err := os.Open(c.path)
 	if err != nil {
-		c.list, c.err, c.at = nil, errors.New("remote: the file of clients cannot be read"), time.Time{}
-		return nil, c.err
+		return nil, errors.New("remote: the file of clients cannot be read")
 	}
-	if !c.at.IsZero() && i.ModTime().Equal(c.at) && i.Size() == c.size {
-		return c.list, c.err
+	defer func() { _ = f.Close() }()
+	i, err := f.Stat()
+	if err != nil || !i.Mode().IsRegular() || i.Size() > maxFile {
+		return nil, errors.New("remote: the file of clients cannot be read, or is too long")
 	}
-	c.at, c.size, c.list = i.ModTime(), i.Size(), nil
 	if i.Mode().Perm()&0o022 != 0 {
-		c.err = errors.New("remote: others can write to the file of clients")
-		return nil, c.err
+		return nil, errors.New("remote: others can write to the file of clients")
 	}
-	b, err := os.ReadFile(c.path)
+	b, err := io.ReadAll(io.LimitReader(f, maxFile))
 	if err != nil {
-		c.at, c.err = time.Time{}, errors.New("remote: the file of clients cannot be read")
-		return nil, c.err
+		return nil, errors.New("remote: the file of clients cannot be read")
 	}
-	c.list, c.err = parse(string(b))
-	return c.list, c.err
+	return parse(string(b))
 }
 
 // Who returns the client with this token.
@@ -153,6 +143,11 @@ func Add(path, name, tokenFile string, tools []string) error {
 	if err := known(tools); err != nil {
 		return err
 	}
+	unlock, err := lock(path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	list, err := readOr(path)
 	if err != nil {
 		return err
@@ -176,6 +171,11 @@ func Add(path, name, tokenFile string, tools []string) error {
 
 // Remove takes the access of name away.
 func Remove(path, name string) error {
+	unlock, err := lock(path)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	list, err := readOr(path)
 	if err != nil {
 		return err
@@ -185,6 +185,20 @@ func Remove(path, name string) error {
 		return fmt.Errorf("remote: there is no client called %s", name)
 	}
 	return write(path, list)
+}
+
+// lock keeps two commands from undoing each other's work. The file itself is
+// replaced by each, so the lock is on another one, which stays.
+func lock(path string) (unlock func(), err error) {
+	f, err := os.OpenFile(path+".lock", os.O_RDWR|os.O_CREATE, 0o600) //nolint:gosec // G304: the operator chooses the file.
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX); err != nil { //nolint:gosec // G115: a file descriptor fits.
+		_ = f.Close()
+		return nil, err
+	}
+	return func() { _ = f.Close() }, nil
 }
 
 func readOr(path string) ([]Client, error) {
@@ -209,6 +223,13 @@ func write(path string, list []Client) error {
 		return err
 	}
 	_, err = f.WriteString(b.String())
+	// The server may run as another user, who reads the file by its group.
+	if i, e := os.Stat(path); e == nil {
+		if s, ok := i.Sys().(*syscall.Stat_t); ok && os.Geteuid() == 0 {
+			err = errors.Join(err, f.Chown(int(s.Uid), int(s.Gid)))
+		}
+		err = errors.Join(err, f.Chmod(i.Mode().Perm()&^0o022))
+	}
 	if err = errors.Join(err, f.Close()); err == nil {
 		err = os.Rename(f.Name(), path)
 	}

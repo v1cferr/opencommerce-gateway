@@ -8,11 +8,13 @@ let
   name = "opencommerce-remote";
   state = "/var/lib/${name}";
   clients = "${state}/clients";
-  # Changes who has access: opencommerce-remote add|remove|list
+  # Changes who has access, as root: opencommerce-remote add|remove|list. The
+  # service can read that file, and not change it.
   admin = pkgs.writeShellScriptBin name ''
-    exec ${pkgs.util-linux}/bin/runuser -u ${name} -- \
-      ${pkgs.coreutils}/bin/env OCG_REMOTE_CLIENTS_FILE=${clients} ${lib.getExe cfg.package} remote "$@"
+    OCG_REMOTE_CLIENTS_FILE=${clients} exec ${lib.getExe cfg.package} remote "$@"
   '';
+  # systemd reads % in a unit as the start of a name.
+  escape = lib.replaceStrings [ "%" ] [ "%%" ];
 in
 {
   options.services.opencommerce-gateway-remote = {
@@ -63,7 +65,7 @@ in
 
   config = lib.mkIf cfg.enable {
     assertions = [{
-      assertion = cfg.databaseUrl == null || builtins.match "[a-z]+://[^/@]*:[^/@]*@.*" cfg.databaseUrl == null;
+      assertion = cfg.databaseUrl == null || (builtins.match "[a-z]+://[^@]*:[^@]*@.*" cfg.databaseUrl == null && !lib.hasInfix "password" cfg.databaseUrl);
       message = "services.opencommerce-gateway-remote.databaseUrl has a password, which would be in the Nix store: use databasePasswordFile.";
     }];
 
@@ -73,8 +75,9 @@ in
 
     # Nobody has access until someone is added.
     systemd.tmpfiles.rules = [
-      "d ${state} 0700 ${name} ${name} -"
-      "f ${clients} 0600 ${name} ${name} -"
+      "d ${state} 0750 root ${name} -"
+      "d ${state}/discovery 0700 ${name} ${name} -"
+      "f ${clients} 0640 root ${name} -"
     ];
 
     systemd.services.opencommerce-gateway-remote = {
@@ -89,7 +92,7 @@ in
         OCG_DISCOVERY_STORES = lib.concatStringsSep "," cfg.stores;
         OCG_DISCOVERY_DIR = "${state}/discovery";
       } // lib.optionalAttrs (cfg.databaseUrl != null) {
-        OCG_DATABASE_URL = cfg.databaseUrl;
+        OCG_DATABASE_URL = escape cfg.databaseUrl;
       } // lib.optionalAttrs (cfg.databasePasswordFile != null) {
         OCG_DATABASE_PASSWORD_FILE = "%d/database-password";
       };
@@ -100,7 +103,7 @@ in
         Restart = "on-failure";
         RestartSec = 5;
         LoadCredential = lib.optional (cfg.databasePasswordFile != null) "database-password:${cfg.databasePasswordFile}";
-        ReadWritePaths = [ state ];
+        ReadWritePaths = [ "${state}/discovery" ];
         MemoryMax = "1G";
         TasksMax = 256;
         UMask = "0077";

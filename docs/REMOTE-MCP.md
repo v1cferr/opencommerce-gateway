@@ -30,7 +30,7 @@ this machine: gateway (REST, MCP, watches, alerts) is another process, and is no
 | REST, readiness and the API description   | Not needed. Only `/mcp` and `/healthz` answer                                           |
 | Anything that buys, reserves or pays      | The gateway has none                                                                    |
 
-A postal code written with its hyphen inside the words of a search is refused too, and no store is asked. A part number that looks like one, five digits, a hyphen and three digits, is refused by this as well.
+A postal code written with its hyphen inside the words of a search or of a list is refused too, and no store is asked. This is for mistakes, and not a wall: eight digits without a hyphen may be a product code, and go through. The address for `verify_offer` and the ids of offers are not looked at. A part number of five digits, a hyphen and three digits is refused by this as well.
 
 What an outside client asks for is not stored in the database.
 
@@ -52,7 +52,7 @@ bin/gateway remote                                              # http://127.0.0
 | `OCG_DATABASE_URL`, `OCG_DATABASE_PASSWORD_FILE`           | Optional. Without them there is no `get_offer` and no `price_history`                          |
 | `OCG_EGRESS_ALLOWED_DOMAINS`, `OCG_DISCOVERY_*`, log level | As in [Development](DEVELOPMENT.md#configuration)                                              |
 
-With a database, use a role that sees offers and nothing else. The gateway also opens the connection as read-only.
+With a database, use a role of its own. Of the gateway's tables it reads the one with offers, and nothing else. It still has what PostgreSQL gives to every role, such as temporary tables. The gateway also opens the connection as read-only.
 
 ```sh
 psql "$ADMIN_URL" -v ON_ERROR_STOP=1 -f deploy/postgres/remote-reader.sql
@@ -74,7 +74,7 @@ psql "$ADMIN_URL" -c '\password ocg_remote'
 }
 ```
 
-It runs as a user of its own, confined by systemd, and opens no port of the firewall. Nobody has access until you run `sudo opencommerce-remote add phone -token-file /var/lib/opencommerce-remote/phone.token`. `nix build .#checks.x86_64-linux.remote -L` tests it in a virtual machine.
+It runs as a user of its own, confined by systemd, and opens no port of the firewall. Nobody has access until you run `sudo opencommerce-remote add phone -token-file /root/phone.token`. The service reads the file of clients, and cannot change it or see the token. `nix build .#checks.x86_64-linux.remote -L` tests it in a virtual machine.
 
 ## Access
 
@@ -85,15 +85,15 @@ The token goes in `Authorization: Bearer …`, or in `X-Ocg-Client-Token` when s
 - **A new token:** remove, and add again.
 - **See who has access:** `gateway remote list`.
 
-A file with a mistake in it, or that others can write to, lets nobody in.
+A file with a mistake in it, or that others can write to, lets nobody in. In a container the file of clients has to be readable by the user that runs there: it has hashes only, so mode 644 in a folder of yours is enough. The server has to see it change, so mount its folder and not the file itself.
 
-| Limit, for each client     | Value  |
-| -------------------------- | ------ |
-| Requests in a minute       | 120    |
-| Calls of tools in a minute | 20     |
-| Calls at the same time     | 3      |
-| Size of a request          | 64 KiB |
-| Time of a call             | 30 s   |
+| Limit, for each client     | Value                           |
+| -------------------------- | ------------------------------- |
+| Requests in a minute       | 120                             |
+| Calls of tools in a minute | 20                              |
+| Calls at the same time     | 3                               |
+| Size of a request          | 64 KiB, and one request in each |
+| Time of a call             | 30 s                            |
 
 Half of what a minute allows can come at once. The limits of each store, which protect the store, hold for all clients together. They are kept by each process: the gateway and `gateway remote` do not know of each other, so a store may be asked by both.
 
@@ -105,7 +105,7 @@ One line for each call, and the answer has the same `run_id` in its `_meta`:
 {"msg":"remote call","run":"705394c17157a408","client":"phone","tool":"recommend_products","outcome":"ok","bytes":2768,"duration_ms":597}
 ```
 
-What was asked is never there, and neither are tokens. Requests without a good token are refused, and at most ten of them in a minute are written down.
+What was asked is not there, and neither are tokens. Only fields of a list are written, and of an error only its kind, because its text has addresses of pages. A call that is refused counts as a call. Requests without a good token are refused, and at most ten of them in a minute are written down.
 
 ## Before you open it
 
@@ -113,6 +113,7 @@ The server needs something in front of it that has TLS, a public name and a sign
 
 - It connects outwards, so that no port of your network is opened.
 - It asks people to sign in, and lets in only those you name. The token of the gateway says which client this is, and not which person.
+- It passes on every `Mcp-*` header, which newer versions of the protocol need.
 - It adds the token of a client to each request, and keeps it secret.
 
 Two that fit, from their documentation on 2027-01-01. **Neither was tried with this gateway yet.**
@@ -148,11 +149,11 @@ Two that fit, from their documentation on 2027-01-01. **Neither was tried with t
 
 ## Tested
 
-| What                                                                                 | How                                                                                                         |
-| ------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------- |
-| Tools, refusals, tokens, limits, log, a mistake in the file, a failure inside a tool | `internal/remote`, over HTTP with the official Go SDK. Each of 18 faults put in on purpose made a test fail |
-| The command, and that it does not listen beyond this machine                         | `cmd/gateway/remote_test.go`                                                                                |
-| The database role reads offers and cannot read watches, alerts or deliveries         | `cmd/gateway/remote_integration_test.go`, with PostgreSQL                                                   |
-| Service, other machine, other user, restart, turning it off                          | `nix/remote-test.nix`, in two virtual machines                                                              |
-| The official MCP Inspector 2.21.0, with two real stores and PostgreSQL               | By hand on 2027-01-01                                                                                       |
-| A tunnel, a portal, ChatGPT or any client from outside                               | **Not yet**                                                                                                 |
+| What                                                                                 | How                                                                                                                   |
+| ------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------- |
+| Tools, refusals, tokens, limits, log, a mistake in the file, a failure inside a tool | `internal/remote`, over HTTP with the official Go SDK. Faults put in on purpose, one at a time, each made a test fail |
+| The command, and that it does not listen beyond this machine                         | `cmd/gateway/remote_test.go`                                                                                          |
+| The database role reads offers and cannot read watches, alerts or deliveries         | `cmd/gateway/remote_integration_test.go`, with PostgreSQL                                                             |
+| Service, other machine, other user, restart, turning it off                          | `nix/remote-test.nix`, in two virtual machines                                                                        |
+| The official MCP Inspector 2.21.0, with two real stores and PostgreSQL               | By hand on 2027-01-01                                                                                                 |
+| A tunnel, a portal, ChatGPT or any client from outside                               | **Not yet**                                                                                                           |

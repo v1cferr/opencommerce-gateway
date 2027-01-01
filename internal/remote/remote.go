@@ -1,17 +1,21 @@
 package remote
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/modelcontextprotocol/go-sdk/jsonrpc"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"golang.org/x/time/rate"
 
@@ -123,6 +127,18 @@ func (s *Server) Handler() http.Handler {
 			say(w, http.StatusTooManyRequests, "too many requests")
 			return
 		}
+		// Older versions of the protocol allow many requests in one, which would
+		// count as one.
+		body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, s.limits.MaxBytes))
+		if err != nil {
+			say(w, http.StatusRequestEntityTooLarge, "the request is too long, or did not arrive whole")
+			return
+		}
+		if b := bytes.TrimLeft(body, " \t\r\n"); len(b) > 0 && b[0] == '[' {
+			say(w, http.StatusBadRequest, "one request at a time")
+			return
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
 		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), seatKey{}, x)))
 	})
 	return http.NewCrossOriginProtection().Handler(mux)
@@ -139,15 +155,48 @@ func say(w http.ResponseWriter, code int, text string) {
 	_ = json.NewEncoder(w).Encode(map[string]string{"status": text})
 }
 
-// postalCode is a CEP as people write it. It has no use here, and where
-// someone lives is not to be sent by mistake.
-var postalCode = regexp.MustCompile(`\b\d{5}-\d{3}\b`)
+// postalCode is a CEP as people write it, with any kind of hyphen. It has no
+// use here, and where someone lives is not to be sent by mistake.
+var postalCode = regexp.MustCompile(`(^|\D)\d{5}\s?[-\x{2010}-\x{2015}\x{2212}]\s?\d{3}(\D|$)`)
+
+// hasPostalCode looks in the words, as they are once the JSON is read.
+func hasPostalCode(args json.RawMessage) bool {
+	var v any
+	return json.Unmarshal(args, &v) == nil && inWords(v)
+}
+
+func inWords(v any) bool {
+	switch v := v.(type) {
+	case string:
+		return postalCode.MatchString(v)
+	case []any:
+		return slices.ContainsFunc(v, inWords)
+	case map[string]any:
+		for _, x := range v {
+			if inWords(x) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// addressed are the tools that take the address of a page or the id of an
+// offer, which has one. Those may have such digits.
+var addressed = []string{"verify_offer", "get_offer", "price_history"}
+
+// methods are what a client needs to use tools. Others of the protocol may keep
+// a connection open, and there is nothing here to tell.
+var methods = []string{"initialize", "notifications/initialized", "notifications/cancelled", "ping", "server/discover", "tools/call", "tools/list"}
 
 // guard holds the calls of a client to its limits, and writes each down: who,
 // which tool, how it ended and how long it took. What was asked is not there.
 func (s *Server) guard(c Client, x *seat) mcp.Middleware {
 	return func(next mcp.MethodHandler) mcp.MethodHandler {
 		return func(ctx context.Context, method string, req mcp.Request) (res mcp.Result, err error) {
+			if !slices.Contains(methods, method) {
+				return nil, &jsonrpc.Error{Code: jsonrpc.CodeMethodNotFound, Message: "not offered here"}
+			}
 			p, ok := req.GetParams().(*mcp.CallToolParamsRaw)
 			if method != "tools/call" || !ok {
 				return next(ctx, method, req)
@@ -171,12 +220,12 @@ func (s *Server) guard(c Client, x *seat) mcp.Middleware {
 				return failed(run, text), nil
 			}
 			switch {
+			case !x.calls.Allow(): // first, so that refusals count too
+				return refuse("rate limited", "too many calls: wait a minute")
 			case !c.May(p.Name):
 				return refuse("denied", "this client does not have that tool")
-			case p.Name != "verify_offer" && p.Name != "get_offer" && p.Name != "price_history" && postalCode.Match(p.Arguments):
+			case !slices.Contains(addressed, p.Name) && hasPostalCode(p.Arguments):
 				return refuse("postal code", "no postal code is taken here: ask again without it, and say that the delivery cost is not known")
-			case !x.calls.Allow():
-				return refuse("rate limited", "too many calls: wait a minute")
 			}
 			select {
 			case x.busy <- struct{}{}:

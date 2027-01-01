@@ -7,12 +7,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/netip"
 	"strings"
 	"sync"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/app"
 	"github.com/v1cferr/opencommerce-gateway/internal/config"
@@ -47,9 +48,11 @@ func runRemote(ctx context.Context, args []string, getenv func(string) string, o
 			return errors.New(remoteUsage)
 		}
 		var only []string
-		if *tools != "" {
-			only = strings.Split(*tools, ",")
-		}
+		f.Visit(func(x *flag.Flag) { // an empty -tools gives nothing, and is refused: it is not all of them
+			if x.Name == "tools" {
+				only = strings.Split(*tools, ",")
+			}
+		})
 		if err := remote.Add(path, args[1], *token, only); err != nil {
 			return err
 		}
@@ -75,6 +78,11 @@ func runRemote(ctx context.Context, args []string, getenv func(string) string, o
 	return errors.New(remoteUsage)
 }
 
+// openHistory is what this process has of the database.
+func openHistory(ctx context.Context, cfg config.Config) (*pgxpool.Pool, error) {
+	return postgres.OpenReadOnly(ctx, cfg.DatabaseURL.Reveal(), cfg.DatabasePassword.Reveal())
+}
+
 func serveRemote(ctx context.Context, path string, getenv func(string) string, stdout io.Writer, ready chan<- string) error {
 	// What reaches the outside is somebody else's work, such as a tunnel. One
 	// that runs in another container cannot reach loopback: that takes a setting
@@ -96,7 +104,7 @@ func serveRemote(ctx context.Context, path string, getenv func(string) string, s
 	if err != nil {
 		return err
 	}
-	logger := slog.New(slog.NewJSONHandler(stdout, &slog.HandlerOptions{Level: cfg.LogLevel}))
+	logger := remote.NewLogger(stdout, cfg.LogLevel)
 	svc, stores, err := app.NewService(cfg, logger, world)
 	if err != nil {
 		return err
@@ -106,7 +114,7 @@ func serveRemote(ctx context.Context, path string, getenv func(string) string, s
 	}
 	// Without a database there is no get_offer and no price_history.
 	if cfg.DatabaseURL != "" {
-		pool, err := postgres.OpenReadOnly(ctx, cfg.DatabaseURL.Reveal(), cfg.DatabasePassword.Reveal())
+		pool, err := openHistory(ctx, cfg)
 		if err != nil {
 			return err
 		}

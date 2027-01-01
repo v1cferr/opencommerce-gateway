@@ -76,7 +76,11 @@ func RemoteService(svc *service.Service) *service.Service {
 // NewRemote is the server for one client from outside. It has the tools that
 // allowed names and that are in RemoteTools; svc comes from RemoteService.
 func NewRemote(svc *service.Service, version string, allowed func(tool string) bool) *mcp.Server {
-	s := mcp.NewServer(&mcp.Implementation{Name: Name, Version: version}, &mcp.ServerOptions{Instructions: remoteInstructions})
+	s := mcp.NewServer(&mcp.Implementation{Name: Name, Version: version}, &mcp.ServerOptions{
+		Instructions: remoteInstructions,
+		// The tools stay as they are while it runs, and it has nothing else.
+		Capabilities: &mcp.ServerCapabilities{Tools: &mcp.ToolCapabilities{}},
+	})
 	note := func(title string, open bool) *mcp.ToolAnnotations {
 		no := false
 		return &mcp.ToolAnnotations{Title: title, ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: &no, OpenWorldHint: &open}

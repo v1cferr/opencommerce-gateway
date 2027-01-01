@@ -14,6 +14,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
+	"github.com/v1cferr/opencommerce-gateway/internal/config"
 	"github.com/v1cferr/opencommerce-gateway/internal/postgres"
 	"github.com/v1cferr/opencommerce-gateway/internal/postgres/pgtest"
 	"github.com/v1cferr/opencommerce-gateway/internal/service"
@@ -101,16 +102,17 @@ func TestRemoteReadsWithItsOwnRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reader.Close()
-	for _, q := range []string{
-		`SELECT count(*) FROM commerce.watches`, `SELECT count(*) FROM commerce.alerts`, `SELECT count(*) FROM commerce.delivery_observations`,
-		`DELETE FROM commerce.offer_observations`, `UPDATE commerce.offer_observations SET observed_at = now()`,
-	} {
-		if _, err := reader.Exec(ctx, q); err == nil || !strings.Contains(err.Error(), "permission denied") {
-			t.Errorf("%s: %v", q, err)
+	for _, table := range []string{"watches", "alerts", "delivery_observations"} {
+		if _, err := reader.Exec(ctx, `SELECT count(*) FROM commerce.`+table); err == nil || !strings.Contains(err.Error(), "permission denied") {
+			t.Errorf("%s: %v", table, err)
 		}
 	}
+	var may bool
+	if err := admin.QueryRow(ctx, `SELECT has_table_privilege('ocg_remote', 'commerce.offer_observations', 'INSERT, UPDATE, DELETE, TRUNCATE')`).Scan(&may); err != nil || may {
+		t.Errorf("it can change offers: %v %v", may, err)
+	}
 	// With another role the connection itself only reads.
-	ro, err := postgres.OpenReadOnly(ctx, dsn, "")
+	ro, err := openHistory(ctx, config.Config{DatabaseURL: config.Secret(dsn)})
 	if err != nil {
 		t.Fatal(err)
 	}
