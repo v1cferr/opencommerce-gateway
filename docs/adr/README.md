@@ -31,7 +31,7 @@ supersedes it.
 | [0022](0022-browser-for-pages-that-need-it.md) | A real browser, only for pages that need it             | Proposed |
 | [0023](0023-notification-outbox.md)            | Notifications leave through an outbox                   | Proposed |
 | [0024](0024-cart-needs-a-person.md)            | A cart needs a person                                   | Proposed |
-| [0025](0025-plan-basket-for-agents.md)         | Agents can ask for the plan of a list                   | Proposed |
+| [0025](0025-plan-basket-for-agents.md)         | Agents can ask for the plan of a list                   | Accepted |
 | [0026](0026-sql-without-a-generator.md)        | SQL is written by hand, without a generator             | Proposed |
 
 Template: Context, Decision, Alternatives considered, Consequences.
