@@ -1,0 +1,58 @@
+# yaml-language-server: $schema=../schema/v1/case.schema.json
+schema_version: commercebench/v1
+id: OCB-BR-HW-009
+version: 1
+status: ready
+domain: goods
+category: storage
+split: development
+title: An external hard disk of 4 TB for backups
+request: Preciso de um HD externo Seagate Expansion de 4 TB para backup, novo.
+assumptions:
+  - "No person asked for this one. It repeats, with another product, a mistake found in the validation case OCB-BR-HW-007."
+
+acceptance:
+  - id: same-size
+    text: One capacity written in other units is the same capacity.
+    scenarios: [the capacity in gigabytes, the capacity in the units of a computer]
+  - id: other-sizes
+    text: Other capacities are not the one asked for, in whatever unit.
+    scenarios: [other capacities in gigabytes are cheaper]
+
+queries:
+  - name: words, item price
+    query: HD Externo Seagate Expansion 4TB
+    new_only: true
+    price_basis: item
+    alternatives: 20
+
+watch:
+  query: HD Externo Seagate Expansion 4TB
+  new_only: true
+  target_price: "700.00"
+
+scenarios:
+  - name: the capacity in gigabytes
+    regression_of: OCB-BR-HW-007, 2026-12-31. A disk of "2000GB" was not found when 2TB was asked for.
+    steps:
+      - offers:
+          - {page: loja-serra.example/hd-externo-seagate-expansion-4000gb-usb-3-0, title: HD Externo Seagate Expansion 4000GB USB 3.0, price: "650.00", match: true}
+        pick: loja-serra.example/hd-externo-seagate-expansion-4000gb-usb-3-0
+        alerts: [below_target]
+
+  - name: the capacity in the units of a computer
+    steps:
+      - offers:
+          - {page: loja-serra.example/hd-externo-seagate-expansion-4096-gb, title: "HD Externo Seagate Expansion 4.096 GB, preto", price: "690.00", match: true}
+        pick: loja-serra.example/hd-externo-seagate-expansion-4096-gb
+        alerts: [below_target]
+
+  - name: other capacities in gigabytes are cheaper
+    steps:
+      - offers:
+          - {page: loja-serra.example/hd-externo-seagate-expansion-4tb, title: HD Externo Seagate Expansion 4TB, price: "699.00", match: true}
+          - {page: loja-serra.example/hd-externo-seagate-expansion-2000gb, title: HD Externo Seagate Expansion 2000GB, price: "400.00"}
+          - {page: loja-mar.example/hd-externo-seagate-expansion-400gb, title: HD Externo Seagate Expansion 400GB, price: "200.00"}
+          - {page: loja-mar.example/hd-externo-seagate-expansion-5000gb, title: HD Externo Seagate Expansion 5000GB, price: "600.00"}
+        pick: loja-serra.example/hd-externo-seagate-expansion-4tb
+        alerts: [below_target]
