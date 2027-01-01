@@ -168,6 +168,19 @@ func TestVersionsThatOnlyTheirMakerNames(t *testing.T) {
 			{title: "Smart TV 50 4K Lumina Clarea", want: accepted},
 			{title: "Smart TV Lumina 50 polegadas 4K", want: accepted},
 		}},
+		"the size of a wheel": {"bicicleta aro 29", []listing{
+			{title: "Bicicleta Aro 29 Kravo Trilha", want: accepted},
+		}},
+		"the size of a tyre": {"pneu 175/70 r13", []listing{
+			{title: "Pneu 175/70 R13 Kravo Asfalto", want: accepted},
+			{title: "Pneu 175/70 R14 Kravo Asfalto", want: other},
+		}},
+		"the socket of a lamp": {"lampada e27 9w", []listing{
+			{title: "Lâmpada Bulbo E27 Lumina 9W", want: accepted},
+		}},
+		"a card by its short name": {"gpu rx 9999", []listing{
+			{title: "GPU Kravo RX 9999 Ventania 8GB", want: accepted},
+		}},
 		"used ones": {"zentro falco v3 novo", []listing{
 			{title: "Mouse Zentro Falco V3 Usado", want: other},
 			{title: "Mouse Zentro Falco V3 Lacrado", want: accepted},

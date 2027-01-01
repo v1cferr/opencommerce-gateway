@@ -36,11 +36,17 @@ var (
 		garantia nf nota fiscal envio imediato pronta entrega frete gratis oferta promocao lancamento desbloqueado
 		dual chip sim tipo modelo marca cor tamanho geracao polegada abnt abnt2 layout portugue ingle mecanico mecanica
 		bivolt volt voltagem inox aco aluminio plastico vidro couro tecido madeira digital eletrico eletrica automatico automatica
-		full ultrahd hdr fps ips va oled qled lcd par unidade peca robo tinta tanque magenta`)
+		full ultrahd hdr fps ips va oled qled lcd par unidade peca robo tinta tanque magenta aro pneu lampada bulbo`)
 )
 
 // measure is a number with its unit, or a resolution: a size, not a model.
 var measure = regexp.MustCompile(`^\d+(?:d\d+)?(?:tb|gb|mb|kg|g|ml|l|w|v|hz|k?mhz|ghz|mah|cm|mm|m|k|p|btu|dpi|fps|rpm|mp|va)$|^\d+d\d+$`)
+
+// rim and socket are the sizes of tyres and lamps, which look like models.
+var (
+	rim    = regexp.MustCompile(`^r\d{2}$`)
+	socket = regexp.MustCompile(`^e(?:14|27|40)$`)
+)
 
 // screens are sold by their inches, often without the unit.
 var screens = wordSet(`tv televisao televisor monitor notebook laptop`)
@@ -153,6 +159,9 @@ func isModel(ts []string, i int, in []string, end int) bool {
 			return false // the name goes on
 		}
 	}
+	if rim.MatchString(t) && slices.Contains(in, "pneu") || socket.MatchString(t) && slices.Contains(in, "lampada") {
+		return false
+	}
 	if specCode.MatchString(t) && says(computers) {
 		return false // the i5 of a notebook
 	}
@@ -160,7 +169,7 @@ func isModel(ts []string, i int, in []string, end int) bool {
 	// common names. What else follows is the name that the maker of the card
 	// gives to it.
 	before := in[:end]
-	return !slices.Contains(before, "processador") && (!slices.Contains(before, "placa") || !slices.Contains(before, "video"))
+	return !slices.Contains(before, "processador") && !slices.Contains(before, "gpu") && (!slices.Contains(before, "placa") || !slices.Contains(before, "video"))
 }
 
 // isName reports whether w may be a name that a maker gave.
