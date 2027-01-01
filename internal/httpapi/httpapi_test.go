@@ -236,6 +236,26 @@ func (s stubVerifier) LookupOffer(context.Context, provider.OfferRef) (commerce.
 	return searchOffer("jsonld-verifier", "gtin:7891234567895", 100, commerce.StockInStock), s.err
 }
 
+// stubQuoter answers as the carriers do: with estimates.
+type stubQuoter struct{ err error }
+
+func (stubQuoter) Info() provider.Info { return provider.Info{ID: "melhorenvio"} }
+func (s stubQuoter) QuoteShipping(_ context.Context, r provider.ShippingRequest) ([]commerce.ShippingQuote, []commerce.Evidence, error) {
+	if s.err != nil {
+		return nil, nil, s.err
+	}
+	cost, _ := commerce.New(3510, commerce.BRL)
+	return []commerce.ShippingQuote{{
+		DestinationCEP: r.Destination, Service: "Correios PAC", Cost: commerce.Known(commerce.StatusInferred, cost, "ev"),
+		DeliveryDays: commerce.Known(commerce.StatusInferred, commerce.DayRange{Min: 6, Max: 7}, "ev"),
+	}}, []commerce.Evidence{{
+		ID: "ev", ProviderID: "melhorenvio", SourceURL: "https://sandbox.melhorenvio.com.br/api/v2/me/shipment/calculate",
+		RetrievedAt: time.Now().UTC(), Method: commerce.MethodOfficialAPI,
+	}}, nil
+}
+
+const parcel = `{"origin_cep":"01001000","destination_cep":"20040-002","width_cm":15,"height_cm":10,"length_cm":20,"weight_grams":400,"declared_value":"349.90"}`
+
 func post(h http.Handler, path, body string) (*httptest.ResponseRecorder, string) {
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest(http.MethodPost, "http://localhost"+path, strings.NewReader(body))
@@ -258,6 +278,15 @@ func TestVerifyAndQuoteEndpoints(t *testing.T) {
 	h := NewRouter(logger, fakePinger{}, svc)
 	if rec, body := post(h, "/v1/offers/verify", `{"url":"https://loja.example/p/1"}`); rec.Code != http.StatusOK || !strings.Contains(body, `"notice"`) {
 		t.Errorf("verify: %d %s", rec.Code, body)
+	}
+	svc.Quoter = stubQuoter{}
+	rec, body := post(h, "/v1/shipping/quote", parcel)
+	var quoted service.QuoteOutput
+	if err := json.Unmarshal([]byte(body), &quoted); err != nil || rec.Code != http.StatusOK {
+		t.Fatalf("quote: %d %s", rec.Code, body)
+	}
+	if len(quoted.Quotes) != 1 || quoted.Quotes[0].Cost.Status != commerce.StatusInferred || quoted.Quotes[0].DestinationCEP != "20040002" || len(quoted.Evidence) != 1 {
+		t.Errorf("quote: %s", body)
 	}
 	for body, code := range map[string]int{
 		`{"url":"https://loja.example/p/1","extra":1}`: http.StatusBadRequest, // unknown field
