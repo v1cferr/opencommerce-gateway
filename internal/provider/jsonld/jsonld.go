@@ -24,6 +24,7 @@ import (
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
 	"github.com/v1cferr/opencommerce-gateway/internal/egress"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider"
+	"github.com/v1cferr/opencommerce-gateway/internal/resolve"
 )
 
 // Version names how pages are read. Raise it when the same page may give
@@ -727,7 +728,7 @@ func pageQuery(u *url.URL) string {
 		return u.RawQuery
 	}
 	maps.DeleteFunc(q, func(k string, _ []string) bool {
-		return strings.HasPrefix(k, "utm_") || slices.Contains([]string{"gclid", "fbclid", "srsltid", "msclkid", "gad_source"}, k)
+		return resolve.OnlyTracks(k)
 	})
 	return q.Encode()
 }

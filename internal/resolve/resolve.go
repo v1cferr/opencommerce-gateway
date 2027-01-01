@@ -50,9 +50,9 @@ func CanonicalURL(raw string) string {
 	return host + strings.TrimSuffix(u.EscapedPath(), "/")
 }
 
-// identity is who sells what. Offers merge only when it is certain: the
-// same merchant domain and either the same valid GTIN, or the same page and
-// the same provider-assigned variant; Merge then keeps sellers apart. A
+// identity is who sells what, as one source states it. Offers merge only when
+// it is certain: the same merchant domain and either the same valid GTIN, or
+// the same page (see identities); Merge then keeps sellers apart. A
 // missed merge costs one duplicate row; a wrong merge would fabricate
 // corroboration.
 func identity(o commerce.Offer) string {
@@ -131,18 +131,19 @@ func staled[T any](f commerce.Field[T]) commerce.Field[T] {
 // no seller joins the only named one; with several to choose from, it stays
 // on its own. New and used units of one item stay apart in the same way.
 func Merge(offers []commerce.Offer) []commerce.Offer {
+	ids := identities(offers)
 	named := map[string]map[string]bool{}
-	for _, o := range offers {
+	for i, o := range offers {
 		if s := seller(o); s != "" {
-			k := identity(o)
+			k := ids[i]
 			if named[k] == nil {
 				named[k] = map[string]bool{}
 			}
 			named[k][s] = true
 		}
 	}
-	key := func(o commerce.Offer) string {
-		k, s := identity(o), seller(o)
+	key := func(i int) string {
+		k, s := ids[i], seller(offers[i])
 		if s == "" && len(named[k]) == 1 {
 			for only := range named[k] {
 				s = only
@@ -157,8 +158,8 @@ func Merge(offers []commerce.Offer) []commerce.Offer {
 
 	var order []string
 	groups := map[string][]commerce.Offer{}
-	for _, o := range offers {
-		k := key(o)
+	for i, o := range offers {
+		k := key(i)
 		if _, seen := groups[k]; !seen {
 			order = append(order, k)
 		}
@@ -179,14 +180,14 @@ func Merge(offers []commerce.Offer) []commerce.Offer {
 // apartByCondition is key with a part for the condition when a merchant sells
 // both new and used units of one item, each on a page of its own. A page that
 // states no condition, or more than one, then stays on its own.
-func apartByCondition(offers []commerce.Offer, key func(commerce.Offer) string) func(commerce.Offer) string {
-	page := func(o commerce.Offer) string { return key(o) + "|page:" + CanonicalURL(o.URL) }
+func apartByCondition(offers []commerce.Offer, key func(int) string) func(int) string {
+	page := func(i int) string { return key(i) + "|page:" + CanonicalURL(offers[i].URL) }
 	ofPage := map[string]commerce.Condition{} // "" when it states several
-	for _, o := range offers {
+	for i, o := range offers {
 		if o.Condition == nil {
 			continue
 		}
-		p, c := page(o), commerce.Condition("")
+		p, c := page(i), commerce.Condition("")
 		if o.Condition.Value != nil {
 			c = *o.Condition.Value
 		}
@@ -196,22 +197,22 @@ func apartByCondition(offers []commerce.Offer, key func(commerce.Offer) string) 
 		ofPage[p] = c
 	}
 	one, several := map[string]commerce.Condition{}, map[string]bool{}
-	for _, o := range offers {
-		if c := ofPage[page(o)]; c != "" {
-			k := key(o)
+	for i := range offers {
+		if c := ofPage[page(i)]; c != "" {
+			k := key(i)
 			several[k] = several[k] || one[k] != "" && one[k] != c
 			one[k] = c
 		}
 	}
-	return func(o commerce.Offer) string {
-		k := key(o)
+	return func(i int) string {
+		k := key(i)
 		if !several[k] {
 			return k
 		}
-		if c := ofPage[page(o)]; c != "" {
+		if c := ofPage[page(i)]; c != "" {
 			return k + "|condition:" + string(c)
 		}
-		return page(o)
+		return page(i)
 	}
 }
 
