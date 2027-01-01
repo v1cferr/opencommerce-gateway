@@ -20,15 +20,17 @@ seconds, and a store is asked for one page a second.
   and always there, like search. It is a `POST` because a list does not fit in
   an address, and because the CEP stays out of it.
 - **No fee, no total, and the answer says why.** `best` is absent, each market
-  has its `problems`, and a caveat repeats it. `items` is described as not being
-  the total.
+  has its `problems`, and a caveat repeats it. Markets are then listed by what
+  they have of the list and by the price of the items, which is described as not
+  being the total.
 - **A substitute needs the person.** The answer has it under `to_approve`. The
   agent asks, and calls again with `approved`. The gateway cannot know whether
   an agent really asked. What limits the damage is that nothing can be bought.
 - **A list has 25 seconds.** Three quarters are for searching. What was not, or
   not fully, searched for by then is named in `incomplete`, and the rest is
   planned. Pages of stores are kept for ten minutes, so the same list asked
-  again soon gets further. A plan that is still not ready is refused with 422,
+  again soon gets further, and a caveat says so. It does not say so when a
+  source refused: asking again would not help. A plan that is still not ready is refused with 422,
   which says to ask for less. Measurements have no such limit.
 - **The whole list is checked before any store is asked.** It has up to 14
   needs, each with up to 5 substitutes and 30 excluded words, and every text has
@@ -36,8 +38,11 @@ seconds, and a store is asked for one page a second.
   check, besides those that only a model rejects.
 - **Searches in a row are not refused for stores with a list of pages.** A
   search looks through a file that the gateway has. What costs the store
-  something are the pages, and these stay at one a second. This changes a
-  number of [ADR 0009](0009-federated-discovery.md), not its rule.
+  something are the pages, and these stay at one a second. Up to four searches
+  may want a page of a store at the same time, and one more is refused at once.
+  The rule of [ADR 0009](0009-federated-discovery.md), to refuse and not to
+  queue, so has a short queue as its exception: an ordinary search may wait for
+  a few pages of others.
 
 ## Alternatives considered
 

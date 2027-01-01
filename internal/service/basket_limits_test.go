@@ -126,17 +126,17 @@ func TestAPlanThatTakesTooLong(t *testing.T) {
 func TestTheSizeOfAListIsLimited(t *testing.T) {
 	long := strings.Repeat("á", 501)
 	for name, change := range map[string]func(*BasketNeed){
-		"name":      func(n *BasketNeed) { n.Name = long },
-		"query":     func(n *BasketNeed) { n.Query = long },
-		"no query":  func(n *BasketNeed) { n.Query = " " },
-		"packaging": func(n *BasketNeed) { n.Packaging = "lata " + long },
-		"with its packaging": func(n *BasketNeed) {
-			n.Query, n.Packaging = strings.Repeat("a", MaxQueryRunes), "lata"
-		},
+		"name":        func(n *BasketNeed) { n.Name = long },
+		"query":       func(n *BasketNeed) { n.Query = long },
+		"no query":    func(n *BasketNeed) { n.Query = " " },
+		"packaging":   func(n *BasketNeed) { n.Packaging = "lata " + long },
 		"many words":  func(n *BasketNeed) { n.Not = make([]string, maxNot+1) },
 		"a long word": func(n *BasketNeed) { n.Not = []string{long} },
 		"amount":      func(n *BasketNeed) { n.Amount = strings.Repeat("0", 501) + "1 kg" },
 		"measure":     func(n *BasketNeed) { n.Recipe = &Recipe{Count: 1, Measure: long, Each: "1 g", Source: "a table"} },
+		"each": func(n *BasketNeed) {
+			n.Recipe = &Recipe{Count: 1, Measure: "colher", Each: strings.Repeat("0", 501) + "1 g", Source: "x"}
+		},
 		"source":      func(n *BasketNeed) { n.Recipe = &Recipe{Count: 1, Measure: "colher", Each: "1 g", Source: long} },
 		"substitutes": func(n *BasketNeed) { n.Substitutes = make([]Substitute, maxSubstitutes+1) },
 		"why":         func(n *BasketNeed) { n.Substitutes = []Substitute{{Why: long, BasketWant: n.BasketWant}} },
@@ -154,6 +154,47 @@ func TestTheSizeOfAListIsLimited(t *testing.T) {
 			t.Errorf("%s: the error repeats the input: %d bytes", name, len(err.Error()))
 		}
 	}
+}
+
+func TestAListHasAtMostFourteenThings(t *testing.T) {
+	s := &Service{Searcher: searcher(func(_ context.Context, q provider.SearchQuery) federation.Result { return sells(q) })}
+	if _, err := s.PlanBasket(t.Context(), things(basket.MaxNeeds)); err != nil {
+		t.Error(err)
+	}
+	if _, err := s.PlanBasket(t.Context(), things(basket.MaxNeeds+1)); !errors.Is(err, ErrInvalidInput) {
+		t.Errorf("one more: %v", err)
+	}
+}
+
+// A long name leaves no room to search for the packaging too. It is still
+// looked for in the titles.
+func TestALongQueryWithAPackaging(t *testing.T) {
+	var asked []string
+	s := &Service{Searcher: searcher(func(_ context.Context, q provider.SearchQuery) federation.Result {
+		asked = append(asked, q.Text)
+		return sells(q)
+	})}
+	in := things(1)
+	in.Needs[0].Query, in.Needs[0].Packaging = strings.Repeat("a", MaxQueryRunes), "lata"
+	if _, err := s.PlanBasket(t.Context(), in); err != nil || len(asked) != 1 {
+		t.Errorf("%d searches, %v", len(asked), err)
+	}
+}
+
+// Asking again helps when time ran out, and not when a source refused.
+func TestWhenToAskAgain(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := &Service{Searcher: slow(6 * time.Second), BasketTime: 20 * time.Second}
+		if out, err := s.PlanBasket(t.Context(), things(5)); err != nil || !slices.Contains(out.Caveats, CaveatTime) {
+			t.Errorf("out of time: %q, %v", out.Caveats, err)
+		}
+		s.Searcher = searcher(func(context.Context, provider.SearchQuery) federation.Result {
+			return federation.Result{Partial: true, Sources: []federation.SourceReport{{ProviderID: "a", Outcome: federation.OutcomeRateLimited}}}
+		})
+		if out, err := s.PlanBasket(t.Context(), things(5)); err != nil || slices.Contains(out.Caveats, CaveatTime) || !slices.Contains(out.Caveats, CaveatIncomplete) {
+			t.Errorf("refused: %q, %v", out.Caveats, err)
+		}
+	})
 }
 
 // However many shops sell a thing, the answer has the few best plans.
@@ -174,5 +215,16 @@ func TestTheMarketsInAnAnswerAreLimited(t *testing.T) {
 	}
 	if out.Markets[0].Orders[0].Market != all[len(all)-1] || len(out.Offers) != maxBasketMarkets {
 		t.Errorf("%+v, %d offers", out.Markets[0], len(out.Offers))
+	}
+	// Without fees there is no total, and still the dearest are left out.
+	s.Terms = nil
+	out, err = s.PlanBasket(t.Context(), things(1))
+	if err != nil || len(out.Markets) != maxBasketMarkets {
+		t.Fatalf("%d markets, %v", len(out.Markets), err)
+	}
+	for i, p := range out.Markets {
+		if want := all[len(all)-1-i]; p.Orders[0].Market != want || p.Total != nil {
+			t.Errorf("%d: %s, want %s", i, p.Orders[0].Market, want)
+		}
 	}
 }

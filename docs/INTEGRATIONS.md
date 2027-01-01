@@ -149,7 +149,7 @@ If the person agrees, the agent calls again with `"approved": true` in that
 substitute. No market tells the gateway its fees yet, so real answers have no
 total. A list has up to 14 things and 25 seconds. What was not searched for by
 then is under `incomplete`, and the same list asked again within ten minutes
-gets further. The reasons are in
+gets further. It does not when a source refused: see `sources`. The reasons are in
 [ADR 0025](adr/0025-plan-basket-for-agents.md).
 
 ## REST

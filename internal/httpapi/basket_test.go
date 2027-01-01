@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -125,14 +126,18 @@ func TestPlanBasketWithATotalHonorsContract(t *testing.T) {
 	}
 }
 
-// Whatever the contract refuses, the gateway refuses too.
-func TestPlanBasketRefusesWhatTheContractRefuses(t *testing.T) {
+// The contract and the gateway both refuse these.
+func TestPlanBasketRefuses(t *testing.T) {
 	h := NewRouter(slog.New(slog.DiscardHandler), fakePinger{}, svcFor(shelf()))
 	need := func(s string) string { return `{"needs":[{"name":"leite","query":"leite","amount":"1 l"` + s + `}]}` }
+	var many []string
+	for i := range 15 {
+		many = append(many, fmt.Sprintf(`{"name":"leite %d","query":"leite","amount":"1 l"}`, i))
+	}
 	for name, list := range map[string]string{
 		"nothing":               `{"needs":[]}`,
 		"no list":               `{}`,
-		"too many things":       `{"needs":[` + strings.Repeat(`{"name":"leite","query":"leite","amount":"1 l"},`, 14) + `{"name":"x","query":"leite","amount":"1 l"}]}`,
+		"too many things":       `{"needs":[` + strings.Join(many, ",") + `]}`,
 		"too many markets":      `{"max_markets":4,` + need("")[1:],
 		"an unknown field":      need(`,"buy":true`),
 		"no amount":             `{"needs":[{"name":"leite","query":"leite"}]}`,

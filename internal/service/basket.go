@@ -20,13 +20,14 @@ const Approval = "This is a plan. Nothing was bought, reserved or put in a cart.
 
 // Caveats of a plan.
 const (
-	CaveatTerms      = "The delivery or service fee of some markets is not known, so they have no total and are not compared by price."
+	CaveatTerms      = "The delivery or service fee of some markets is not known, so they have no total. They are listed by what they have of the list, and then by the price of the items alone, which is not what is paid."
 	CaveatSubstitute = "Some plans have something that was not asked for: see substitute in the lines, and to_approve. Use them only if the person agrees."
 	CaveatPix        = "Some prices are only for who pays with Pix: see price_kind."
 	CaveatLimited    = "There were too many packs to try every combination. Others may cost less, or reach a minimum order."
 	CaveatQuantity   = "Shops say that an item is available, not how many of it there are."
-	CaveatIncomplete = "Some sources were not, or not fully, searched for a part of the list: see incomplete. That something is missing there does not mean that nobody sells it. Pages of stores are kept for some minutes, so the same list asked again soon gets further."
-	CaveatMarkets    = "More markets sell a part of the list. Only the plans that fill the most of it are shown."
+	CaveatIncomplete = "Some sources were not, or not fully, searched for a part of the list: see incomplete. That something is missing there does not mean that nobody sells it. See sources for the reasons."
+	CaveatTime       = "Time ran out before the whole list was searched for. Pages that were read are kept for some minutes, so the same list asked again soon gets further."
+	CaveatMarkets    = "More markets sell a part of the list. Only the first plans are shown: those that fill the most of it, and of these the cheapest."
 	reasonDisputed   = "a model says that the title is of another product, but its words are not"
 )
 
@@ -268,8 +269,8 @@ func (w BasketWant) check() (basket.Amount, error) {
 // the packaging is searched for too, and not only looked for in what is found.
 func (w BasketWant) queries() []string {
 	qs := []string{w.Query}
-	if w.Packaging != "" {
-		qs = append(qs, w.Query+" "+w.Packaging)
+	if q := w.Query + " " + w.Packaging; w.Packaging != "" && utf8.RuneCountInString(strings.TrimSpace(q)) <= MaxQueryRunes {
+		qs = append(qs, q)
 	}
 	return qs
 }
@@ -523,6 +524,7 @@ func (s *Service) PlanBasket(parent context.Context, in BasketInput) (BasketOutp
 			}
 		}
 	}
+	outOfTime := searching.Err() != nil
 	cep, _ := commerce.ParseCEP(in.CEP) // the searches checked it
 	fees := map[string]basket.Terms{}
 	for _, o := range slices.Concat(options, waiting) {
@@ -599,6 +601,9 @@ func (s *Service) PlanBasket(parent context.Context, in BasketInput) (BasketOutp
 	}
 	if out.Partial {
 		out.caveat(CaveatIncomplete)
+		if outOfTime {
+			out.caveat(CaveatTime)
+		}
 	}
 	return out, nil
 }

@@ -25,8 +25,9 @@ type Pinger interface {
 
 const (
 	readinessTimeout = 2 * time.Second
-	requestTimeout   = 30 * time.Second
-	maxBodyBytes     = 1 << 20 // 1 MiB; no endpoint accepts large uploads.
+	// RequestTimeout ends the work for a request.
+	RequestTimeout = 30 * time.Second
+	maxBodyBytes   = 1 << 20 // 1 MiB; no endpoint accepts large uploads.
 )
 
 // Option customizes the router.
@@ -63,7 +64,7 @@ func NewRouter(logger *slog.Logger, db Pinger, svc *service.Service, opts ...Opt
 	r.Use(middleware.RequestID)
 	r.Use(requestLogger(logger))
 	r.Use(middleware.Recoverer)
-	r.Use(middleware.Timeout(requestTimeout))
+	r.Use(middleware.Timeout(RequestTimeout))
 	r.Use(limitBody(maxBodyBytes))
 
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -259,7 +260,7 @@ func NewServer(addr string, h http.Handler, logger *slog.Logger) *http.Server {
 		Handler:           h,
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
-		WriteTimeout:      requestTimeout + 5*time.Second,
+		WriteTimeout:      RequestTimeout + 5*time.Second,
 		IdleTimeout:       60 * time.Second,
 		MaxHeaderBytes:    16 << 10,
 		ErrorLog:          slog.NewLogLogger(logger.Handler(), slog.LevelWarn),

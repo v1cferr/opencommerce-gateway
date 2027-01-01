@@ -52,7 +52,7 @@ func New(svc *service.Service, version string) *mcp.Server {
 	}, adapt(svc.RecommendProducts))
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "plan_basket",
-		Description: "Plan where to buy a whole shopping list or the ingredients of a recipe for the least money: how many packs of what, and in which market. It only plans; nothing is bought or put in a cart. 'best' has a total only when a market's fees are known, which is rare today: otherwise show 'markets' with their 'problems', and never present 'items' as the total. Substitutes are in no plan until you ask the person about 'to_approve' and call again with approved set for those they accept. 'missing' are numbers into 'needs'. Show the caveats. Long lists take up to 25 seconds; if 'incomplete' names something, the same list asked again soon gets further.",
+		Description: "Plan where to buy a whole shopping list or the ingredients of a recipe for the least money: how many packs of what, and in which market. It only plans; nothing is bought or put in a cart. 'best' has a total only when a market's fees are known, which is rare today: otherwise show 'markets' with their 'problems', and never present 'items' as the total. Substitutes are in no plan until you ask the person about 'to_approve' and call again with approved set for those they accept. 'missing' are numbers into 'needs'. Show the caveats. Long lists take up to 25 seconds; 'incomplete' names what was not fully searched for, and a caveat says when asking again helps.",
 		Annotations: ro("Plan basket"),
 	}, adapt(svc.PlanBasket))
 	if svc.Verifier != nil {

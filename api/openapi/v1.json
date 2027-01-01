@@ -338,7 +338,7 @@
       "post": {
         "operationId": "plan_basket",
         "summary": "Where to buy a whole list or recipe for the least money",
-        "description": "Read-only: it plans, and never fills a cart. Only offers with a confirmed price and stock, whose title says what they are and how much is in them, are in a plan. A market whose delivery or service fee is not known has no total, and its problems say so: no market tells its fees yet. A list may take 25 seconds. What was not searched for by then is named in incomplete; asking again soon gets further.",
+        "description": "Read-only: it plans, and never fills a cart. Only offers with a confirmed price and stock, whose title says what they are and how much is in them, are in a plan. A market whose delivery or service fee is not known has no total, and its problems say so: no market tells its fees yet. A list may take 25 seconds. What was not searched for by then is named in incomplete, and a caveat says when asking again helps.",
         "requestBody": {
           "required": true,
           "content": {
@@ -1723,7 +1723,7 @@
           "up_to": {
             "type": "integer",
             "minimum": 1,
-            "description": "The most of them, for a range such as 14 to 16"
+            "description": "The most of them, for a range such as 14 to 16. At least count"
           },
           "measure": {
             "type": "string",
@@ -1804,7 +1804,7 @@
               "$ref": "#/components/schemas/BasketPlan"
             },
             "maxItems": 10,
-            "description": "What each market alone would sell, the best first"
+            "description": "What each market alone would sell. Those with a total come first; then those with the most of the list, and of these the cheapest. Without a total that is by the items alone"
           },
           "if_approved": {
             "$ref": "#/components/schemas/BasketPlan",
