@@ -19,6 +19,7 @@ import (
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
 	"github.com/v1cferr/opencommerce-gateway/internal/monitor"
+	"github.com/v1cferr/opencommerce-gateway/internal/monitor/monitortest"
 )
 
 func monitorStore(t *testing.T) *MonitorStore {
@@ -490,4 +491,15 @@ func TestItemOfferColumnOnEitherDatabase(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+}
+
+// The soak of the memory store, shorter, against the real one.
+func TestSoak(t *testing.T) {
+	s := monitorStore(t)
+	clean := func() {
+		_, _ = s.pool.Exec(context.Background(), `DELETE FROM commerce.watches WHERE target LIKE '%' || $1 || '%'`, monitortest.Domain)
+	}
+	clean()
+	t.Cleanup(clean)
+	monitortest.Soak(t, s, 30, 14)
 }

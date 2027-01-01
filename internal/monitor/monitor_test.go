@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/rand/v2"
 	"slices"
 	"sync"
 	"testing"
@@ -212,66 +211,6 @@ func TestHostGapDefersSecondPageOnSameHost(t *testing.T) {
 	ws, _ := st.ListWatches(context.Background())
 	if !ws[1].NextRunAt.Equal(t0.Add(30*time.Second)) || ws[1].LastRunAt != nil {
 		t.Errorf("deferred watch: %+v", ws[1])
-	}
-}
-
-// Soak: many watches over simulated weeks with flaky sources. Every due
-// watch keeps running, nothing is lost, alerts never repeat.
-func TestSoak(t *testing.T) {
-	st := NewMemoryStore()
-	clock := t0
-	var calls int
-	prices := map[string]int64{}
-	rng := rand.New(rand.NewPCG(1, 2)) // fixed seed: the soak is reproducible
-	check := func(_ context.Context, w Watch) (Result, error) {
-		calls++
-		if rng.IntN(7) == 0 { // one check in seven fails
-			return Result{}, errors.New("flaky")
-		}
-		p := prices[w.Target]
-		if p == 0 {
-			p = 250000
-		}
-		if calls%5 == 0 && p > 150000 {
-			p -= 1000 // occasional price change
-		}
-		prices[w.Target] = p
-		return Result{OfferID: w.Target, Price: brl(p), Available: yes(), ObservedAt: clock}, nil
-	}
-	s := &Scheduler{Store: st, Check: check, Now: func() time.Time { return clock }, Batch: 50}
-	for i := range 200 {
-		newWatch(t, st, KindQuery, "produto "+string(rune('a'+i%26))+string(rune('a'+i/26)), t0)
-	}
-	for step := range 24 * 21 { // three weeks, hourly ticks
-		clock = t0.Add(time.Duration(step) * time.Hour)
-		for {
-			stats, err := s.Tick(context.Background())
-			if err != nil {
-				t.Fatal(err)
-			}
-			if stats.Checked+stats.Deferred == 0 {
-				break
-			}
-		}
-	}
-	ws, _ := st.ListWatches(context.Background())
-	for _, w := range ws {
-		if w.NextRunAt.Before(clock) || w.LastRunAt == nil {
-			t.Fatalf("watch %d fell behind: next %v at %v", w.ID, w.NextRunAt, clock)
-		}
-		if w.Failures > 5 {
-			t.Errorf("watch %d stuck failing: %d", w.ID, w.Failures)
-		}
-	}
-	seen := map[string]bool{}
-	for _, a := range st.Alerts() {
-		if seen[a.DedupKey] {
-			t.Fatalf("duplicate alert %s", a.DedupKey)
-		}
-		seen[a.DedupKey] = true
-	}
-	if len(st.Alerts()) == 0 || calls < 200 {
-		t.Errorf("soak did nothing: %d alerts, %d calls", len(st.Alerts()), calls)
 	}
 }
 
