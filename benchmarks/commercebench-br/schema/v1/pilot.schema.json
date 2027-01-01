@@ -1,5 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/v1cferr/opencommerce-gateway/benchmarks/commercebench-br/schema/v1/pilot.schema.json",
   "title": "CommerceBench-BR pilot, version commercebench-pilot/v1",
   "description": "Requests that are answered from pages of real stores and judged by a person. They have no right answer written down: see rules.",
   "type": "object",
