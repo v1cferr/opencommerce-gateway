@@ -22,7 +22,7 @@ flowchart TD
 
 ## Stack decisions
 
-Go + Chi, official MCP SDK, pgx/sqlc, PostgreSQL; Python/Scrapy/Playwright workers only where beneficial; SearXNG as optional metasearch. React/TypeScript later. Compose and OCI packaging; OpenTelemetry baseline. Pin supported versions at implementation time and record licenses. Temporal for durable workflows when simple persisted jobs no longer suffice; Valkey, NATS, OpenSearch, object storage, OPA, OpenBao and Kubernetes optional after measured need.
+Go + Chi, official MCP SDK, pgx with hand-written SQL ([ADR 0026](adr/0026-sql-without-a-generator.md) proposes to keep it), PostgreSQL; Python/Scrapy/Playwright workers only where beneficial; SearXNG as optional metasearch. React/TypeScript later. Compose and OCI packaging; OpenTelemetry baseline. Pin supported versions at implementation time and record licenses. Temporal for durable workflows when simple persisted jobs no longer suffice; Valkey, NATS, OpenSearch, object storage, OPA, OpenBao and Kubernetes optional after measured need.
 
 ## Canonical contracts
 
