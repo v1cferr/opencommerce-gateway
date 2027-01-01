@@ -143,7 +143,8 @@ port.
 This is tested: see `internal/httpapi/proxy_test.go` for a public name with TLS,
 `Host` kept and replaced, a prefix, a proxy that adds the token, and two
 instances. On 2027-01-01 a gateway with PostgreSQL also passed
-`mcpcontract check` behind Caddy 2.11.9 with TLS and HTTP/2. No service of a
+`mcpcontract check` behind Caddy 2.11.9 with TLS and HTTP/2, and another
+container of the same Docker network reached `http://gateway:8080/mcp`. No service of a
 tunnel, and no client other than the official Go SDK, was tried for this document.
 
 ## Settings for production
@@ -252,5 +253,14 @@ another address, even if the proxy redirects to a page to sign in.
 5. Restart the clients, or have them ask for the tools again.
 
 To go back, check out the commit from before with its `OCG_VERSION`. If a
-migration ran in between, restore the copy too: an older gateway with a newer
-database is not tested.
+migration ran in between, restore the copy too, with the gateway stopped: an
+older gateway with a newer database is not tested.
+
+```sh
+docker compose stop gateway
+docker compose exec -T postgres pg_restore -U ocg_admin --clean --if-exists -d opencommerce < backup.dump
+docker compose up -d --build --wait
+```
+
+On 2027-01-01 the copy and the restore were tried with a watch in the database,
+on one version of the gateway. Going back over a migration was not.
