@@ -157,11 +157,23 @@ jobs:
           name: sbom
           path: sbom.spdx.json
 
+  # The package has a hash of the Go modules that it uses, which no other job
+  # looks at: a new import or an update makes the package fail to build.
+  nix:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - run: nix build .#default -L --no-link
+
   # The one check that branch protection requires. New jobs only have to be
   # added to needs; a failed, cancelled or skipped job blocks the merge.
   ci-ok:
     if: always()
-    needs: [lint, workflows, test, integration, security, image]
+    needs: [lint, workflows, test, integration, security, image, nix]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
