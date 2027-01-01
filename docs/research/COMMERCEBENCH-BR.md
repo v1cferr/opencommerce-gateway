@@ -14,7 +14,7 @@ A ready case has the ways to ask for the product, invented markets with a known 
 
 **OCB-BR-HW-007** checks that the gateway did not learn the first one by heart: another product, brand and kind of name. It was written before the gateway ran on it, and found a mistake: "2000GB" was not read as "2TB". **OCB-BR-HW-009** repeats it with another product, and the gateway was fixed against that one.
 
-**OCB-BR-GROCERY-001** is a list: condensed milk, cream in a can, milk, eggs, sugar and Nescau, for a frozen dessert. The gateway plans in which market to buy all of it for the least money, with pack sizes, delivery, minimum orders and coupons. The person gave no amounts, so the case has some that were assumed, and says so. **OCB-BR-GROCERY-009** is another list, for validation, written before the gateway ran on it. Lists run in invented markets only: no real one tells us its fees yet ([ADR 0021](../adr/0021-baskets.md)).
+**OCB-BR-GROCERY-001** is a list: condensed milk, cream in a can, milk, eggs, sugar and Nescau, for a frozen dessert. The gateway plans in which market to buy all of it for the least money, with pack sizes, delivery, minimum orders and coupons. The amounts are of a real recipe. Spoons of sugar and Nescau are turned into grams with the table of household measures of IBGE, and cream in a carton waits for the person to agree. **OCB-BR-GROCERY-009** is another list, for validation, written before the gateway ran on it. Lists run in invented markets only: no real one tells us its fees yet ([ADR 0021](../adr/0021-baskets.md)).
 
 ### What each case may be used for
 

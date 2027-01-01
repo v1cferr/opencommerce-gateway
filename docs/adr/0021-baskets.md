@@ -33,8 +33,17 @@ given us access yet.
   delivery or service fee is not known has no total and is not compared.
   Unknown is never zero: a market without fees has to say so.
 - **Substitutes are declared by the person,** with what is different. They are
-  used only for what a market does not have, are marked, and a plan without
-  them comes before a cheaper one with them.
+  in no plan until the person agrees (`approved`). When the list cannot be
+  filled without them, `if_approved` has the plan that could, and
+  `to_approve` what to ask.
+- **Recipe, list and packs are three amounts.** A recipe may use 720 ml of a
+  litre that the list says to buy, and the market may sell it in packs of
+  200 ml. The answer has all three, and what is left. Without an amount to
+  buy, the most that the recipe uses is bought.
+- **A spoon has no weight of its own.** It depends on the food, so a recipe in
+  household measures says what one holds and who says so. Without that it is
+  refused. For Brazil, IBGE has
+  [a table](https://biblioteca.ibge.gov.br/visualizacao/livros/liv50000.pdf).
 - **A person approves.** Each answer says that nothing was bought, reserved or
   put in a cart. There is no code that could do it.
 - **Only the benchmark uses it.** It is not in REST or MCP: no real market
