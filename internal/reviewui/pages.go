@@ -44,8 +44,11 @@ type offer struct {
 
 // Left is how much there is still to answer.
 func (v view) Left() string {
-	if v.Done == v.Of {
+	switch v.Of - v.Done {
+	case 0:
 		return fmt.Sprintf(v.W.NothingLeft, v.Of)
+	case 1:
+		return fmt.Sprintf(v.W.LeftOne, v.Of)
 	}
 	return fmt.Sprintf(v.W.LeftOf, v.Of-v.Done, v.Of)
 }

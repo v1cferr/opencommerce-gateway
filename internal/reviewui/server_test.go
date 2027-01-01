@@ -480,6 +480,9 @@ func TestWhatIsLeft(t *testing.T) {
 	}
 	p.post("gpu", "go=stay&matches.b=no")
 	p.post("list", "go=stay&matches.c=unsure&clear=yes")
+	if body := p.get("/"); !strings.Contains(body, "Falta 1 de 6 respostas") {
+		t.Error("the list does not say that one is left")
+	}
 	p.post("none", "go=stay&clear=yes")
 	if body := p.get("/"); !strings.Contains(body, "Todas as 6 respostas foram dadas") {
 		t.Error("the list does not say that nothing is left")
@@ -491,6 +494,12 @@ func TestHowToAnswer(t *testing.T) {
 	open := `<details class="guide" open>`
 	if body := p.get("/"); !strings.Contains(body, open) || !strings.Contains(body, "esgotada") || !strings.Contains(body, "Limite de preço") {
 		t.Error("the first page does not explain how to answer")
+	}
+	// Each of these once made a literal reader refuse the right product.
+	for _, w := range []string{"parcelas ou o frete falam da resposta", "embalagem menor que o pedido serve", "peça que esteja disponível"} {
+		if !strings.Contains(strings.Join(portuguese.Guide, " "), w) {
+			t.Errorf("the guide does not say: %s", w)
+		}
 	}
 	p.post("gpu", "go=stay&matches.a=yes")
 	if body := p.get("/"); strings.Contains(body, open) || !strings.Contains(body, `<details class="guide">`) {

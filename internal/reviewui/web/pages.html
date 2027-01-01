@@ -93,7 +93,7 @@
 <p>{{.W.KeysText}}</p>
 <label><input type="checkbox" checked> {{.W.KeysOn}}</label>
 </details>
-<form id="answers" method="post" action="/q?id={{.Query.ID}}" autocomplete="off" data-saving="{{.W.Saving}}" data-saved="{{.W.Saved}}" data-failed="{{.W.SaveFailed}}" data-others="{{.Others}}" data-of="{{.Of}}" data-left="{{.W.LeftOf}}" data-none="{{.W.NothingLeft}}">
+<form id="answers" method="post" action="/q?id={{.Query.ID}}" autocomplete="off" data-saving="{{.W.Saving}}" data-saved="{{.W.Saved}}" data-failed="{{.W.SaveFailed}}" data-others="{{.Others}}" data-of="{{.Of}}" data-left="{{.W.LeftOf}}" data-one="{{.W.LeftOne}}" data-none="{{.W.NothingLeft}}">
 <input type="hidden" name="csrf" value="{{.Token}}">
 <h2>{{.W.Offers}}</h2>
 {{- range $i, $o := .Offers}}
