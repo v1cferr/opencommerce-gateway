@@ -145,8 +145,11 @@ func (s *Server) Handler() http.Handler {
 }
 
 func failed(run, text string) *mcp.CallToolResult {
-	return &mcp.CallToolResult{IsError: true, Meta: mcp.Meta{"run_id": run}, Content: []mcp.Content{&mcp.TextContent{Text: text}}}
+	return &mcp.CallToolResult{IsError: true, Meta: mcp.Meta{"run_id": run}, Content: []mcp.Content{&mcp.TextContent{Text: text}, runText(run)}}
 }
+
+// runText is the run again, as text: some clients show no _meta to the model.
+func runText(run string) mcp.Content { return &mcp.TextContent{Text: "run_id: " + run} }
 
 func say(w http.ResponseWriter, code int, text string) {
 	w.Header().Set("Content-Type", "application/json")
@@ -253,6 +256,7 @@ func (s *Server) guard(c Client, x *seat) mcp.Middleware {
 				r.Meta = mcp.Meta{}
 			}
 			r.Meta["run_id"] = run // to find the line of this call
+			r.Content = append(r.Content, runText(run))
 			return r, nil
 		}
 	}
