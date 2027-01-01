@@ -30,18 +30,18 @@ The reasons and the sources are in [Where more offers could come from](research/
 
 | #   | Item                                             | Task    | Depends on                                  | Needs the maintainer                        |
 | --- | ------------------------------------------------ | ------- | ------------------------------------------- | ------------------------------------------- |
-| 1   | `plan_basket` over MCP and REST                  | V1C-143 | -                                           | -                                           |
-| 2   | Two known limits of watches and names            | V1C-144 | The pilot, for the second                   | -                                           |
-| 3   | Outbox and ntfy                                  | V1C-144 | ADR 0023                                    | Phone, and where the server runs            |
-| 4   | Signed webhooks                                  | V1C-144 | 3                                           | -                                           |
-| 5   | GLANCE                                           | V1C-144 | Newest alerts first in `list_alerts`        | Which project it is                         |
-| 6   | A provider for groceries                         | V1C-139 | 1                                           | A token (CPF), and reading terms            |
-| 7   | More stores                                      | V1C-139 | The pilot, to know what is missing          | An Awin account                             |
-| 8   | Delivery cost without typing the CEP by hand     | V1C-140 | The permission of a store                   | Asking a store                              |
-| 9   | Browser: a report, then Playwright for one store | V1C-140 | ADR 0022, and the bar in it                 | -                                           |
-| 10  | Browser Use with the Anthropic API               | V1C-142 | 9, and the budget of V1C-141                | A personal key, and a go-ahead for each run |
-| 11  | The official MCP of iFood                        | V1C-139 | Answers in writing                          | The questions to iFood, and a CNPJ          |
-| 12  | A cart that a person approves                    | V1C-136 | ADR 0024 and 1; a real market only after 11 | Accepting ADR 0024                          |
+| 1   | `plan_basket` over MCP and REST                  | V1C-148 | -                                           | -                                           |
+| 2   | Two known limits of watches and names            | V1C-149 | The pilot, for the second                   | -                                           |
+| 3   | Outbox and ntfy                                  | V1C-150 | ADR 0023                                    | Phone, and where the server runs            |
+| 4   | Signed webhooks                                  | V1C-151 | 3                                           | -                                           |
+| 5   | GLANCE                                           | V1C-152 | Newest alerts first in `list_alerts`        | Which project it is                         |
+| 6   | A provider for groceries                         | V1C-153 | 1                                           | A token (CPF), and reading terms            |
+| 7   | More stores                                      | V1C-154 | The pilot, to know what is missing          | An Awin account                             |
+| 8   | Delivery cost without typing the CEP by hand     | V1C-155 | The permission of a store                   | Asking a store                              |
+| 9   | Browser: a report, then Playwright for one store | V1C-156 | ADR 0022, and the bar in it                 | -                                           |
+| 10  | Browser Use with the Anthropic API               | V1C-157 | 9, and the budget of V1C-141                | A personal key, and a go-ahead for each run |
+| 11  | The official MCP of iFood                        | V1C-158 | Answers in writing                          | The questions to iFood, and a CNPJ          |
+| 12  | A cart that a person approves                    | V1C-159 | ADR 0024 and 1; a real market only after 11 | Accepting ADR 0024                          |
 
 ### 1. `plan_basket` over MCP and REST
 
