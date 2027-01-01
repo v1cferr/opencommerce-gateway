@@ -21,6 +21,11 @@ access and limits are in [Agents on other machines](REMOTE-MCP.md). What this pa
 says of transport, proxies, versions, checks and upgrades holds for both. Where it
 gives an address, a token, a limit or a list of tools, it means `gateway`.
 
+`gateway remote` also takes less of the protocol: a batch of JSON-RPC is refused
+with 400, and a method that the tools do not need, such as `subscriptions/listen`,
+with 404. So it has no streams, and it does not announce `listChanged`. A call that
+it refuses counts for the limits of the client.
+
 ## At a glance
 
 | What           | Value                                                                                                 |
