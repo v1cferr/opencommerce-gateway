@@ -2,7 +2,7 @@
 
 Research question: does a regionalized multi-provider, evidence-grounded pipeline improve useful commercial search precision over generalist systems in Brazil?
 
-It is not answered yet. There are two product cases, no comparison with other systems and no human review. What exists shows that the path works from a person's words to an alert, and measures it. Why it is built like this: [ADR 0017](../adr/0017-commercebench.md) and [ADR 0018](../adr/0018-benchmark-cases.md).
+It is not answered yet. There are three product cases and two lists to buy, no comparison with other systems and no human review. What exists shows that the path works from a person's words to an alert, and measures it. Why it is built like this: [ADR 0017](../adr/0017-commercebench.md) and [ADR 0018](../adr/0018-benchmark-cases.md).
 
 ## Cases
 
@@ -12,7 +12,9 @@ A ready case has the ways to ask for the product, invented markets with a known 
 
 **OCB-BR-HW-001**, the first one: a Razer DeathAdder V3, the wired one, black, new, part number `RZ01-04640100`, delivered to São Carlos, SP, for less than R$ 300 in total. It uses a public CEP of the city, not anybody's address, and has 19 scenarios (22 days).
 
-**OCB-BR-HW-007** checks that the gateway did not learn the first one by heart: another product, brand and kind of name. It was written before the gateway ran on it, and found a mistake: "2000GB" is not read as "2TB".
+**OCB-BR-HW-007** checks that the gateway did not learn the first one by heart: another product, brand and kind of name. It was written before the gateway ran on it, and found a mistake: "2000GB" was not read as "2TB". **OCB-BR-HW-009** repeats it with another product, and the gateway was fixed against that one.
+
+**OCB-BR-GROCERY-001** is a list: condensed milk, cream in a can, milk, eggs, sugar and Nescau, for a frozen dessert. The gateway plans in which market to buy all of it for the least money, with pack sizes, delivery, minimum orders and coupons. The person gave no amounts, so the case has some that were assumed, and says so. **OCB-BR-GROCERY-009** is another list, for validation, written before the gateway ran on it. Lists run in invented markets only: no real one tells us its fees yet ([ADR 0021](../adr/0021-baskets.md)).
 
 ### What each case may be used for
 
@@ -61,7 +63,9 @@ bench run -split held_out -reason "release 0.1"
 
 # Real stores: read their terms first. Pages are kept in the folder.
 export OCG_BENCH_CEP=...   # optional: a real CEP, never written to the repository
-D=data/commercebench/OCB-BR-HW-001/$(date +%F)
+# Outside the repository: git deletes the ignored files of a worktree with it.
+DATA=${XDG_DATA_HOME:-$HOME/.local/share}/opencommerce-gateway
+D=$DATA/commercebench/OCB-BR-HW-001/$(date +%F)
 bench run -case OCB-BR-HW-001 -mode live -dir "$D" -max-requests 100 \
   -stores www.kabum.com.br,patoloco.com.br
 
@@ -90,8 +94,10 @@ Strategy D is the same gateway, with a model that says which titles are the prod
 
 ```sh
 export OCG_ANTHROPIC_API_KEY_FILE="$PWD/secrets/anthropic_api_key"  # made for this project only
-export OCG_INFERENCE_LEDGER=/full/path/to/ledger.jsonl              # one file for every worktree
-bench ledger -new "$OCG_INFERENCE_LEDGER"                           # once: a missing ledger is an error, not a new budget
+export OCG_INFERENCE_LEDGER="$DATA/inference/ledger.jsonl"          # one file for every worktree
+# Once. A missing ledger is an error, not a new budget, and its limits hold for every run.
+bench ledger -new "$OCG_INFERENCE_LEDGER" -total-limit-usd 10 -day-limit-usd 3
+bench ledger                                                        # what was spent, and out of how much
 
 bench run -strategy D -case OCB-BR-HW-007 -dir "$D" -spend-up-to-usd 2.00
 bench run -strategy D -case OCB-BR-HW-007 -dir "$D"                 # again, offline and free
@@ -99,13 +105,13 @@ bench run -case OCB-BR-HW-007 -dir "$D"
 bench compare "$D/result-deterministic.json" "$D/result-deterministic-D.json"
 ```
 
-`-model`, `-effort`, `-max-calls` and `-day-limit-usd` narrow it further. The result has the model, the tokens and the cost. A question that comes back in a run counts once, and a kept answer counts what it cost when it was new. It counts the time it took then, too. Kept answers are in `data/inference/answers`.
+`-model`, `-effort`, `-max-calls` and `-day-limit-usd` narrow it further. The result has the model, the tokens and the cost. A question that comes back in a run counts once, and a kept answer counts what it cost when it was new. It counts the time it took then, too. Kept answers are in `inference/answers`, in the same data folder.
 
 A failure of strategy D does not fail the command: it is what is being measured.
 
 ## What a live run keeps
 
-The folder is private to its owner and never goes to Git.
+The folder is private to its owner and never goes to Git. Copy it with `cp -a`: a `.gitignore` in it keeps it out of any repository, and `*` would leave that file behind.
 
 | File                       | Content                                                                              |
 | -------------------------- | ------------------------------------------------------------------------------------ |
@@ -124,6 +130,7 @@ The folder is private to its owner and never goes to Git.
 - **Automatic, with a known truth:**
   - Search: P@1, P@5, recall@5 and nDCG@5 over questions that have an answer; abstention over those that have none; entity precision, recall and F1.
   - Task: a query is done when the first offer is the right item with its price, stock and, if asked for, delivery right, or when it rightly recommends nothing. Wrong and missed recommendations are counted apart, and so are suppliers that had an offer and were named.
+  - Lists: a plan is done when it has the right packs, how many of each and the total to the cent. Each line is also judged for being the item asked for and for its price.
   - Fields: accuracy of price, stock, delivery, delivered total and instalments. Alerts: right, false, missed and repeated.
 - **Automatic, always:** sources that answered, time per query (p50, p95), time to the first useful answer, requests, cost, cost of each task done, memory and CPU. In a live run the time includes the pauses between requests.
 - **Between two results:** money saved, on the delivered price or else on the item's, and minutes of a person saved.
@@ -138,6 +145,7 @@ RVP@K, the count of the first K results with a relevant, verified offer and veri
 ## Known limits
 
 - Words alone recommend a used item when the person does not ask for a new one, and cannot tell a page whose title names one model and whose part number is of another.
+- Words tell a model from its versions only when the version is one of the common names and letters, such as "Pro", "XT" or "12400 F". A name that only one maker uses, "HyperSpeed", or the number of a later generation, "Superlight 2", passes for the model. A part number settles it.
 - A title that leaves out a word of the question, such as "mouse", is not matched.
 - Two cases and few stores allow no conclusion about quality in general.
 

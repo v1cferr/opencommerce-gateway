@@ -116,3 +116,82 @@ func TestDoesNotTakeOverAFolder(t *testing.T) {
 		t.Errorf(".gitignore = %q", b)
 	}
 }
+
+// hops redirects n times before it answers.
+type hops int
+
+func (h hops) Get(ctx context.Context, raw string, check egress.RedirectCheck) (egress.Response, error) {
+	to, _ := url.Parse(raw)
+	for range h {
+		if err := check(ctx, to); err != nil {
+			return egress.Response{}, err
+		}
+	}
+	return egress.Response{URL: to, StatusCode: 200}, nil
+}
+
+// The budget is what the stores see: a redirect is one more request.
+func TestRedirectsCount(t *testing.T) {
+	ctx := context.Background()
+	rec, err := NewRecorder(hops(2), t.TempDir(), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := rec.Get(ctx, "https://loja.example/a", nil); err != nil || rec.Requests() != 3 {
+		t.Errorf("%d requests, %v", rec.Requests(), err)
+	}
+	if _, err := rec.Get(ctx, "https://loja.example/b", nil); !errors.Is(err, ErrBudget) || rec.Requests() != 4 {
+		t.Errorf("%d requests, %v", rec.Requests(), err)
+	}
+	// One that is refused is not made.
+	rec, err = NewRecorder(hops(1), t.TempDir(), 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := errors.New("refused")
+	if _, err := rec.Get(ctx, "https://loja.example/a", func(context.Context, *url.URL) error { return refused }); !errors.Is(err, refused) || rec.Requests() != 1 {
+		t.Errorf("%d requests, %v", rec.Requests(), err)
+	}
+}
+
+// A folder that came from elsewhere may have a link to any file of its reader.
+func TestReplayStaysInItsFolder(t *testing.T) {
+	top := t.TempDir()
+	dir := filepath.Join(top, "run")
+	if err := os.MkdirAll(filepath.Join(dir, "pages"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(
+		os.WriteFile(filepath.Join(top, "secret"), []byte("secret"), 0o600),
+		os.Symlink(filepath.Join(top, "secret"), filepath.Join(dir, "pages", "ln")),
+		os.WriteFile(filepath.Join(dir, manifest), []byte(`{"url":"https://loja.example/","status":200,"file":"pages/ln"}`+"\n"), 0o600),
+	); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp, err := r.Get(context.Background(), "https://loja.example/", nil); err == nil {
+		t.Errorf("it read %q", resp.Body)
+	}
+}
+
+func TestProtect(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "run")
+	for range 2 {
+		if err := Protect(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ignore := filepath.Join(dir, ".gitignore")
+	if b, err := os.ReadFile(ignore); err != nil || string(b) != "*\n" {
+		t.Errorf("%q, %v", b, err)
+	}
+	if err := os.WriteFile(ignore, []byte("bin/\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Protect(dir); err == nil {
+		t.Error("the folder of something else was taken")
+	}
+}

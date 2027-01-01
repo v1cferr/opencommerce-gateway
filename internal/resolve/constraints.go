@@ -3,6 +3,7 @@ package resolve
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
 )
@@ -27,7 +28,7 @@ type Constraints struct {
 	InStock  bool            // must be purchasable now
 	GTIN     string          // must be exactly this item
 	MPN      string          // must have this manufacturer part number
-	NewOnly  bool            // must not be stated as used or refurbished
+	NewOnly  bool            // must not be stated as used or refurbished, not even by one source
 }
 
 // Validate rejects constraints that could never be checked.
@@ -93,8 +94,15 @@ func Check(o commerce.Offer, c Constraints) Assessment {
 			note(v, reason)
 		}
 	}
-	if c.NewOnly && o.Condition != nil && o.Condition.Value != nil && *o.Condition.Value != commerce.ConditionNew {
-		note(Reject, "not new: "+string(*o.Condition.Value))
+	if c.NewOnly && o.Condition != nil {
+		isNew := func(c commerce.Condition) bool { return c == commerce.ConditionNew }
+		switch f := *o.Condition; {
+		case f.Value != nil && !isNew(*f.Value):
+			note(Reject, "not new: "+string(*f.Value))
+		case f.Status == commerce.StatusConflicting:
+			v := assess(f, isNew)
+			note(v, "new condition "+describe(f.Status, v))
+		}
 	}
 	if a.Verdict == "" {
 		a.Verdict = Match
@@ -103,7 +111,8 @@ func Check(o commerce.Offer, c Constraints) Assessment {
 }
 
 // assessPrice checks the lower of the two prices a buyer can pay. An offer
-// that states only its Pix price is judged by it: no other is lower.
+// that states only its Pix price is judged by it: no other is lower. A list
+// price above the limit rules nothing out while the Pix price may be within.
 func assessPrice(o commerce.Offer, limit commerce.Money) (Verdict, commerce.Status) {
 	within := func(m commerce.Money) bool {
 		n, err := m.Cmp(limit)
@@ -112,6 +121,10 @@ func assessPrice(o commerce.Offer, limit commerce.Money) (Verdict, commerce.Stat
 	list, pix := assess(o.ListPrice, within), assess(o.PixPrice, within)
 	if pix == Match || o.ListPrice.Status == commerce.StatusUnknown && pix == Reject {
 		return pix, o.PixPrice.Status
+	}
+	if f := o.PixPrice; list == Reject && (f.Value != nil && within(*f.Value) ||
+		slices.ContainsFunc(f.Candidates, func(c commerce.Candidate[commerce.Money]) bool { return within(c.Value) })) {
+		return Unverified, f.Status
 	}
 	return list, o.ListPrice.Status
 }

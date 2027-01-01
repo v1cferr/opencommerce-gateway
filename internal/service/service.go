@@ -56,6 +56,9 @@ type Service struct {
 	// asked for, instead of their words. The gateway does not set it: it is an
 	// experiment of the benchmark (V1C-141).
 	Meaning resolve.Meaning
+	// Terms, when set, says what markets charge besides the items. Without it
+	// a basket has no total.
+	Terms MarketTerms
 	// Store, when set, keeps every offer returned by search and verify.
 	Store Store
 	// OnStoreError receives recording failures, which never fail a read.
@@ -170,7 +173,7 @@ func (s *Service) SearchProducts(ctx context.Context, in SearchInput) (SearchOut
 		o = sanitize(o)
 		if constrained {
 			a := resolve.Check(o, c)
-			if a.Verdict == resolve.Reject {
+			if a.Verdict == resolve.Reject || c.NewOnly && titleSaysUsed(o.Title) {
 				out.Rejected++
 				continue
 			}

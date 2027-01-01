@@ -115,3 +115,9 @@ OCG_INFERENCE_LIVE_TEST="yes, spend up to 0.01 dollars" go test -run TestLive -v
 Add `internal/postgres/migrations/NNNNN_name.sql` with `-- +goose Up` and
 `-- +goose Down` sections. The gateway embeds and applies migrations at
 startup.
+
+There is no command to go back. Make a backup before an upgrade
+(`pg_dump -Fc`). A gateway from before delivered watches (schema 3) cannot
+create watches in a newer schema: restore the backup, or run
+`goose down-to 3` with these files, before starting it. Going down stops the
+watches that the old schema cannot hold, such as those by delivered price.

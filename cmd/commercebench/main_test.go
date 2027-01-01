@@ -145,12 +145,11 @@ func TestList(t *testing.T) {
 	}
 }
 
-// Without a choice every ready case runs, and a known failure is told without
-// stopping the run.
+// Without a choice every ready case runs.
 func TestRunManyCases(t *testing.T) {
 	dir := t.TempDir()
 	out, err := command(t, "run", "-cases", casesDir, "-dir", dir)
-	if err != nil || !strings.Contains(out, "OCB-BR-HW-001") || !strings.Contains(out, "known to fail") {
+	if err != nil || !strings.Contains(out, "OCB-BR-HW-001") {
 		t.Errorf("%v\n%s", err, out)
 	}
 	for _, id := range []string{"OCB-BR-HW-001", "OCB-BR-HW-007"} {
@@ -304,7 +303,16 @@ func TestRunFailsOnANewFailure(t *testing.T) {
 	if err := errors.Join(os.Mkdir(cases, 0o700), os.WriteFile(filepath.Join(cases, "OCB-BR-HW-001.yaml"), b, 0o600)); err != nil {
 		t.Fatal(err)
 	}
-	if out, err := command(t, "run", "-cases", cases); err == nil || !strings.Contains(out, "not met") {
+	out, err := command(t, "run", "-cases", cases)
+	if err == nil || !strings.Contains(out, "not met") {
+		t.Errorf("%v\n%s", err, out)
+	}
+	// One that is known is told, and does not stop the run.
+	known := "OCB-BR-HW-001:\n  - \"279 + 15 of delivery\"\n"
+	if err := os.WriteFile(filepath.Join(cases, "..", "known-failures.yaml"), []byte(known), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := command(t, "run", "-cases", cases); err != nil || !strings.Contains(out, "known to fail: 279 + 15") {
 		t.Errorf("%v\n%s", err, out)
 	}
 }

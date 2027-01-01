@@ -174,6 +174,16 @@ func measure(answers []Answer) (m Metrics) {
 	for _, a := range answers {
 		times = append(times, a.Millis)
 		elapsed += a.Millis
+		if a.Verdict != nil {
+			m.basket(*a.Verdict)
+			m.SourcesAnswered.Right += okSources(a.Basket.Sources)
+			m.SourcesAnswered.Of += len(a.Basket.Sources)
+			if a.Basket.Best != nil && m.FirstUseful == nil {
+				at := elapsed
+				m.FirstUseful = &at
+			}
+			continue
+		}
 		if a.Output.Pick != nil && m.FirstUseful == nil {
 			at := elapsed
 			m.FirstUseful = &at

@@ -27,5 +27,6 @@ supersedes it.
 | [0018](0018-benchmark-cases.md)        | Benchmark cases are files with a versioned schema       | Accepted |
 | [0019](0019-browser-worker.md)         | A browser worker is optional, and not built yet         | Accepted |
 | [0020](0020-inference-budget.md)       | Inference is an experiment behind a budget              | Accepted |
+| [0021](0021-baskets.md)                | A list is planned exactly, and a person buys it         | Accepted |
 
 Template: Context, Decision, Alternatives considered, Consequences.

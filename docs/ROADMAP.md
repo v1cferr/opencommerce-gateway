@@ -13,7 +13,7 @@ the maintainer to allow it.
 | P0     | Provider feasibility audit and Brazilian federated discovery         | Built, live check pending |
 | P0     | Evidence-first extraction, matching and CEP verification             | Built, live check pending |
 | P0     | Read-only REST and MCP tools                                         | Built                     |
-| P0     | CommerceBench-BR pilot and reproducible evaluation                   | First case built          |
+| P0     | CommerceBench-BR pilot and reproducible evaluation                   | First cases built         |
 | P0     | Optional Anthropic runtime, mocks/replay, budget safeguards          | Built, live check pending |
 | P1     | Durable monitoring, price history and alerts                         | Built                     |
 | P1     | BYOK/BYOA and authorized subscription integrations                   | Planned                   |

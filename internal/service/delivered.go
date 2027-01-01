@@ -114,6 +114,7 @@ func (s *Service) checkPage(ctx context.Context, w monitor.Watch) (monitor.Resul
 		if r.Price = plus(p, stated); r.Price == nil && inStock(o) {
 			r.Undelivered = &monitor.Lead{OfferID: o.ID, Price: p, ObservedAt: o.ObservedAt}
 		}
+		r.LeadWithin = r.Price != nil && within(p, w.TargetPrice) && !within(*r.Price, w.TargetPrice)
 	}
 	return r, nil
 }
@@ -134,11 +135,21 @@ func (s *Service) checkQuery(ctx context.Context, w monitor.Watch) (monitor.Resu
 			break
 		}
 	}
+	if r.Undelivered == nil && out.lead != nil && w.TargetPrice != nil {
+		r.LeadHidden = within(*out.lead, w.TargetPrice)
+	}
+	if p, ok := out.priced[w.Last.ItemOffer]; ok {
+		r.LeadWithin = within(p[0], w.TargetPrice) && !within(p[1], w.TargetPrice)
+	}
 	if out.Pick == nil {
 		if r.Undelivered == nil && (len(out.Sources) == 0 || allFailed(out.Sources)) {
 			return monitor.Result{}, sourcesError(out.Sources)
 		}
-		return r, nil // nothing confirmed: the state is kept
+		if out.Unavailable > 0 && len(out.ToCheck) == 0 && !out.Partial {
+			sold := false // by every shop that has it
+			r.Available = &sold
+		}
+		return r, nil // without a price, the last one is kept
 	}
 	p, available := out.Pick.Price, true
 	if out.Pick.Total != nil {
@@ -146,6 +157,15 @@ func (s *Service) checkQuery(ctx context.Context, w monitor.Watch) (monitor.Resu
 	}
 	r.OfferID, r.Price, r.Available, r.ObservedAt = out.Pick.Offer.ID, &p, &available, out.Pick.Offer.ObservedAt
 	return r, nil
+}
+
+// within reports whether a price meets a target.
+func within(p commerce.Money, target *commerce.Money) bool {
+	if target == nil {
+		return false
+	}
+	c, err := p.Cmp(*target)
+	return err == nil && c <= 0
 }
 
 // verify re-reads one page, with delivery to cep when it is set.

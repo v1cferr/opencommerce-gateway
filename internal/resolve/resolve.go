@@ -129,7 +129,7 @@ func staled[T any](f commerce.Field[T]) commerce.Field[T] {
 // On a marketplace one domain carries several sellers, each with its own
 // price. Offers of different named sellers never merge. An offer that names
 // no seller joins the only named one; with several to choose from, it stays
-// on its own.
+// on its own. New and used units of one item stay apart in the same way.
 func Merge(offers []commerce.Offer) []commerce.Offer {
 	named := map[string]map[string]bool{}
 	for _, o := range offers {
@@ -153,6 +153,7 @@ func Merge(offers []commerce.Offer) []commerce.Offer {
 		}
 		return k + "|seller:" + s
 	}
+	key = apartByCondition(offers, key)
 
 	var order []string
 	groups := map[string][]commerce.Offer{}
@@ -173,6 +174,45 @@ func Merge(offers []commerce.Offer) []commerce.Offer {
 		out = append(out, mergeGroup(k, g))
 	}
 	return out
+}
+
+// apartByCondition is key with a part for the condition when a merchant sells
+// both new and used units of one item, each on a page of its own. A page that
+// states no condition, or more than one, then stays on its own.
+func apartByCondition(offers []commerce.Offer, key func(commerce.Offer) string) func(commerce.Offer) string {
+	page := func(o commerce.Offer) string { return key(o) + "|page:" + CanonicalURL(o.URL) }
+	ofPage := map[string]commerce.Condition{} // "" when it states several
+	for _, o := range offers {
+		if o.Condition == nil {
+			continue
+		}
+		p, c := page(o), commerce.Condition("")
+		if o.Condition.Value != nil {
+			c = *o.Condition.Value
+		}
+		if was, ok := ofPage[p]; ok && was != c {
+			c = ""
+		}
+		ofPage[p] = c
+	}
+	one, several := map[string]commerce.Condition{}, map[string]bool{}
+	for _, o := range offers {
+		if c := ofPage[page(o)]; c != "" {
+			k := key(o)
+			several[k] = several[k] || one[k] != "" && one[k] != c
+			one[k] = c
+		}
+	}
+	return func(o commerce.Offer) string {
+		k := key(o)
+		if !several[k] {
+			return k
+		}
+		if c := ofPage[page(o)]; c != "" {
+			return k + "|condition:" + string(c)
+		}
+		return page(o)
+	}
 }
 
 func mergeGroup(key string, members []commerce.Offer) commerce.Offer {

@@ -1,5 +1,4 @@
 # Scenarios that the gateway fails today, by case. The tests fail when a
 # scenario that is not here fails, and when one that is here passes: then take
 # it out. Development cases must not be here for long.
-OCB-BR-HW-007:
-  - the capacity in gigabytes # "2000GB" is not read as "2TB"
+{}
