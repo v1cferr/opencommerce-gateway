@@ -65,6 +65,10 @@ The API can read these switches and cannot turn them on. In the Project:
 
 Auto-add does not bring issues that already existed.
 
+A workflow points to an option of Status, not to its name. Replacing the
+options turns off the workflows that used them, with a red mark in the
+list: choose the status again in each one and save.
+
 ## Jira
 
 - The **GitHub for Atlassian** app is installed. It reads branches, commits
@@ -81,8 +85,7 @@ On 2027-01-01:
 - [x] Jira shows the pull requests of this repository.
 - [x] The Project is public, with its fields, its eight views and the open
       issues.
-- [ ] The built-in workflows, by hand. Only *Auto-add sub-issues to project*
-      is on, which is GitHub's default. Until then, whoever opens or closes an
-      issue as a maintainer also adds or moves its item.
+- [x] The built-in workflows, as in the table above. *Auto-add sub-issues to
+      project* is also on, which is GitHub's default.
 
 Whoever changes one of these edits this list.
