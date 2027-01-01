@@ -56,6 +56,9 @@ for a way around a login wall or a 403, and its check of allowed sites accepts
      addresses blocked.
   3. robots.txt and the store's policy are checked before the job and again in
      the proxy.
+     Note of 2026-12-31: an ordinary HTTPS proxy sees hosts and not paths, so
+     it cannot do this. [ADR 0022](0022-browser-for-pages-that-need-it.md)
+     proposes one that can.
   4. No key inside. Calls to a model go through the gateway, which reserves
      budget first and refuses when it is spent (V1C-141).
   5. A limit of jobs at a time, of steps, and a hard stop by the clock.

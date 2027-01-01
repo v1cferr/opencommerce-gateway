@@ -5,28 +5,31 @@ reason survives after the people who made it move on. Records are
 immutable once accepted: to change a decision, add a record that
 supersedes it.
 
-| ADR                                    | Decision                                                | Status   |
-| -------------------------------------- | ------------------------------------------------------- | -------- |
-| [0001](0001-modular-monolith.md)       | Go modular monolith with hexagonal boundaries           | Accepted |
-| [0002](0002-http-and-logging.md)       | Chi router and standard-library structured logging      | Accepted |
-| [0003](0003-postgresql-access.md)      | PostgreSQL 17 with pgx, embedded goose migrations, sqlc | Accepted |
-| [0004](0004-local-runtime.md)          | Compose testbed, loopback by default, Nix dev shell     | Accepted |
-| [0005](0005-license.md)                | PolyForm Shield 1.0.0 with a CLA                        | Accepted |
-| [0006](0006-supply-chain.md)           | Pinning, vulnerability and secret scanning, SBOM        | Accepted |
-| [0007](0007-deferred-components.md)    | Components deferred until a measured need               | Accepted |
-| [0008](0008-commerce-contracts.md)     | Commerce contracts, money and field-level provenance    | Accepted |
-| [0009](0009-federated-discovery.md)    | Federated discovery and provider access rules           | Accepted |
-| [0010](0010-entity-resolution.md)      | Entity resolution and evidence merging                  | Accepted |
-| [0011](0011-mcp-and-rest-surface.md)   | MCP and REST surface                                    | Accepted |
-| [0012](0012-recommendation-ranking.md) | Recommendation ranking                                  | Accepted |
-| [0013](0013-price-monitoring.md)       | Price monitoring                                        | Accepted |
-| [0014](0014-merge-gate.md)             | One required check and an image smoke test              | Accepted |
-| [0015](0015-sitemap-discovery.md)      | Product discovery through store sitemaps                | Accepted |
-| [0016](0016-delivered-price.md)        | Prices delivered to a CEP                               | Accepted |
-| [0017](0017-commercebench.md)          | CommerceBench-BR runs the gateway itself                | Accepted |
-| [0018](0018-benchmark-cases.md)        | Benchmark cases are files with a versioned schema       | Accepted |
-| [0019](0019-browser-worker.md)         | A browser worker is optional, and not built yet         | Accepted |
-| [0020](0020-inference-budget.md)       | Inference is an experiment behind a budget              | Accepted |
-| [0021](0021-baskets.md)                | A list is planned exactly, and a person buys it         | Accepted |
+| ADR                                            | Decision                                                | Status   |
+| ---------------------------------------------- | ------------------------------------------------------- | -------- |
+| [0001](0001-modular-monolith.md)               | Go modular monolith with hexagonal boundaries           | Accepted |
+| [0002](0002-http-and-logging.md)               | Chi router and standard-library structured logging      | Accepted |
+| [0003](0003-postgresql-access.md)              | PostgreSQL 17 with pgx, embedded goose migrations, sqlc | Accepted |
+| [0004](0004-local-runtime.md)                  | Compose testbed, loopback by default, Nix dev shell     | Accepted |
+| [0005](0005-license.md)                        | PolyForm Shield 1.0.0 with a CLA                        | Accepted |
+| [0006](0006-supply-chain.md)                   | Pinning, vulnerability and secret scanning, SBOM        | Accepted |
+| [0007](0007-deferred-components.md)            | Components deferred until a measured need               | Accepted |
+| [0008](0008-commerce-contracts.md)             | Commerce contracts, money and field-level provenance    | Accepted |
+| [0009](0009-federated-discovery.md)            | Federated discovery and provider access rules           | Accepted |
+| [0010](0010-entity-resolution.md)              | Entity resolution and evidence merging                  | Accepted |
+| [0011](0011-mcp-and-rest-surface.md)           | MCP and REST surface                                    | Accepted |
+| [0012](0012-recommendation-ranking.md)         | Recommendation ranking                                  | Accepted |
+| [0013](0013-price-monitoring.md)               | Price monitoring                                        | Accepted |
+| [0014](0014-merge-gate.md)                     | One required check and an image smoke test              | Accepted |
+| [0015](0015-sitemap-discovery.md)              | Product discovery through store sitemaps                | Accepted |
+| [0016](0016-delivered-price.md)                | Prices delivered to a CEP                               | Accepted |
+| [0017](0017-commercebench.md)                  | CommerceBench-BR runs the gateway itself                | Accepted |
+| [0018](0018-benchmark-cases.md)                | Benchmark cases are files with a versioned schema       | Accepted |
+| [0019](0019-browser-worker.md)                 | A browser worker is optional, and not built yet         | Accepted |
+| [0020](0020-inference-budget.md)               | Inference is an experiment behind a budget              | Accepted |
+| [0021](0021-baskets.md)                        | A list is planned exactly, and a person buys it         | Accepted |
+| [0022](0022-browser-for-pages-that-need-it.md) | A real browser, only for pages that need it             | Proposed |
+| [0023](0023-notification-outbox.md)            | Notifications leave through an outbox                   | Proposed |
+| [0024](0024-cart-needs-a-person.md)            | A cart needs a person                                   | Proposed |
 
 Template: Context, Decision, Alternatives considered, Consequences.
