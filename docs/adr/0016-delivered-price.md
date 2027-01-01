@@ -52,6 +52,15 @@ the page: it appears after the CEP is typed in a form.
   Watches show it as `13560-***`. The answer to a search repeats it in
   `destination_cep` to the client that has just sent it, and it is removed
   before offers are recorded. Benchmark results keep it masked.
+- **The history of deliveries knows the area, not the CEP.** What a shop
+  states goes to a table of its own with the destination as `13560-***`, and
+  the database refuses a whole one. `price_history` lists each destination
+  apart. A hash was not used: there are few enough CEPs to try them all. Two
+  CEPs of one area share a history, which is right only while the costs that
+  count are valid in all of Brazil. A source that states them by CEP needs
+  another answer first.
+- **A cost that is not stated is unknown, never zero.** It is kept only after
+  the shop has stated one to that destination, as the moment when it stopped.
 
 ## Alternatives considered
 

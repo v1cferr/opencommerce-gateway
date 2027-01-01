@@ -184,7 +184,7 @@ func (s *Service) SearchProducts(ctx context.Context, in SearchInput) (SearchOut
 		}
 		out.Offers = append(out.Offers, o)
 	}
-	s.record(ctx, out.Offers)
+	s.record(ctx, out.Offers, q.CEP)
 	return out, nil
 }
 

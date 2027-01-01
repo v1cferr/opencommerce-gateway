@@ -2,11 +2,15 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/v1cferr/opencommerce-gateway/api"
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
 	"github.com/v1cferr/opencommerce-gateway/internal/federation"
 	"github.com/v1cferr/opencommerce-gateway/internal/monitor"
@@ -242,6 +246,98 @@ func TestPriceHistoryLabelsOldPointsStale(t *testing.T) {
 	}
 	if _, err := s.PriceHistory(context.Background(), PriceHistoryInput{ID: recent.ID, Limit: MaxHistory + 1}); !errors.Is(err, ErrInvalidInput) {
 		t.Errorf("limit: %v", err)
+	}
+}
+
+// deliveryStore keeps every delivery it is given, newest first.
+type deliveryStore struct {
+	historyStore
+	kept *[]PastDelivery
+}
+
+func (d deliveryStore) RecordDeliveries(_ context.Context, ds []Delivery) error {
+	for _, x := range ds {
+		*d.kept = slices.Insert(*d.kept, 0, PastDelivery{Delivery: x, Since: x.ObservedAt})
+	}
+	return nil
+}
+
+func (d deliveryStore) DeliveryHistory(_ context.Context, id string, limit int) ([]PastDelivery, error) {
+	out := slices.DeleteFunc(slices.Clone(*d.kept), func(x PastDelivery) bool { return x.OfferID != id })
+	return out[:min(limit, len(out))], nil
+}
+
+// The history of a delivery is that of one destination. What the shop does not
+// state is unknown, and no CEP is in it.
+func TestPriceHistoryHasTheDeliveryOfEachDestination(t *testing.T) {
+	const here, there = "13560000", "01001000"
+	s, f := svc()
+	kept := []PastDelivery{}
+	item := mouse("a.example", "Mouse Exemplo Viper M3", 27000)
+	s.Store = deliveryStore{historyStore{&memStore{}, []PastOffer{{item, now}}}, &kept}
+	clock := now.Add(-72 * time.Hour)
+	s.Now = func() time.Time { return clock }
+	for _, step := range []struct {
+		cep   string
+		offer commerce.Offer
+	}{
+		{here, ship(ship(item, here, 2500, commerce.StatusVerified), here, 1500, commerce.StatusVerified)}, // the cheapest counts
+		{there, ship(item, there, 0, commerce.StatusVerified)},
+		{"", item}, // for nobody: says nothing of any delivery
+		{here, ship(item, here, 900, commerce.StatusInferred)},
+		{here, ship(item, there, 700, commerce.StatusVerified)}, // the answer for another place
+		{there, ship(item, there, 1200, commerce.StatusStale)},
+	} {
+		clock = clock.Add(12 * time.Hour)
+		step.offer.ObservedAt, step.offer.Evidence[0].RetrievedAt = clock, clock
+		f.res.Offers = []commerce.Offer{step.offer}
+		if _, err := s.SearchProducts(context.Background(), SearchInput{Query: "exemplo viper m3", CEP: step.cep}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := s.PriceHistory(context.Background(), PriceHistoryInput{ID: item.ID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, d := range out.Deliveries {
+		for _, p := range d.Points {
+			line := d.Destination + " " + string(p.Status)
+			if p.Cost != nil {
+				line += " " + p.Cost.String()
+			}
+			got = append(got, line)
+		}
+	}
+	want := []string{"13560-*** unknown", "13560-*** unknown", "13560-*** stale " + brl(1500).String(), "01001-*** stale " + brl(0).String()}
+	if !slices.Equal(got, want) {
+		t.Errorf("deliveries = %q, want %q", got, want)
+	}
+	b, err := json.Marshal(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cep := range []string{here, there, "13560-000", "01001-000"} {
+		if strings.Contains(string(b), cep) {
+			t.Errorf("the history has the CEP %s: %s", cep, b)
+		}
+	}
+	contract, err := api.CompileOpenAPIV1("PriceHistoryOutput")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc any
+	if err := json.Unmarshal(b, &doc); err != nil {
+		t.Fatal(err)
+	}
+	if err := contract.Validate(doc); err != nil {
+		t.Errorf("against the contract: %v", err)
+	}
+	// A cost next to "unknown" would be read as one.
+	point := doc.(map[string]any)["deliveries"].([]any)[0].(map[string]any)["points"].([]any)[0].(map[string]any)
+	point["cost"] = map[string]any{"amount_minor": 0, "currency": "BRL"}
+	if contract.Validate(doc) == nil {
+		t.Error("the contract accepts a cost that is unknown")
 	}
 }
 

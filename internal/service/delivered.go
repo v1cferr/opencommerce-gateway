@@ -185,6 +185,6 @@ func (s *Service) verify(ctx context.Context, rawURL string, cep commerce.CEP) (
 		return commerce.Offer{}, err
 	}
 	o = sanitize(resolve.Freshen(o, s.now(), s.ttl()))
-	s.record(ctx, []commerce.Offer{o})
+	s.record(ctx, []commerce.Offer{o}, cep)
 	return o, nil
 }

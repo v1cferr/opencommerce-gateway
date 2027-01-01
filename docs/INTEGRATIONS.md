@@ -56,6 +56,9 @@ the source; fields past their freshness window come back `stale`.
   everything under `to_approve`, and set `approved` only for what the person
   accepted. Say what is `missing`, and what is `incomplete`: nobody may have
   looked for it yet.
+- In `price_history`, `deliveries` has the delivery cost that the shop stated,
+  for each destination. Never use the cost to one destination for another. One
+  that is not there, or is `unknown`, is not free.
 - `target_price` is inclusive. For "less than R$ 300" give `299.99`.
 - `below_target` in a delivered watch means that the total is confirmed.
   `item_below_target` means that only the item is within the target.
