@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
 	"github.com/v1cferr/opencommerce-gateway/internal/federation"
+	"github.com/v1cferr/opencommerce-gateway/internal/provider/sitemap"
 )
 
 // market is a synthetic search result shaped like a refurbished-laptop
@@ -264,6 +266,15 @@ func TestTitleRelevance(t *testing.T) {
 		{"memoria 8gb ddr4 2666mhz", "Memória Aurora 8GB DDR4 2666", relevanceMatch},
 		{"memoria 8gb ddr5 5600 mhz", "Memória Aurora 8GB DDR5 5600MT/s", relevanceMatch},
 		{"memoria 8gb ddr4 2666", "Memória Aurora 8GB DDR4 3000MHz", relevanceOther},
+		{"memoria 8gb ddr5 5600mt/s", "Memória Aurora 8GB DDR5 5600MHz", relevanceMatch},
+		{"memoria ddr4 8gb 2666", "Memória Aurora 8GB 2666MHz DDR4", relevanceMatch},
+		{"memoria ddr4 8gb 2666", "Memória Aurora DDR4 8GB 2666", relevanceMatch},
+		// The speed of a memory is not the name of a processor.
+		{"processador ryzen 5 5600", "Processador AMD Ryzen 5 7600 com memória DDR5 5600MHz", relevanceOther},
+		{"processador ryzen 5 5600", "Processador AMD Ryzen 5 7600 DDR5 5600", relevanceOther},
+		{"processador ryzen 5 5600", "Processador AMD Ryzen 5 5600 DDR4 3200MHz", relevanceMatch},
+		{"pc gamer ryzen 5 5600 16gb ddr4 3200", "PC Gamer Ryzen 5 5600 16GB DDR4 3200MHz", relevanceMatch},
+		{"pc gamer ryzen 5 5600 16gb ram", "PC Gamer Ryzen 5 7600 16GB RAM 5600MHz", relevanceOther},
 		{"ssd 1tb", "1000GB 3500MB SSD Kingston", relevanceMatch},
 		{"pen drive 2gb", "Pen Drive Aurora (64GB 2000MB)", relevanceOther},
 		{"notebook 8gb", "Notebook Aurora 8192MB RAM 256GB SSD", relevanceMatch},
@@ -386,5 +397,18 @@ func TestRecommendCleansTitles(t *testing.T) {
 	out, _ := s.RecommendProducts(context.Background(), RecommendInput{Query: "thinkpad t480"})
 	if got := *out.Pick.Offer.Title.Value; got != "ThinkPad T480" {
 		t.Errorf("title = %q", got)
+	}
+}
+
+// An address is asked only for words that it cannot leave out.
+func TestAddressTermsOfASpeed(t *testing.T) {
+	const query, address = "memoria ddr4 8gb 2666mhz", "memoria aurora 8gb ddr4 2666"
+	if AddressFit(query, address) != sitemap.Fits {
+		t.Fatal("the address does not fit")
+	}
+	for _, w := range AddressTerms(query) {
+		if !strings.Contains(address, w) {
+			t.Errorf("%q is not in an address that fits", w)
+		}
 	}
 }
