@@ -383,3 +383,18 @@ func TestASubstituteWaitsForThePerson(t *testing.T) {
 		t.Errorf("%+v, %+v, %v", out.Best, out.IfApproved, err)
 	}
 }
+
+// Real agents write 12.5 g for a spoon of sugar, which was refused.
+func TestASpoonMayHoldAFractionOfAGram(t *testing.T) {
+	s, _ := svc()
+	out, err := s.PlanBasket(context.Background(), BasketInput{Needs: []BasketNeed{
+		{Name: "sugar", BasketWant: BasketWant{Query: "açúcar"}, Recipe: &Recipe{Count: 15, UpTo: 16, Measure: "colher de sopa", Each: "12.5 g", Source: "a table"}},
+	}})
+	if err != nil || len(out.Amounts) != 1 {
+		t.Fatalf("%+v, %v", out.Amounts, err)
+	}
+	a := out.Amounts[0]
+	if a.UsesFrom.String() != "188 g" || a.UsesTo.String() != "200 g" || a.ToBuy.String() != "200 g" || a.Reference != "12.5 g each: a table" {
+		t.Errorf("%+v", a)
+	}
+}

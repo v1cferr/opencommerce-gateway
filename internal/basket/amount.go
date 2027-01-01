@@ -158,8 +158,46 @@ func ParseAmount(s string) (Amount, error) {
 	return Amount{}, fmt.Errorf("basket: %q is not an amount such as 395 g, 1.5 l or 3 un", s)
 }
 
-// measure turns a number and its unit into grams or millilitres.
+// each is one measured amount, which may hold a fraction of a gram.
+var each = regexp.MustCompile(`^` + number + ` ?` + measures + `$`)
+
+// ParseEach reads what one of something holds, such as 12.5 g, and says what n
+// of them hold, rounded up to a whole gram or millilitre.
+func ParseEach(s string, n int64) (Amount, error) {
+	s = strings.ToLower(strings.TrimSpace(s))
+	var (
+		one *big.Rat
+		u   Unit
+	)
+	if m := each.FindStringSubmatch(s); m != nil {
+		one, u = quantity(m[1], m[2])
+	} else {
+		a, err := ParseAmount(s)
+		if err != nil {
+			return Amount{}, err
+		}
+		one, u = new(big.Rat).SetInt64(a.N), a.Unit
+	}
+	all := one.Mul(one, new(big.Rat).SetInt64(n))
+	if all.Sign() <= 0 || all.Cmp(big.NewRat(maxAmount, 1)) > 0 {
+		return Amount{}, fmt.Errorf("basket: %d x %q is nothing, or more than a list can have of one thing", n, s)
+	}
+	up := new(big.Int).Add(all.Num(), new(big.Int).Sub(all.Denom(), big.NewInt(1)))
+	return Amount{up.Quo(up, all.Denom()).Int64(), u}, nil
+}
+
+// measure turns a number and its unit into whole grams or millilitres.
 func measure(n, unit string) (Amount, bool) {
+	v, u := quantity(n, unit)
+	if !v.IsInt() || !v.Num().IsInt64() || v.Num().Int64() < 1 || v.Num().Int64() > maxAmount {
+		return Amount{}, false
+	}
+	return Amount{v.Num().Int64(), u}, true
+}
+
+// quantity is a number that the expressions above found, in grams or
+// millilitres. Nothing is 0 in them that is not written as 0.
+func quantity(n, unit string) (*big.Rat, Unit) {
 	factor, u := int64(1), Gram
 	switch unit[0] {
 	case 'k', 'q':
@@ -175,11 +213,7 @@ func measure(n, unit string) (Amount, bool) {
 	}
 	v, ok := new(big.Rat).SetString(n)
 	if !ok {
-		return Amount{}, false
+		return new(big.Rat), u
 	}
-	v.Mul(v, big.NewRat(factor, 1))
-	if !v.IsInt() || !v.Num().IsInt64() || v.Num().Int64() < 1 || v.Num().Int64() > maxAmount {
-		return Amount{}, false
-	}
-	return Amount{v.Num().Int64(), u}, true
+	return v.Mul(v, big.NewRat(factor, 1)), u
 }

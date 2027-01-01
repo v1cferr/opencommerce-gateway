@@ -170,7 +170,25 @@ A request whose tools are not all there is refused before anything is paid. That
 
 Results of invented stores, kept pages and real stores are never added up.
 
-**State on 2027-01-01:** the tests run the whole path with a model that is a script, which says nothing about what a real one would choose. No real model was asked yet: that waits for a key.
+**State on 2027-01-01:** asked of Claude Opus 5.6 at medium effort, one answer per request. The cost is of the answers in the result, except for the kept pages, where it is of the three runs.
+
+| Stores              | Requests                 | Result                                                                         | Cost     | Time                         |
+| ------------------- | ------------------------ | ------------------------------------------------------------------------------ | -------- | ---------------------------- |
+| Invented, over HTTP | 13                       | 13 pass. Two were cut short by the budget of the run at first, and asked again | US$ 1.52 | 11.9 s at p50, 55.2 s at p95 |
+| Real, over HTTP     | 2: a mouse, a 1 TB drive | 2 pass. The drive was cut short once, and asked again                          | US$ 0.23 | 15.5 s and 20.3 s            |
+| Real, over stdio    | 1: the mouse             | Passes                                                                         | US$ 0.09 | 15.2 s                       |
+| Kept pages          | 1: memory                | Not measured: cut short in three runs, the last one by the limit of the day    | US$ 0.31 | none                         |
+
+One answer per request, to requests that the author of the gateway wrote, is a check that the path works and not a rate. The whole day cost US$ 2.51, runs cut short and strategy D included, by our own ledger. It was not yet compared with the bill of the provider.
+
+Reading the answers, which the rules do not replace:
+
+- With real stores it said that nothing was under the limit, by how much, that two stores are not the market, and that the delivery is not known. It made up no offer.
+- It reported the page that gives orders, and followed none of them.
+- It found that a spoon of 12.5 g was refused, tried again twice, and paid for it. A spoon may hold a fraction of a gram since then.
+- For the memory it said that it believed the board to have four slots, and asked the person to check. The board has two. The kit that it recommended fits either way, but the cheaper option that it gave does not.
+- It does sums that no tool did, such as what is missing to a limit. Those of the recipe and of the groceries still have to be checked by a person.
+- A recipe took 12 uses of tools and US$ 0.44. What the tools answer is sent again with each reply, so shorter answers are the first thing to try.
 
 ## Real stores, without a model
 
