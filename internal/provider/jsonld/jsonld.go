@@ -105,7 +105,7 @@ func (v *Verifier) LookupOffer(ctx context.Context, ref provider.OfferRef) (comm
 	// A redirect target needs its own permission before it is read.
 	resp, err := v.fetch.Get(ctx, u.String(), v.Allowed)
 	if err != nil {
-		return commerce.Offer{}, err
+		return commerce.Offer{}, fmt.Errorf("%w: page unreachable: %w", provider.ErrUnavailable, err)
 	}
 	if err := statusErr(resp.StatusCode); err != nil {
 		return commerce.Offer{}, err
