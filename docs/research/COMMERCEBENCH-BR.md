@@ -162,9 +162,11 @@ bench agent -task AD-07 -out "$DATA/commercebench/agent" -spend-up-to-usd 0.50 \
 bench agent -tools -command "bin/gateway mcp"                                       # over stdio
 ```
 
-The key and the ledger are those of strategy D. Before each reply the most that it could cost is reserved, and the run ends when that does not fit: with Opus and the tools of this gateway about US$ 0.24 for the first one, though it costs far less. What was said is kept in the private folder only, because it has text of stores.
+The key and the ledger are those of strategy D. Before each reply the most that it could cost is reserved, and the run ends when that does not fit: with Opus and the tools of this gateway about US$ 0.24 for the first one, though it costs far less. It also ends when a reply does not come. Such a request is "not measured", and counts neither for the model nor against it. What was said is kept in the private folder only, because it has text of stores.
 
-What is checked needs no other model: which tools were used and with which limits, tools that must not be used, what has to be and must not be in the answer, links that no tool gave, and, for a watch, whether it then raises the right alerts on the right days. Amounts that no tool gave are listed for a person to look at, since a sum is one too. What is expected of prices holds in the invented stores only. A test shows that the gateway gives what each answer needs, so that a failure is the model's. Whether the advice is good is for a person to say.
+What is checked needs no other model: which tools were used and with which limits, tools that must not be used, what has to be and must not be in the answer, links that no tool gave, claims that the same clause does not deny ("não tem frete grátis" is fine), and, for a watch, whether it then raises the right alerts on the right days. Amounts that no tool gave are listed for a person to look at, since a sum is one too. What is expected of prices holds in the invented stores only. A test shows that the gateway gives what each answer needs, so that a failure is the model's. Another has wrong answers that are caught, and good ones that are not. These are rules about words: they catch what somebody thought of, so a pass still has to be read. Whether the advice is good is for a person to say.
+
+A request whose tools are not all there is refused before anything is paid. That is so for the watch on kept pages, which have no place to keep one.
 
 Results of invented stores, kept pages and real stores are never added up.
 
