@@ -13,6 +13,7 @@
 //	commercebench review -dir D                 a blind sheet for a person to fill in
 //	commercebench score -dir D                  what the person said
 //	commercebench report -dir D                 all of a folder, in Markdown
+//	commercebench ledger                        what was paid to models, and out of how much
 package main
 
 import (
@@ -85,7 +86,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 	}
 	switch args[0] {
 	case "ledger":
-		f.StringVar(&o.ledger, "new", "", "file to write all spending down in, from zero; it must not exist yet")
+		f.StringVar(&o.ledger, "new", "", "start this file, to write all spending down in; it must not exist yet. Without it, show the one in OCG_INFERENCE_LEDGER")
+		f.StringVar(&o.spend, "total-limit-usd", "", "with -new: the most to ever spend from it")
+		f.StringVar(&o.spendDay, "day-limit-usd", "", "with -new: the most to spend from it in one day")
 	case "list":
 		f.StringVar(&o.status, "status", "", "ready or backlog")
 	case "run":
@@ -99,9 +102,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		f.StringVar(&o.strategy, "strategy", "A", "A or D: see strategies")
 		f.StringVar(&o.model, "model", "claude-opus-5-6", "D: the model")
 		f.StringVar(&o.effort, "effort", "medium", "D: how much the model thinks: low, medium, high, xhigh or max")
-		f.StringVar(&o.answers, "answers", "data/inference/answers", "D: folder of the kept answers")
+		f.StringVar(&o.answers, "answers", "", "D: folder of the kept answers; by default inference/answers in the data folder of this project")
 		f.StringVar(&o.spend, "spend-up-to-usd", "", "D: pay for answers that are not kept, up to this much in this run; without it nothing is paid")
-		f.StringVar(&o.spendDay, "day-limit-usd", "10", "D: the most to pay in one day, over all runs")
+		f.StringVar(&o.spendDay, "day-limit-usd", "", "D: the most to pay in one day, over all runs, when it is less than the ledger allows")
 		f.IntVar(&o.maxCalls, "max-calls", 200, "D: the most questions to pay for in this run")
 	case "record":
 		f.StringVar(&o.strategy, "strategy", "", "strategy whose answers are recorded: see strategies")
@@ -124,10 +127,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		}
 		return bench.List(stdout, cs)
 	case "ledger":
-		if o.ledger == "" {
-			return errors.New("-new is needed: the file to start")
-		}
-		return inference.NewLedger(o.ledger)
+		return o.runLedger(getenv, stdout)
 	case "strategies":
 		return bench.ListStrategies(stdout)
 	case "run":
@@ -324,6 +324,9 @@ func runPages(ctx context.Context, o options, c bench.Case, m *inference.Meaning
 			return err
 		}
 	case "replay":
+		if err := capture.Protect(o.dir); err != nil { // a copy may have lost this
+			return err
+		}
 		rep, err := capture.Open(o.dir)
 		if err != nil {
 			return err
@@ -497,7 +500,7 @@ func describe(dir string) error {
 		if e.File == "" || e.Status != 200 {
 			continue
 		}
-		b, err := os.ReadFile(filepath.Join(dir, e.File)) //nolint:gosec // G304: Open checked that the file is in the folder.
+		b, err := rep.Read(e)
 		if err != nil {
 			return err
 		}

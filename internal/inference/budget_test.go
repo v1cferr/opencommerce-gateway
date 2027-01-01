@@ -26,7 +26,7 @@ func answer(context.Context, Request) (Response, error) {
 func ledger(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "private", "ledger.jsonl")
-	if err := NewLedger(path); err != nil {
+	if err := NewLedger(path, Ceiling, Ceiling); err != nil {
 		t.Fatal(err)
 	}
 	return path
@@ -204,7 +204,7 @@ func TestALostLedgerIsNotAnEmptyOne(t *testing.T) {
 		t.Error("called without a ledger")
 		return Response{}, nil
 	})
-	if err := NewLedger(g.path); err == nil {
+	if err := NewLedger(g.path, Ceiling, Ceiling); err == nil {
 		t.Error("a ledger in use was started again")
 	}
 	if err := os.Remove(g.path); err != nil {
@@ -286,5 +286,57 @@ func TestReplay(t *testing.T) {
 	}
 	if _, err := offline.Complete(context.Background(), r); !errors.Is(err, ErrNotRecorded) {
 		t.Errorf("a failure was kept: %v", err)
+	}
+}
+
+// What a ledger was started with holds for every program that uses it.
+func TestTheLimitsOfTheLedgerHold(t *testing.T) {
+	worst, err := most(request())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, l := range map[string]struct{ total, day int64 }{"total": {worst + 150, worst + 150}, "day": {10 * worst, worst + 150}} {
+		path := filepath.Join(t.TempDir(), "ledger.jsonl")
+		if err := NewLedger(path, l.total, l.day); err != nil {
+			t.Fatal(err)
+		}
+		made := 0
+		for range 3 { // each time another program, with larger limits of its own
+			g, err := NewGuard(Func(answer), path, limits())
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := request()
+			r.Task = name + string(rune('a'+made))
+			if _, err := g.Complete(context.Background(), r); err == nil {
+				made++
+			} else if !errors.Is(err, ErrBudget) || !strings.Contains(err.Error(), name) {
+				t.Errorf("%s: %v", name, err)
+			}
+		}
+		if made != 2 { // 150 each, and the last does not fit
+			t.Errorf("%s: %d calls were made", name, made)
+		}
+		if s, err := ReadLedger(path); err != nil || s.TotalLimit != l.total || s.DayLimit != l.day || s.TotalMicroUSD != 300 {
+			t.Errorf("%s: %+v, %v", name, s, err)
+		}
+	}
+}
+
+func TestALedgerHasLimits(t *testing.T) {
+	dir := t.TempDir()
+	for name, l := range map[string]struct{ total, day int64 }{"none": {}, "no day": {total: 1}, "day over total": {1, 2}, "negative": {1, -1}, "over the ceiling": {Ceiling + 1, 1}} {
+		if err := NewLedger(filepath.Join(dir, "new"), l.total, l.day); err == nil {
+			t.Errorf("%s: a ledger was started", name)
+		}
+	}
+	for name, text := range map[string]string{"empty": "", "no limits": `{"id":"a","micro_usd":1}` + "\n", "half": `{"limit_total_micro_usd":1}` + "\n", "broken": "x\n"} {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := NewGuard(Func(answer), path, limits()); err == nil {
+			t.Errorf("%s: the ledger was used", name)
+		}
 	}
 }

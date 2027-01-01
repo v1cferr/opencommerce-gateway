@@ -153,3 +153,45 @@ func TestRedirectsCount(t *testing.T) {
 		t.Errorf("%d requests, %v", rec.Requests(), err)
 	}
 }
+
+// A folder that came from elsewhere may have a link to any file of its reader.
+func TestReplayStaysInItsFolder(t *testing.T) {
+	top := t.TempDir()
+	dir := filepath.Join(top, "run")
+	if err := os.MkdirAll(filepath.Join(dir, "pages"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := errors.Join(
+		os.WriteFile(filepath.Join(top, "secret"), []byte("secret"), 0o600),
+		os.Symlink(filepath.Join(top, "secret"), filepath.Join(dir, "pages", "ln")),
+		os.WriteFile(filepath.Join(dir, manifest), []byte(`{"url":"https://loja.example/","status":200,"file":"pages/ln"}`+"\n"), 0o600),
+	); err != nil {
+		t.Fatal(err)
+	}
+	r, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp, err := r.Get(context.Background(), "https://loja.example/", nil); err == nil {
+		t.Errorf("it read %q", resp.Body)
+	}
+}
+
+func TestProtect(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "run")
+	for range 2 {
+		if err := Protect(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ignore := filepath.Join(dir, ".gitignore")
+	if b, err := os.ReadFile(ignore); err != nil || string(b) != "*\n" {
+		t.Errorf("%q, %v", b, err)
+	}
+	if err := os.WriteFile(ignore, []byte("bin/\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Protect(dir); err == nil {
+		t.Error("the folder of something else was taken")
+	}
+}
