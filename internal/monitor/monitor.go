@@ -122,6 +122,12 @@ type Result struct {
 	// a source failed. What is dearer than it is not news: it may still be
 	// there. LeadUnseen is the same for the last Undelivered.
 	Unseen, LeadUnseen bool
+	// LeadWithin: the last Undelivered states its delivery now, the item alone
+	// is still within the target, and the total is not.
+	LeadWithin bool
+	// LeadHidden: Undelivered is nil only because something cheaper was
+	// confirmed. An item within the target still lacks its delivery.
+	LeadHidden bool
 }
 
 // Lead is an offer whose item price is confirmed and whose total is not.
@@ -246,7 +252,7 @@ func Evaluate(w Watch, r Result) ([]Alert, State) {
 		switch c, err := l.Price.Cmp(*w.TargetPrice); {
 		case err != nil:
 		case c > 0:
-			next.ItemTargetMet = prev.ItemTargetMet && leadKept
+			next.ItemTargetMet = prev.ItemTargetMet && (leadKept || r.LeadWithin)
 		case !prev.ItemTargetMet:
 			lead := Result{OfferID: l.OfferID, Price: &l.Price, ObservedAt: l.ObservedAt}
 			alerts = append(alerts, Alert{
@@ -257,6 +263,10 @@ func Evaluate(w Watch, r Result) ([]Alert, State) {
 		default:
 			next.ItemOffer = l.OfferID
 		}
+	} else if r.Price != nil && !r.LeadUnseen && !r.LeadHidden && !r.LeadWithin {
+		// A price was confirmed, and the item within the target is gone or
+		// dearer. The next one is news again.
+		next.ItemTargetMet, next.ItemOffer = false, ""
 	}
 	if r.Available != nil {
 		if *r.Available && prev.Available != nil && !*prev.Available {

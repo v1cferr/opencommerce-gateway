@@ -49,6 +49,8 @@ const (
 	defaultGap = time.Second
 	// pauseTime follows an answer 429.
 	pauseTime = 10 * time.Minute
+	// maxAddress is the longest address that is kept, in bytes.
+	maxAddress = 2 << 10
 	// maxFailed files that the store fails to serve end a refresh.
 	maxFailed = 5
 )
@@ -78,8 +80,10 @@ type Config struct {
 	Files jsonld.Fetcher
 	// Fits compares a query with the words of an address.
 	Fits func(query, title string) Fit
-	// Terms drops from a query what no address has, such as a price limit.
-	Terms  func(query string) string
+	// Terms are words, in lower case and without accents, that an address
+	// has when Fits accepts it, if only with other characters between their
+	// letters. They spare the comparison of all the other addresses.
+	Terms  func(query string) []string
 	Now    func() time.Time
 	Gap    time.Duration // between two requests; 0 is one second
 	Logger *slog.Logger
@@ -221,7 +225,7 @@ func (s *Store) Run(ctx context.Context) {
 func (s *Store) pauseAfter(err error) time.Duration {
 	age, ageErr := s.age()
 	switch {
-	case errors.Is(err, errHole) && ageErr == nil && age < maxAge:
+	case errors.Is(err, jsonld.ErrDisallowed), errors.Is(err, errRefused), errors.Is(err, errHole) && ageErr == nil && age < maxAge:
 		return refreshEvery
 	case err != nil || ageErr != nil:
 		return retryAfter
@@ -271,6 +275,9 @@ func (s *Store) Refresh(ctx context.Context) error {
 // errHole says that the store did not serve some of its files.
 var errHole = errors.New("sitemap: files are missing")
 
+// errRefused is a file that the store refuses though its robots.txt allows it.
+var errRefused = fmt.Errorf("%w: refused", provider.ErrUnavailable)
+
 // pages counts the pages in the list in use.
 func (s *Store) pages() int {
 	b, err := os.ReadFile(s.index())
@@ -282,7 +289,8 @@ func (s *Store) pages() int {
 
 // crawl writes the store's page addresses, one a line. It ends with
 // ErrDisallowed only when the store refuses robots, not when it keeps them out
-// of some files. missing is the last failure to serve a file.
+// of some files: by its robots.txt, or by answering 401 or 403 to all of its
+// list. missing is the last failure to serve a file.
 func (s *Store) crawl(ctx context.Context, w io.Writer) (files, urls int, missing, err error) {
 	origin := &url.URL{Scheme: "https", Host: s.cfg.Host, Path: "/"}
 	if err := s.cfg.Pages.Allowed(ctx, origin); err != nil {
@@ -295,7 +303,7 @@ func (s *Store) crawl(ctx context.Context, w io.Writer) (files, urls int, missin
 	if len(queue) == 0 {
 		queue = []string{origin.String() + "sitemap.xml"}
 	}
-	seen, refused, failed := map[string]bool{}, false, 0
+	seen, refused, failed, read, broken := map[string]bool{}, false, 0, false, false
 	for len(queue) > 0 {
 		if files == maxFiles || urls >= maxURLs {
 			s.cfg.Logger.WarnContext(ctx, "store has more pages than are read", "store", s.cfg.Host, "files_left", len(queue))
@@ -311,6 +319,7 @@ func (s *Store) crawl(ctx context.Context, w io.Writer) (files, urls int, missin
 		body, err := s.file(ctx, next)
 		switch {
 		case err == nil:
+			read = true
 		case ctx.Err() != nil, errors.Is(err, provider.ErrRateLimited):
 			return files, urls, nil, err
 		case errors.Is(err, provider.ErrNotFound):
@@ -320,8 +329,12 @@ func (s *Store) crawl(ctx context.Context, w io.Writer) (files, urls int, missin
 			if errors.Is(err, jsonld.ErrDisallowed) {
 				refused = true // by robots.txt, which is no failure
 			} else if errors.Is(err, provider.ErrUnavailable) {
-				missing = err
-				if failed++; failed == maxFailed {
+				if refusal := errors.Is(err, errRefused); !refusal || !broken {
+					missing, broken = err, !refusal // what is broken counts more
+				}
+				if failed++; failed == maxFailed && !read && !broken {
+					return files, 0, nil, fmt.Errorf("%w: %w", jsonld.ErrDisallowed, err)
+				} else if failed == maxFailed {
 					return files, urls, nil, fmt.Errorf("%w: %w", errHole, err)
 				}
 			}
@@ -348,6 +361,8 @@ func (s *Store) crawl(ctx context.Context, w io.Writer) (files, urls int, missin
 	switch {
 	case urls > 0:
 		return files, urls, missing, nil
+	case missing != nil && !broken:
+		return files, 0, nil, fmt.Errorf("%w: %w", jsonld.ErrDisallowed, missing)
 	case missing != nil:
 		return files, 0, nil, missing
 	case refused:
@@ -366,7 +381,7 @@ func productFile(u string) int {
 // own returns the https address of a page of this store.
 func (s *Store) own(raw string) (string, bool) {
 	u, err := url.Parse(strings.TrimSpace(raw)) // refuses line breaks inside
-	if err != nil || u.User != nil || u.Scheme != "https" && u.Scheme != "http" {
+	if err != nil || len(raw) > maxAddress || u.User != nil || u.Scheme != "https" && u.Scheme != "http" {
 		return "", false
 	}
 	bare := func(h string) string { return strings.TrimPrefix(strings.ToLower(h), "www.") }
@@ -399,7 +414,9 @@ func (s *Store) file(ctx context.Context, raw string) ([]byte, error) {
 	case http.StatusTooManyRequests:
 		s.pause(provider.ErrRateLimited)
 		return nil, provider.ErrRateLimited
-	default: // 403 as well: robots.txt allows the file, so this is not a rule
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return nil, fmt.Errorf("%w: HTTP %d", errRefused, resp.StatusCode)
+	default:
 		return nil, fmt.Errorf("%w: HTTP %d", provider.ErrUnavailable, resp.StatusCode)
 	}
 	if !bytes.HasPrefix(resp.Body, []byte{0x1f, 0x8b}) {
@@ -566,11 +583,10 @@ func (s *Store) candidates(ctx context.Context, q provider.SearchQuery) ([]candi
 		return nil, fmt.Errorf("%w: %w", provider.ErrUnavailable, err)
 	}
 	defer func() { _ = f.Close() }()
-	text := q.Text
+	var must []string
 	if s.cfg.Terms != nil {
-		text = s.cfg.Terms(text)
+		must = s.cfg.Terms(q.Text)
 	}
-	must := keywords(text)
 	var best []candidate
 	lines := bufio.NewScanner(f)
 	lines.Buffer(nil, 1<<20)
@@ -621,31 +637,12 @@ func (s *Store) candidates(ctx context.Context, q provider.SearchQuery) ([]candi
 	return best[:min(len(best), maxPages)], nil
 }
 
-// keywords are the longest words of the query, a cheap filter before the full
-// comparison: a list has up to millions of addresses.
-func keywords(q string) []string {
-	var out []string
-	for _, w := range strings.FieldsFunc(strings.ToLower(q), func(r rune) bool { return (r < 'a' || r > 'z') && (r < '0' || r > '9') && r < 0x80 }) {
-		ascii := !strings.ContainsFunc(w, func(r rune) bool { return r >= 0x80 })
-		if len(w) >= 4 && ascii && !optional[w] {
-			out = append(out, strings.TrimSuffix(w, "s"))
-		}
-	}
-	return out
-}
-
-// optional words may be missing from an address that fits, or be spelled in
-// another way there.
-var optional = map[string]bool{
-	"wired": true, "wireless": true, "cabeado": true, "cabeada": true, "capinha": true, "case": true, "cases": true,
-	"polegadas": true, "polegada": true, "litros": true, "litro": true, "metros": true, "metro": true, "plus": true,
-	"quero": true, "queria": true, "preciso": true, "procuro": true, "comprar": true, "abaixo": true, "menos": true,
-	"acima": true, "entre": true, "novo": true, "nova": true, "melhor": true, "melhores": true, "barato": true,
-	"barata": true, "baratos": true, "baratas": true, "oferta": true, "best": true, "cheap": true, "price": true,
-	"with": true, "para": true, "reais": true, "pads": true, "tape": true, "tapes": true,
-}
-
+// hasAll is a cheap filter before the full comparison: a list has up to
+// millions of addresses. One with escaped characters is always compared.
 func hasAll(line string, must []string) bool {
+	if strings.ContainsRune(line, '%') {
+		return true
+	}
 	line = strings.ToLower(line)
 	joined := ""
 	for _, w := range must {
@@ -653,7 +650,12 @@ func hasAll(line string, must []string) bool {
 			continue
 		}
 		if joined == "" { // "death-adder" has "deathadder"
-			joined = strings.ReplaceAll(line, "-", "")
+			joined = strings.Map(func(r rune) rune {
+				if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r >= 0x80 {
+					return r
+				}
+				return -1
+			}, line)
 		}
 		if !strings.Contains(joined, w) {
 			return false

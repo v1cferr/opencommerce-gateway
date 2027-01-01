@@ -63,7 +63,9 @@ bench run -split held_out -reason "release 0.1"
 
 # Real stores: read their terms first. Pages are kept in the folder.
 export OCG_BENCH_CEP=...   # optional: a real CEP, never written to the repository
-D=data/commercebench/OCB-BR-HW-001/$(date +%F)
+# Outside the repository: git deletes the ignored files of a worktree with it.
+DATA=${XDG_DATA_HOME:-$HOME/.local/share}/opencommerce-gateway
+D=$DATA/commercebench/OCB-BR-HW-001/$(date +%F)
 bench run -case OCB-BR-HW-001 -mode live -dir "$D" -max-requests 100 \
   -stores www.kabum.com.br,patoloco.com.br
 
@@ -92,8 +94,10 @@ Strategy D is the same gateway, with a model that says which titles are the prod
 
 ```sh
 export OCG_ANTHROPIC_API_KEY_FILE="$PWD/secrets/anthropic_api_key"  # made for this project only
-export OCG_INFERENCE_LEDGER=/full/path/to/ledger.jsonl              # one file for every worktree
-bench ledger -new "$OCG_INFERENCE_LEDGER"                           # once: a missing ledger is an error, not a new budget
+export OCG_INFERENCE_LEDGER="$DATA/inference/ledger.jsonl"          # one file for every worktree
+# Once. A missing ledger is an error, not a new budget, and its limits hold for every run.
+bench ledger -new "$OCG_INFERENCE_LEDGER" -total-limit-usd 10 -day-limit-usd 3
+bench ledger                                                        # what was spent, and out of how much
 
 bench run -strategy D -case OCB-BR-HW-007 -dir "$D" -spend-up-to-usd 2.00
 bench run -strategy D -case OCB-BR-HW-007 -dir "$D"                 # again, offline and free
@@ -101,13 +105,13 @@ bench run -case OCB-BR-HW-007 -dir "$D"
 bench compare "$D/result-deterministic.json" "$D/result-deterministic-D.json"
 ```
 
-`-model`, `-effort`, `-max-calls` and `-day-limit-usd` narrow it further. The result has the model, the tokens and the cost. A question that comes back in a run counts once, and a kept answer counts what it cost when it was new. It counts the time it took then, too. Kept answers are in `data/inference/answers`.
+`-model`, `-effort`, `-max-calls` and `-day-limit-usd` narrow it further. The result has the model, the tokens and the cost. A question that comes back in a run counts once, and a kept answer counts what it cost when it was new. It counts the time it took then, too. Kept answers are in `inference/answers`, in the same data folder.
 
 A failure of strategy D does not fail the command: it is what is being measured.
 
 ## What a live run keeps
 
-The folder is private to its owner and never goes to Git.
+The folder is private to its owner and never goes to Git. Copy it with `cp -a`: a `.gitignore` in it keeps it out of any repository, and `*` would leave that file behind.
 
 | File                       | Content                                                                              |
 | -------------------------- | ------------------------------------------------------------------------------------ |
@@ -141,6 +145,7 @@ RVP@K, the count of the first K results with a relevant, verified offer and veri
 ## Known limits
 
 - Words alone recommend a used item when the person does not ask for a new one, and cannot tell a page whose title names one model and whose part number is of another.
+- Words tell a model from its versions only when the version is one of the common names and letters, such as "Pro", "XT" or "12400 F". A name that only one maker uses, "HyperSpeed", or the number of a later generation, "Superlight 2", passes for the model. A part number settles it.
 - A title that leaves out a word of the question, such as "mouse", is not matched.
 - Two cases and few stores allow no conclusion about quality in general.
 

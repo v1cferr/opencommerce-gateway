@@ -29,6 +29,9 @@ for writing code must never pay for it, nor the other way around.
   the day, the run or the number of calls, nothing is sent. After the call the
   real cost replaces it.
   - The total is US$ 300, in the source code. No setting raises it.
+  - A ledger is started with a total and a day limit of its own, such as US$
+    10 and US$ 3 for a pilot. They are in its first line, so a later command
+    cannot forget them. What a command says can only lower them.
   - A call that ended without a known cost, and one that a crash cut, count
     in full.
   - A ledger that cannot be read, or is not where it was, stops everything.
@@ -41,12 +44,16 @@ for writing code must never pay for it, nor the other way around.
   answers are used, and a question without one is an error.
 - **A key of its own.** It comes from the file in
   `OCG_ANTHROPIC_API_KEY_FILE`. `ANTHROPIC_API_KEY`, sign-ins and addresses
-  that other tools left in the environment are ignored.
+  that other tools left in the environment are ignored, and a file with
+  something other than an API key, such as the sign-in of a coding tool, is
+  refused.
 - **Nothing is repeated or replaced on its own.** No retries, since each would
   be a new charge, and no other model when one fails or refuses.
 - **Answers are kept by the hash of the whole question,** so a run can be
   repeated offline and free. The question itself is not kept. The
   cost and the time of the model are kept with the answer, and count again.
+  They are kept in the data folder of the user, not in the repository: git
+  removes the ignored files of a worktree with it.
 - **A measurement without the model is not one of the model.** The gateway
   goes on with words when the model does not answer. The benchmark stops at
   the first question without an answer, and asks nothing more.

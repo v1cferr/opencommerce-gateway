@@ -38,7 +38,7 @@ var fillers = wordSet(`a o as os e ou de do da dos das em no na nos nas com sem 
 
 // accessories come before the product's name in the title of something made
 // for it: "Capa para iPhone 15", "Forro Air Fryer".
-var accessories = wordSet(`para pra p compativel compatible for
+var accessories = wordSet(`para pra p compativel compativei compatible for
 	capa capinha case cover pelicula protetor cabo adaptador adapter
 	suporte base dock bateria battery tela display lcd peca pecas kit bolsa mochila
 	pulseira almofada espuma refil cartucho toner antena parafuso tampa carcaca dobradica
@@ -86,12 +86,88 @@ var (
 // also follow a name without a number, as in "Switch Lite"; a "MacBook Pro" is
 // still what someone asking for a MacBook wants.
 var (
-	modelVersions = wordSet(`fe lite pro max plus ultra mini ti super`)
+	modelVersions = wordSet(`fe lite pro max plus ultra mini ti super xt xtx gre gt`)
 	lineVersions  = wordSet(`lite mini`)
+	// letterVersions are often written apart: "12400 F", "G502 X".
+	letterVersions = wordSet(`f k kf x s x3d 3d`)
 )
 
 // used words contradict a query that asks for a new product.
-var usedWords = wordSet(`usado usada seminovo seminova recondicionado recondicionada refurbished vitrine`)
+var usedWords = wordSet(`usado usada used seminovo seminova recondicionado recondicionada
+	remanufaturado remanufaturada recertificado recertificada refurbished vitrine`)
+
+// denied may stand between "não" and what it denies: "não é um produto usado".
+var denied = wordSet(`foi foram e um uma produto item aparelho semi open`)
+
+// titleSaysUsed reports whether a title names a used or refurbished unit. A
+// "vitrine" may be the product itself.
+func titleSaysUsed(title *commerce.Field[string]) bool {
+	if title == nil || title.Value == nil {
+		return false
+	}
+	in := words(*title.Value)
+	for i, w := range in {
+		if w != "vitrine" && saysUsed(in, i) {
+			return true
+		}
+	}
+	return false
+}
+
+// saysUsed reports whether the word at i says that the unit is not new. "Nunca
+// usado" and "não é recondicionado" say the opposite, but "nunca consertado,
+// usado" does not.
+func saysUsed(in []string, i int) bool {
+	after := func(w string) bool { return i > 0 && in[i-1] == w }
+	switch w := in[i]; {
+	case usedWords[w], (w == "novo" || w == "nova") && after("semi"), w == "box" && after("open"), w == "mao" && after("segunda"):
+	default:
+		return false
+	}
+	for i--; i >= 0 && denied[in[i]]; i-- { //nolint:revive // the loop only moves i
+	}
+	return i < 0 || in[i] != "nunca" && in[i] != "nao"
+}
+
+// isSubstitute reports whether a title is of something compatible with what
+// was asked for, made by others. "Compatível com" says so only before a part
+// number: a mouse is compatible with Windows, and a charger with a phone.
+func isSubstitute(ts, in []string) bool {
+	compatible := func(w string) bool { return w == "compativel" || w == "compativei" }
+	if slices.ContainsFunc(ts, compatible) {
+		return false
+	}
+	for i, w := range in {
+		if !compatible(w) {
+			continue
+		}
+		if i+1 == len(in) || in[i+1] != "com" && in[i+1] != "para" && in[i+1] != "pra" && in[i+1] != "p" {
+			return true
+		}
+		for _, t := range ts {
+			if isPart(t) && slices.Contains(in[i:], t) && !slices.Contains(in[:i], t) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// isPart tells a part number, "CF258A", from a word, a size and a short name.
+func isPart(s string) bool {
+	return len(s) >= 6 && hasDigit(s) && strings.ContainsFunc(s, unicode.IsLetter) && !amount.MatchString(s)
+}
+
+// statesPartOfOther reports whether the title has the part number only as what
+// it is compatible with.
+func statesPartOfOther(query, mpn string, title *commerce.Field[string]) bool {
+	if title == nil || title.Value == nil || strings.Contains(fold(query), "compative") {
+		return false
+	}
+	s := strings.Join(words(*title.Value), "")
+	part, at := strings.Index(s, strings.Join(words(mpn), "")), strings.Index(s, "compative")
+	return at >= 0 && part > at
+}
 
 // units follow a number that is a size, not part of a model's name.
 var units = wordSet(`gb tb mb l lt litro ml kg g w v hz mah cm mm m pol polegada btu peca un boca porta lugare velocidade`)
@@ -166,21 +242,27 @@ func titleRelevance(query string, title *commerce.Field[string]) relevance {
 		}
 		first = min(first, at)
 		next := at + 1
-		for next < len(in) && (in[next] == "5g" || in[next] == "4g") {
+		if in[at] != term && next < len(in) && in[at]+in[next] == term {
+			next++ // one word of the query, two of the title
+		}
+		for next < len(in) && (in[next] == "5g" || in[next] == "4g" || capacity.MatchString(in[next])) {
 			next++
 		}
 		ultraHD := next+1 < len(in) && in[next+1] == "hd" // a resolution
 		if next < len(in) && !ultraHD && !slices.Contains(ts, in[next]) &&
-			(lineVersions[in[next]] || (hasDigit(term) || modelVersions[term]) && modelVersions[in[next]]) {
+			(lineVersions[in[next]] || (hasDigit(term) || modelVersions[term]) && modelVersions[in[next]] || isLetterVersion(term, in[next:])) {
 			return relevanceOther
 		}
 	}
 	if slices.ContainsFunc(in, func(w string) bool { return spares[w] && !slices.Contains(ts, w) }) {
 		return relevanceOther
 	}
+	if isSubstitute(ts, in) {
+		return relevanceOther
+	}
 	forDevice := slices.ContainsFunc(ts, func(t string) bool { return devices[t] })
 	for i, w := range in {
-		if i < first && (accessories[w] || goods[w] && forDevice || components[ts[0]] && computers[w]) || isNew && usedWords[w] {
+		if i < first && (accessories[w] || goods[w] && forDevice || components[ts[0]] && computers[w]) || isNew && saysUsed(in, i) && (w != "vitrine" || !slices.Contains(ts, w)) {
 			return relevanceOther
 		}
 	}
@@ -191,6 +273,19 @@ func titleRelevance(query string, title *commerce.Field[string]) relevance {
 		return relevanceSilent
 	}
 	return relevanceMatch
+}
+
+// isLetterVersion reports whether rest starts with a letter that makes another
+// model of term: the F of "12400 F". In "1920 x 1080" it does not, and "50 3D"
+// is a television.
+func isLetterVersion(term string, rest []string) bool {
+	if !letterVersions[rest[0]] || !hasDigit(term) || amount.MatchString(term) {
+		return false
+	}
+	if rest[0] == "3d" {
+		return strings.ContainsFunc(term, unicode.IsLetter)
+	}
+	return len(rest) == 1 || !unicode.IsDigit(rune(rest[1][0]))
 }
 
 func onlyConsole(ts []string) bool {
@@ -278,6 +373,9 @@ func fold(s string) string {
 // ordinal is a generation, as in "Echo Dot 5ª Geração".
 var ordinal = regexp.MustCompile(`(\d)[ªº°]`)
 
+// secondHand is another way to write "segunda mão". "2 mãos" is not.
+var secondHand = regexp.MustCompile(`\b2 ?[ªa] mao\b`)
+
 // spellings are ways to write the same thing, made equal in queries and
 // titles: "sem fio" as one word, so that a mouse "com fio" is not one, "50\""
 // and "50 polegadas", "375L" and "375 litros".
@@ -285,6 +383,8 @@ var spellings = []struct {
 	re *regexp.Regexp
 	to string
 }{
+	{regexp.MustCompile(`\bs/ ?`), "sem "},
+	{regexp.MustCompile(`\bc/ ?`), "com "},
 	{regexp.MustCompile(`\b(?:sem fios?|wireless)\b`), "semfio"},
 	{regexp.MustCompile(`\b(?:com fios?|wired|cabead[oa]s?)\b`), "comfio"},
 	{regexp.MustCompile(`\bgrip tapes?\b`), "griptape"},
@@ -304,10 +404,14 @@ var spellings = []struct {
 var thousands = regexp.MustCompile(`\b(\d{1,3})\.(\d{3})(\D|$)`)
 
 // sizes are amounts that one title writes in one unit and another in the next:
-// 4TB and 4000GB. What follows tells a speed from a size, and what is before a
-// part number, as in SNV3S/2000G or SNV3S 2000G, from grams.
+// 4TB and 4000GB. What follows tells a speed from a size, and memory from a
+// cache. What is before tells the end of a part number from grams: SNV3S/2000G
+// and SNV3S 2000G, but not "Tipo1 5000g". No disk is sold by weight, so next
+// to one any model will do, as in "SSD NV3 2000G".
 var (
-	sizes  = regexp.MustCompile(`([a-z0-9]*)([/ -]?)\b(\d+(?:[.,]\d+)?) ?(tb|gb|mb|kg|quilos?|kilos?|gramas?|g|ml|litros?|lts?|l)\b(/s)?`)
+	sizes  = regexp.MustCompile(`\b(\d+(?:[.,]\d+)?) ?(tb|gb|mb|kg|quilos?|kilos?|gramas?|g|ml|litros?|lts?|l)\b(/s| ?(?:de )?(?:memoria|ram|ddr\d?)\b)?`)
+	ofPart = regexp.MustCompile(`(?:[a-z]\d[a-z0-9]*|\d[a-z][a-z0-9]*)[/-]$|\b[a-z]+\d+[a-z][a-z0-9]* $`)
+	ofDisk = regexp.MustCompile(`\b(?:ssd|hd|nvme)\b.*(?:[a-z]\d|\d[a-z])[a-z0-9]* $`)
 	scales = [][]string{{"mb", "gb", "tb"}, {"g", "kg"}, {"ml", "l"}}
 )
 
@@ -317,21 +421,25 @@ type size struct {
 	n        *big.Rat
 	scale    []string
 	at       int // its unit in the scale
+	memory   bool
 }
 
 // sameSizes writes each size in the largest unit that leaves one or more of
 // it, as one word. Of several sizes in bytes, only the largest is a capacity:
-// the others are speeds and caches.
+// the others are speeds and caches, except memory that is called so.
 func sameSizes(s string) string {
 	var found []size
 	most := new(big.Rat)
 	for _, m := range sizes.FindAllStringSubmatchIndex(s, -1) {
-		before, joint, unit := s[m[2]:m[3]], s[m[4]:m[5]], s[m[8]:m[9]]
-		n, ok := new(big.Rat).SetString(strings.Replace(s[m[6]:m[7]], ",", ".", 1))
-		if !ok || m[10] >= 0 || unit == "g" && joint != "" && hasDigit(before) && strings.ContainsFunc(before, unicode.IsLetter) {
+		unit, after := s[m[4]:m[5]], ""
+		if m[6] >= 0 {
+			after = s[m[6]:m[7]]
+		}
+		n, ok := new(big.Rat).SetString(strings.Replace(s[m[2]:m[3]], ",", ".", 1))
+		if !ok || after == "/s" || unit == "g" && (ofPart.MatchString(s[:m[2]]) || ofDisk.MatchString(s[:m[2]])) {
 			continue
 		}
-		x := size{from: m[6], to: m[9], n: n}
+		x := size{from: m[2], to: m[5], n: n, memory: after != ""}
 		x.normalize(unit)
 		if x.scale[0] == "mb" {
 			if b := x.inFirstUnit(); b.Cmp(most) > 0 {
@@ -343,7 +451,7 @@ func sameSizes(s string) string {
 	var b strings.Builder
 	at := 0
 	for _, x := range found {
-		if x.scale[0] == "mb" && x.inFirstUnit().Cmp(most) < 0 {
+		if x.scale[0] == "mb" && !x.memory && x.inFirstUnit().Cmp(most) < 0 {
 			continue
 		}
 		b.WriteString(s[at:x.from])
@@ -393,7 +501,8 @@ func (x *size) inFirstUnit() *big.Rat {
 // words splits s into lowercase words without accents. The plural "s" is
 // dropped only from words without digits: a T480s is not a T480.
 func words(s string) []string {
-	s = ordinal.ReplaceAllString(fold(s), "$1 ")
+	s = secondHand.ReplaceAllString(fold(s), "segunda mao")
+	s = ordinal.ReplaceAllString(s, "$1 ")
 	s = sameSizes(thousands.ReplaceAllString(s, "$1$2$3"))
 	for _, x := range spellings {
 		s = x.re.ReplaceAllString(s, x.to)
@@ -414,6 +523,28 @@ func SearchTerms(query string) string {
 		return query
 	}
 	return rest
+}
+
+// amount is a size as one word, or starts with a decimal number.
+var amount = regexp.MustCompile(`^\d+(?:tb|gb|mb|kg|g|ml|l)$|^\d+d\d`)
+
+// capacity may come between a model and its version: "RTX 4070 12GB Super".
+var capacity = regexp.MustCompile(`^\d+(?:tb|gb)$`)
+
+// AddressTerms are the words of a query that every address AddressFit accepts
+// has in it, once what separates words is taken out. What an address may leave
+// out or write in another way is not among them: how the product connects,
+// sizes, covers, and the words that describe the wish.
+func AddressTerms(query string) []string {
+	ts, _, _ := terms(query)
+	var out []string
+	for _, t := range ts {
+		if units[t] || connections[t] != "" || t == "capa" || amount.MatchString(t) {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
 }
 
 // AddressFit compares a query with the words of a page's address, which is

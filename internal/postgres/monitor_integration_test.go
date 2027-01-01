@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -361,5 +362,27 @@ func TestDeliveredWatchesArePersisted(t *testing.T) {
 	// Which offer it was about is remembered, for when its shop is down.
 	if got, err := s.CreateWatch(ctx, delivered, 0); err != nil || got.Last.ItemOffer != "o" || !got.Last.ItemTargetMet {
 		t.Errorf("last = %+v, %v", got.Last, err)
+	}
+}
+
+// 00004 was changed after it was published. A database that ran either form
+// of it ends with the same columns.
+func TestItemOfferColumnOnEitherDatabase(t *testing.T) {
+	s, ctx := monitorStore(t), context.Background()
+	for name, before := range map[string]string{
+		"without the column": `ALTER TABLE commerce.watches DROP COLUMN last_item_offer_id`,
+		"with it":            `SELECT 1`,
+	} {
+		for _, q := range []string{before, `DELETE FROM goose_db_version WHERE version_id = 5`} {
+			if _, err := s.pool.Exec(ctx, q); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if n, err := Migrate(ctx, s.pool, slog.New(slog.DiscardHandler)); err != nil || n != 1 {
+			t.Fatalf("%s: %d migrations, %v", name, n, err)
+		}
+		if _, err := s.pool.Exec(ctx, `SELECT last_item_offer_id FROM commerce.watches LIMIT 1`); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
 	}
 }

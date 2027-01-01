@@ -20,7 +20,8 @@ import (
 // decision for the source code, not for a setting.
 const Ceiling int64 = 300_000_000
 
-// Limits bound what is spent. Zero allows nothing.
+// Limits bound what is spent, next to those of the ledger. Zero allows
+// nothing.
 type Limits struct {
 	TotalMicroUSD int64 // over the life of the ledger
 	DayMicroUSD   int64 // UTC days
@@ -39,8 +40,19 @@ type Guard struct {
 	now    func() time.Time
 }
 
-// NewLedger starts a ledger at zero. It never replaces one.
-func NewLedger(path string) error {
+// header is the first line of a ledger: the limits it was started with. They
+// hold for every program that uses it, whatever that program is told.
+type header struct {
+	Total *int64 `json:"limit_total_micro_usd"`
+	Day   *int64 `json:"limit_day_micro_usd"`
+}
+
+// NewLedger starts a ledger at zero, with the most to spend from it in total
+// and in one day. It never replaces one.
+func NewLedger(path string, total, day int64) error {
+	if total <= 0 || total > Ceiling || day <= 0 || day > total {
+		return fmt.Errorf("inference: a ledger has a total limit of up to US$ %d, and a day limit within it", Ceiling/1_000_000)
+	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		return fmt.Errorf("inference: ledger: %w", err)
 	}
@@ -48,7 +60,7 @@ func NewLedger(path string) error {
 	if err != nil {
 		return fmt.Errorf("inference: ledger: %w", err)
 	}
-	return f.Close()
+	return errors.Join(put(f, header{&total, &day}), f.Close())
 }
 
 // NewGuard keeps its ledger in path, which NewLedger has made. Programs that
@@ -60,10 +72,22 @@ func NewGuard(next Completer, path string, l Limits) (*Guard, error) {
 	if l.Concurrent < 1 {
 		return nil, errors.New("inference: no calls at a time are allowed")
 	}
-	if _, err := os.Stat(path); err != nil {
-		return nil, fmt.Errorf("inference: without the ledger, what was spent is not known: %w", err)
+	g := &Guard{next: next, path: path, limits: l, slots: make(chan struct{}, l.Concurrent), now: time.Now}
+	s, err := ReadLedger(path)
+	if err != nil {
+		return nil, err
 	}
-	return &Guard{next: next, path: path, limits: l, slots: make(chan struct{}, l.Concurrent), now: time.Now}, nil
+	g.limits.TotalMicroUSD = min(l.TotalMicroUSD, s.TotalLimit)
+	g.limits.DayMicroUSD = min(l.DayMicroUSD, s.DayLimit)
+	return g, nil
+}
+
+// ReadLedger says what was spent, and out of how much.
+func ReadLedger(path string) (Spent, error) {
+	if _, err := os.Stat(path); err != nil {
+		return Spent{}, fmt.Errorf("inference: without the ledger, what was spent is not known: %w", err)
+	}
+	return (&Guard{path: path, now: time.Now}).Spent()
 }
 
 // entry is a line of the ledger. The last one with an id holds.
@@ -83,6 +107,8 @@ type entry struct {
 type Spent struct {
 	TotalMicroUSD int64            `json:"total_micro_usd"`
 	DayMicroUSD   int64            `json:"day_micro_usd"`
+	TotalLimit    int64            `json:"total_limit_micro_usd"` // of the ledger
+	DayLimit      int64            `json:"day_limit_micro_usd"`
 	Calls         int              `json:"calls"`
 	Usage         Usage            `json:"usage"`
 	ByTask        map[string]int64 `json:"by_task"`
@@ -204,8 +230,8 @@ func (g *Guard) locked(f func(*os.File) error) (err error) {
 	return f(file)
 }
 
-func put(f *os.File, e entry) error {
-	b, err := json.Marshal(e)
+func put(f *os.File, line any) error {
+	b, err := json.Marshal(line)
 	if err != nil {
 		return fmt.Errorf("inference: ledger: %w", err)
 	}
@@ -225,6 +251,16 @@ func (g *Guard) sum(f *os.File) (Spent, error) {
 	}
 	last := map[string]entry{}
 	sc := bufio.NewScanner(f)
+	var h header
+	if sc.Scan() {
+		if err := json.Unmarshal(sc.Bytes(), &h); err != nil {
+			h = header{}
+		}
+	}
+	if h.Total == nil || h.Day == nil {
+		return s, fmt.Errorf("inference: the ledger %s does not say how much may be spent", g.path)
+	}
+	s.TotalLimit, s.DayLimit = min(*h.Total, Ceiling), *h.Day
 	for sc.Scan() {
 		var e entry
 		if err := json.Unmarshal(sc.Bytes(), &e); err != nil || e.ID == "" || e.MicroUSD < 0 {

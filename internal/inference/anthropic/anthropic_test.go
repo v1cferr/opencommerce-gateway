@@ -121,3 +121,20 @@ func TestLive(t *testing.T) {
 	}
 	t.Logf("%s, %+v, US$ %.6f", r.Model, r.Usage, float64(r.CostMicroUSD)/1e6)
 }
+
+// A sign-in of a coding tool, put in the file by mistake, is never sent.
+func TestOnlyAnAPIKeyIsAKey(t *testing.T) {
+	for text, ok := range map[string]bool{"sk-ant-api-test\n": true, "sk-ant-oat-test": false, "eyJhbGciOi": false, " \n": false} {
+		path := filepath.Join(t.TempDir(), "key")
+		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := New(path)
+		if (err == nil) != ok {
+			t.Errorf("%q: %v", text, err)
+		}
+		if err != nil && strings.Contains(err.Error(), strings.TrimSpace(text)) && strings.TrimSpace(text) != "" {
+			t.Errorf("the text is in the error: %v", err)
+		}
+	}
+}

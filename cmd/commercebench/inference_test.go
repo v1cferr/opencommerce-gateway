@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -20,14 +21,20 @@ import (
 func TestPaidAnswersAreNeverAnAccident(t *testing.T) {
 	dir := t.TempDir()
 	key := filepath.Join(dir, "key")
-	if err := os.WriteFile(key, []byte("k"), 0o600); err != nil {
+	if err := os.WriteFile(key, []byte("sk-ant-api-test"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	ledger := filepath.Join(dir, "ledger.jsonl")
-	if out, err := command(t, "ledger", "-new", ledger); err != nil {
+	start := []string{"ledger", "-new", ledger, "-total-limit-usd", "10", "-day-limit-usd", "3"}
+	for name, args := range map[string][]string{"no limits": start[:3], "no day limit": start[:5], "a day over the total": append(slices.Clone(start[:6]), "11")} {
+		if _, err := command(t, args...); err == nil {
+			t.Errorf("a ledger was started with %s", name)
+		}
+	}
+	if out, err := command(t, start...); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	if _, err := command(t, "ledger", "-new", ledger); err == nil {
+	if _, err := command(t, start...); err == nil {
 		t.Error("the ledger was started again")
 	}
 	env := map[string]string{"OCG_ANTHROPIC_API_KEY_FILE": key, "OCG_INFERENCE_LEDGER": ledger}
@@ -58,11 +65,32 @@ func TestPaidAnswersAreNeverAnAccident(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	if b, err := os.ReadFile(ledger); err == nil && len(b) > 0 {
-		t.Errorf("something was reserved: %s", b)
+	var out bytes.Buffer
+	if err := run(context.Background(), []string{"ledger"}, func(k string) string { return env[k] }, &out, io.Discard); err != nil || !strings.Contains(out.String(), "US$ 0.0000 of 10.00 spent in all, and 0.0000 of 3.00 today (UTC), in 0 calls") {
+		t.Errorf("something was reserved, or the limits are others: %v\n%s", err, out.String())
 	}
 	if _, err := os.Stat(filepath.Join(dir, "out", "result-deterministic-D.json")); err == nil {
 		t.Error("a run without answers left a result")
+	}
+}
+
+// A worktree that is removed takes its ignored files with it.
+func TestPaidAnswersOutliveTheWorkingCopy(t *testing.T) {
+	for name, tc := range map[string]struct {
+		o    options
+		env  map[string]string
+		want string
+	}{
+		"the standard place": {options{}, map[string]string{"XDG_DATA_HOME": "/data", "HOME": "/home/x"}, "/data/opencommerce-gateway/inference/answers"},
+		"by default":         {options{}, map[string]string{"HOME": "/home/x"}, "/home/x/.local/share/opencommerce-gateway/inference/answers"},
+		"a relative place":   {options{}, map[string]string{"XDG_DATA_HOME": "data", "HOME": "/home/x"}, "/home/x/.local/share/opencommerce-gateway/inference/answers"},
+		"nowhere":            {options{}, nil, ""},
+		"another place":      {options{answers: "kept"}, nil, "kept"},
+	} {
+		got, err := tc.o.answersDir(func(k string) string { return tc.env[k] })
+		if got != tc.want || (err != nil) != (tc.want == "") {
+			t.Errorf("%s: %q, %v", name, got, err)
+		}
 	}
 }
 

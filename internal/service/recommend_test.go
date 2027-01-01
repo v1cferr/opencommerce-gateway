@@ -252,6 +252,18 @@ func TestTitleRelevance(t *testing.T) {
 		{"ssd kingston snv3s/2000g", "SSD Kingston NV3 SNV3S 2000G", relevanceMatch},
 		{"ssd kingston nv3 2000g", "SSD Kingston NV3 SNV3S/2000G", relevanceMatch},
 		{"ssd kingston nv3 2tb", "SSD Kingston NV3 SNV3S/2000G 2000GB", relevanceMatch},
+		{"ssd kingston sa400s37 960gb", "SSD Kingston A400 SA400S37 960G", relevanceOther},
+		// A word with a number before a weight is not a part number.
+		{"arroz 5kg", "Arroz Tipo1 5000g", relevanceMatch},
+		{"racao 15kg", "Racao Golden N1 15000g", relevanceMatch},
+		{"whey 1kg", "Whey Protein W100 1000g", relevanceMatch},
+		{"acucar 1kg", "Acucar Aurora 10x 1000g", relevanceMatch},
+		// Each of two sizes is read, wherever the first one is.
+		{"ssd 2tb", "SSD Aurora (2000GB 550MB)", relevanceMatch},
+		{"ssd 1tb", "1000GB 3500MB SSD Kingston", relevanceMatch},
+		{"pen drive 2gb", "Pen Drive Aurora (64GB 2000MB)", relevanceOther},
+		{"notebook 8gb", "Notebook Aurora 8192MB RAM 256GB SSD", relevanceMatch},
+		{"notebook 8gb", "Notebook Aurora 256GB SSD 8192 MB de memória", relevanceMatch},
 		// The size is one word, which is not the number of a model.
 		{"galaxy s24 1tb", "Galaxy S24 1000GB Ultra", relevanceOther},
 		{"echo dot 5", "Echo Dot 5000 g", relevanceOther},

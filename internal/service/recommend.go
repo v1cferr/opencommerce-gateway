@@ -127,6 +127,12 @@ type RecommendOutput struct {
 
 	// seen has every offer that was looked at, listed or not.
 	seen map[string]bool
+	// priced has the item price and the total of the offers that state their
+	// delivery.
+	priced map[string][2]commerce.Money
+	// lead is the lowest price of an offer that only lacks its delivery cost,
+	// listed or not.
+	lead *commerce.Money
 }
 
 // RecommendProducts searches every configured provider and recommends the
@@ -157,7 +163,7 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 	out := RecommendOutput{
 		Notice: Notice, Method: RecommendMethod, PriceBasis: basis, Alternatives: []Choice{}, ToCheck: []ToCheck{},
 		Sources: res.Sources, Partial: res.Partial, Rejected: res.Rejected,
-		Caveats: []string{CaveatPriceOnly, CaveatNoShipping}, seen: map[string]bool{},
+		Caveats: []string{CaveatPriceOnly, CaveatNoShipping}, seen: map[string]bool{}, priced: map[string][2]commerce.Money{},
 	}
 	var budget *commerce.Money
 	if basis == BasisDelivered {
@@ -202,13 +208,15 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 	}
 	groups := map[string][]cand{}
 	var order []string
-	undelivered := false
 	for _, o := range res.Offers {
 		out.seen[o.ID] = true
 		match := relevanceMatch
 		// An offer that states a GTIN passed the constraint on it.
 		if byTitle || !strings.HasPrefix(o.VariantID, "gtin:") {
 			match = titleRelevance(query, o.Title)
+		}
+		if in.MPN != "" && statesPartOfOther(in.Query, in.MPN, o.Title) {
+			match = relevanceOther
 		}
 		opinion, words := "", match
 		if o.Title != nil && o.Title.Value != nil {
@@ -281,10 +289,13 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 				if c.EstimatedTotal != nil {
 					c.Reason = "the delivery cost to this CEP is an estimate, not the shop's"
 				}
-				undelivered = true
+				if out.lead == nil || p.AmountMinor < out.lead.AmountMinor {
+					out.lead = &p
+				}
 				check(c)
 				continue
 			}
+			out.priced[o.ID] = [2]commerce.Money{p, *total}
 			if cost = *total; budget != nil {
 				if n, err := cost.Cmp(*budget); err != nil || n > 0 {
 					out.Rejected++
@@ -411,7 +422,7 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 	case out.Pick == nil:
 		out.Caveats = append(out.Caveats, CaveatNoConfirmed)
 	}
-	if undelivered {
+	if out.lead != nil {
 		out.Caveats = append(out.Caveats, CaveatNoDelivery)
 	}
 	if out.OtherProducts > 0 {

@@ -31,7 +31,9 @@ the list of pages that a store publishes for robots to read.
   through the same verifier as `verify_offer`. Nothing is recommended from an
   address alone.
 - **The rules of ADR 0009 apply to every file and page.** A store that starts
-  to refuse robots loses its list at once.
+  to refuse robots loses its list at once. Answering 401 or 403 to every file
+  of the list is a refusal too, whatever robots.txt says, and the store is
+  asked again only a day later.
 - **An answer 429 pauses the store for 10 minutes**, for searches and for the
   list.
 - **A search gives what it could read.** When some pages fail or time runs
