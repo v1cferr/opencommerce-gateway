@@ -33,7 +33,8 @@ type Usage struct {
 	Output     int64 `json:"output"`
 }
 
-func (u *Usage) add(v Usage) {
+// Add counts v too.
+func (u *Usage) Add(v Usage) {
 	u.Input += v.Input
 	u.CacheWrite += v.CacheWrite
 	u.CacheRead += v.CacheRead

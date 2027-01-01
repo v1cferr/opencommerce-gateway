@@ -82,10 +82,10 @@ var ErrTooLong = errors.New("inference: the conversation is too long")
 // every length.
 const maxChat = 400_000
 
-// mostChat is the most that the next reply can cost: every byte is a token
+// MostChat is the most that the next reply can cost: every byte is a token
 // that is written to the cache, and so is every token that the model used
 // before, since what it thought is sent back in a form that hides its length.
-func mostChat(c Chat) (int64, error) {
+func MostChat(c Chat) (int64, error) {
 	p, ok := prices[c.Model]
 	if !ok {
 		return 0, fmt.Errorf("%w: the price of model %q is not known", ErrNotSent, c.Model)
@@ -128,7 +128,7 @@ func (g *Guard) Talk(ctx context.Context, c Chat) (Reply, error) {
 	if g.talker == nil {
 		return Reply{}, fmt.Errorf("%w: this budget is for questions, not for conversations", ErrNotSent)
 	}
-	worst, err := mostChat(c)
+	worst, err := MostChat(c)
 	if err != nil {
 		return Reply{}, err
 	}

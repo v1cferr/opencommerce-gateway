@@ -47,7 +47,7 @@ func TestTalkIsInTheLedger(t *testing.T) {
 // answered, and what the model thought before, which comes back hidden.
 func TestTheMostAChatCanCost(t *testing.T) {
 	c := chat()
-	least, err := mostChat(c)
+	least, err := MostChat(c)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,20 +65,20 @@ func TestTheMostAChatCanCost(t *testing.T) {
 	} {
 		c := chat()
 		more(&c)
-		if got, err := mostChat(c); err != nil || got < least+125 {
+		if got, err := MostChat(c); err != nil || got < least+125 {
 			t.Errorf("%s: %d, want at least %d, %v", name, got, least+125, err)
 		}
 	}
 	c.Turns[0].Text = strings.Repeat("x", maxPrompt)
-	if _, err := mostChat(c); !errors.Is(err, ErrNotSent) || !errors.Is(err, ErrTooLong) {
+	if _, err := MostChat(c); !errors.Is(err, ErrNotSent) || !errors.Is(err, ErrTooLong) {
 		t.Errorf("a prompt whose price is another: %v", err)
 	}
 	c.Model = "claude-opus-5-6" // has one price for every length
-	if _, err := mostChat(c); err != nil {
+	if _, err := MostChat(c); err != nil {
 		t.Error(err)
 	}
 	c.Model = "claude-unknown"
-	if _, err := mostChat(c); !errors.Is(err, ErrNotSent) {
+	if _, err := MostChat(c); !errors.Is(err, ErrNotSent) {
 		t.Errorf("a model without a price: %v", err)
 	}
 }
@@ -107,7 +107,7 @@ func TestTalkThatFailedCounts(t *testing.T) {
 	g := talker(t, limits(), func(context.Context, Chat) (Reply, error) { return Reply{}, errors.New("cut") })
 	_, err := g.Talk(t.Context(), chat())
 	s, _ := g.Spent()
-	if worst, _ := mostChat(chat()); err == nil || s.TotalMicroUSD != worst {
+	if worst, _ := MostChat(chat()); err == nil || s.TotalMicroUSD != worst {
 		t.Errorf("%v, %+v", err, s)
 	}
 	g = talker(t, limits(), func(context.Context, Chat) (Reply, error) { return Reply{}, ErrNotSent })

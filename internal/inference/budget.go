@@ -296,7 +296,7 @@ func (g *Guard) sum(f *os.File) (Spent, error) {
 		s.Calls++
 		s.ByTask[e.Task] += e.MicroUSD
 		s.callsByTask[e.Task]++
-		s.Usage.add(e.Usage)
+		s.Usage.Add(e.Usage)
 	}
 	return s, nil
 }
