@@ -17,15 +17,17 @@
     "title": { "$ref": "#/$defs/text" },
     "request": { "$ref": "#/$defs/text", "description": "In the words of the person." },
     "open_questions": { "type": "array", "items": { "$ref": "#/$defs/text" }, "description": "What must be known before the case can be ready." },
+    "assumptions": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/text" }, "description": "What the author assumed in the place of the person, who has not confirmed it." },
     "acceptance": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/criterion" } },
     "queries": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/query" } },
+    "basket": { "$ref": "#/$defs/basket" },
     "watch": { "$ref": "#/$defs/watch" },
     "given": { "type": "array", "items": { "type": "string", "pattern": "^https://" }, "description": "Pages that somebody pointed to. The gateway did not find them." },
     "scenarios": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/scenario" } }
   },
   "if": { "properties": { "status": { "const": "ready" } } },
-  "then": { "required": ["split", "acceptance", "queries", "scenarios"] },
-  "else": { "properties": { "acceptance": false, "queries": false, "watch": false, "given": false, "scenarios": false, "split": false } },
+  "then": { "required": ["split", "acceptance", "scenarios"], "oneOf": [{ "required": ["queries"] }, { "required": ["basket"] }] },
+  "else": { "properties": { "acceptance": false, "queries": false, "basket": false, "watch": false, "given": false, "scenarios": false, "split": false } },
   "$defs": {
     "text": { "type": "string", "minLength": 1 },
     "money": { "type": "string", "pattern": "^[0-9]+(\\.[0-9]{1,2})?$", "description": "Reais, as text: a number would lose cents." },
@@ -60,6 +62,77 @@
         "alternatives": { "type": "integer", "minimum": 1, "maximum": 20 }
       }
     },
+    "basket": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["needs"],
+      "description": "A list to buy together. It takes the place of queries.",
+      "properties": {
+        "cep": { "$ref": "#/$defs/cep" },
+        "max_markets": { "type": "integer", "minimum": 1, "maximum": 3 },
+        "needs": { "type": "array", "minItems": 1, "maxItems": 14, "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["name", "query", "amount"],
+          "properties": {
+            "name": { "$ref": "#/$defs/text" },
+            "query": { "$ref": "#/$defs/text" },
+            "packaging": { "$ref": "#/$defs/text" },
+            "not": { "type": "array", "items": { "$ref": "#/$defs/text" } },
+            "amount": { "$ref": "#/$defs/amount" },
+            "substitutes": { "type": "array", "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["why", "query", "amount"],
+              "properties": {
+                "why": { "$ref": "#/$defs/text" },
+                "query": { "$ref": "#/$defs/text" },
+                "packaging": { "$ref": "#/$defs/text" },
+                "not": { "type": "array", "items": { "$ref": "#/$defs/text" } },
+                "amount": { "$ref": "#/$defs/amount" }
+              }
+            } }
+          }
+        } }
+      }
+    },
+    "amount": { "type": "string", "pattern": "^[0-9]+([.,][0-9]+)? ?(kg|g|ml|l|un)$" },
+    "terms": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "What a market adds to the items. Without delivery_fee it is not known.",
+      "properties": {
+        "delivery_fee": { "$ref": "#/$defs/money" },
+        "free_delivery_from": { "$ref": "#/$defs/money" },
+        "minimum_order": { "$ref": "#/$defs/money" },
+        "service_fee": { "$ref": "#/$defs/money" },
+        "coupons": { "type": "array", "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["code"],
+          "oneOf": [{ "required": ["off"] }, { "required": ["percent"] }],
+          "properties": {
+            "code": { "$ref": "#/$defs/text" },
+            "off": { "$ref": "#/$defs/money" },
+            "percent": { "type": "integer", "minimum": 1, "maximum": 100 },
+            "minimum_order": { "$ref": "#/$defs/money" },
+            "valid_until": { "$ref": "#/$defs/date" }
+          }
+        } }
+      }
+    },
+    "plan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["total", "buy"],
+      "description": "The right plan: pages with how many of each, and what is paid in all.",
+      "properties": {
+        "total": { "$ref": "#/$defs/money" },
+        "buy": { "type": "object", "minProperties": 1, "propertyNames": { "$ref": "#/$defs/page" }, "additionalProperties": { "type": "integer", "minimum": 1 } },
+        "missing": { "type": "array", "items": { "$ref": "#/$defs/text" } },
+        "substitutes": { "type": "boolean", "description": "It has something that was not asked for." }
+      }
+    },
     "watch": {
       "type": "object",
       "additionalProperties": false,
@@ -79,6 +152,7 @@
       "required": ["name", "steps"],
       "properties": {
         "name": { "$ref": "#/$defs/text" },
+        "max_markets": { "type": "integer", "minimum": 1, "maximum": 3, "description": "Over how many markets the list may be split here." },
         "regression_of": { "$ref": "#/$defs/text", "description": "The real mistake that this scenario repeats: what was seen, where and when." },
         "steps": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/step" } }
       }
@@ -90,6 +164,14 @@
       "properties": {
         "offers": { "type": "array", "items": { "$ref": "#/$defs/offer" } },
         "down": { "type": "array", "items": { "$ref": "#/$defs/text" }, "description": "Stores that do not answer on this day." },
+        "terms": { "type": "object", "additionalProperties": { "$ref": "#/$defs/terms" }, "description": "By host of the market." },
+        "plan": { "$ref": "#/$defs/plan" },
+        "no_plan": {
+          "type": "object",
+          "minProperties": 1,
+          "description": "Why there is no plan, by host of each market that is compared.",
+          "additionalProperties": { "type": "array", "minItems": 1, "items": { "enum": ["the delivery fee is not known", "the service fee is not known", "the items cost less than the minimum order"] } }
+        },
         "pick": { "$ref": "#/$defs/page" },
         "alerts": { "type": "array", "items": { "$ref": "#/$defs/text" } }
       }
@@ -113,6 +195,7 @@
         "text": { "$ref": "#/$defs/text" },
         "instalments_total": { "$ref": "#/$defs/money" },
         "match": { "type": "boolean" },
+        "fills": { "$ref": "#/$defs/text", "description": "In a basket: the name of the need that it fills, itself or as a declared substitute." },
         "unconfirmed": { "type": "boolean" },
         "duplicate": { "type": "boolean" }
       }

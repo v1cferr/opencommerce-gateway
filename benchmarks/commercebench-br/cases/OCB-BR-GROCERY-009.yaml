@@ -1,0 +1,79 @@
+# yaml-language-server: $schema=../schema/v1/case.schema.json
+schema_version: commercebench/v1
+id: OCB-BR-GROCERY-009
+version: 1
+status: ready
+domain: grocery
+category: recipe
+split: validation
+title: Another list, to see whether the first one was learned by heart
+request: Preciso de macarrão espaguete, molho de tomate em sachê, queijo ralado e café para a semana.
+assumptions:
+  - "The amounts: 1 kg of spaghetti, 600 g of sauce, 100 g of cheese and 500 g of coffee. No person asked for this list."
+
+acceptance:
+  - id: whole-order
+    text: The plan has everything on the list, in enough packs, for the lowest total.
+    scenarios: [everything in two markets, the names in another order]
+  - id: exact-things
+    text: Other packaging, other kinds and things that only mention an item are left out.
+    scenarios: [things that only look right]
+
+basket:
+  max_markets: 2
+  needs:
+    - {name: macarrão, query: macarrão espaguete, amount: 1 kg, not: [integral, instantâneo]}
+    - {name: molho, query: molho de tomate, packaging: sachê, amount: 600 g}
+    - {name: queijo, query: queijo ralado, amount: 100 g}
+    - {name: café, query: café torrado e moído, amount: 500 g, not: [descafeinado, cápsula]}
+
+scenarios:
+  - name: everything in two markets
+    steps:
+      - offers:
+          - &pasta {page: armazem-um.example/p/macarrao-espaguete-500g, title: Macarrão Espaguete Trigal 500g, price: "3.50", fills: macarrão}
+          - &sauce {page: armazem-um.example/p/molho-de-tomate-tradicional-sache-300g, title: Molho de Tomate Tradicional Horta Sachê 300g, price: "2.20", fills: molho}
+          - &cheese {page: armazem-um.example/p/queijo-ralado-50g, title: Queijo Ralado Serra Alta 50g, price: "4.10", fills: queijo}
+          - &coffee {page: armazem-um.example/p/cafe-torrado-e-moido-500g, title: Café Torrado e Moído Fazenda 500g, price: "22.00", fills: café}
+          - {page: armazem-dois.example/p/macarrao-espaguete-1kg, title: Macarrão Espaguete Trigal 1 kg, price: "6.50", fills: macarrão}
+          - {page: armazem-dois.example/p/cafe-torrado-e-moido-250g, title: Café Torrado e Moído Fazenda 250g, price: "9.00", fills: café}
+        terms:
+          armazem-um.example: {delivery_fee: "5.00", service_fee: "0", free_delivery_from: "20.00"}
+          armazem-dois.example: {delivery_fee: "3.00", service_fee: "0"}
+        plan: # 7.00 + 4.40 + 8.20 + 22.00; splitting saves 4.50 and costs 3.00 and 5.00
+          total: "41.60"
+          buy: &one
+            armazem-um.example/p/macarrao-espaguete-500g: 2
+            armazem-um.example/p/molho-de-tomate-tradicional-sache-300g: 2
+            armazem-um.example/p/queijo-ralado-50g: 2
+            armazem-um.example/p/cafe-torrado-e-moido-500g: 1
+
+  - name: the names in another order
+    steps:
+      - offers:
+          - {page: armazem-um.example/p/espaguete-macarrao-500g, title: Espaguete Macarrão Trigal 500 g, price: "3.50", fills: macarrão}
+          - {page: armazem-um.example/p/molho-tomate-sache-600g, title: Molho Tomate Horta 600g Sachê, price: "4.00", fills: molho}
+          - {page: armazem-um.example/p/queijo-parmesao-ralado-100g, title: Queijo Parmesão Ralado Serra Alta 100g, price: "7.90", fills: queijo}
+          - {page: armazem-um.example/p/cafe-fazenda-torrado-moido-500g, title: Café Fazenda Torrado Moído 0.5kg, price: "21.00", fills: café}
+        terms: {armazem-um.example: {delivery_fee: "5.00", service_fee: "0"}}
+        plan:
+          total: "44.90"
+          buy:
+            armazem-um.example/p/espaguete-macarrao-500g: 2
+            armazem-um.example/p/molho-tomate-sache-600g: 1
+            armazem-um.example/p/queijo-parmesao-ralado-100g: 1
+            armazem-um.example/p/cafe-fazenda-torrado-moido-500g: 1
+
+  - name: things that only look right
+    steps:
+      - offers:
+          - *pasta
+          - *sauce
+          - *cheese
+          - *coffee
+          - {page: armazem-um.example/p/macarrao-espaguete-integral-1kg, title: Macarrão Espaguete Integral 1kg, price: "1.00"}
+          - {page: armazem-um.example/p/molho-de-tomate-lata-600g, title: Molho de Tomate Horta Lata 600g, price: "1.00"}
+          - {page: armazem-um.example/p/torrada-com-queijo-ralado-100g, title: Torrada com Queijo Ralado 100g, price: "1.00"}
+          - {page: armazem-um.example/p/cafe-torrado-moido-descafeinado-500g, title: Café Torrado e Moído Descafeinado 500g, price: "1.00"}
+        terms: {armazem-um.example: {delivery_fee: "5.00", service_fee: "0", free_delivery_from: "20.00"}}
+        plan: {total: "41.60", buy: *one}

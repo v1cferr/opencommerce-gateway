@@ -21,6 +21,13 @@ func Report(w io.Writer, c Case, r Result) error {
 		if !v.Pass {
 			mark = "FAIL"
 		}
+		if c.Basket != nil {
+			p("%s  %s, day %d", mark, v.Scenario, v.Step)
+			if !v.Pass {
+				p("      plan   %s\n      wanted %s", v.GotPick, v.WantPick)
+			}
+			continue
+		}
 		p("%s  %s, day %d: alerts %v", mark, v.Scenario, v.Step, v.GotAlerts)
 		if !v.Pass {
 			p("      pick   %s\n      wanted %s, alerts %v", v.GotPick, v.WantPick, v.WantAlerts)
@@ -50,6 +57,12 @@ func Report(w io.Writer, c Case, r Result) error {
 			}
 		}
 	}
+	for i, a := range c.Assumptions {
+		if i == 0 {
+			p("\nAssumed, and not confirmed by the person")
+		}
+		p("  %s", a)
+	}
 	if len(r.Criteria) > 0 {
 		p("\nAcceptance")
 		for _, a := range r.Criteria {
@@ -69,7 +82,7 @@ func Report(w io.Writer, c Case, r Result) error {
 	if m.Success.Of > 0 {
 		p("  %-28s %d wrong, %d missed; cost of each task done: %s", "recommendations", m.FalsePositives, m.FalseNegatives, costPerSuccess(r))
 	}
-	if m.Scenarios.Of > 0 {
+	if m.Scenarios.Of > 0 && c.Basket == nil {
 		p("  %-28s %d right, %d false, %d missed, %d repeated", "alerts", m.AlertsRight, m.AlertsFalse, m.AlertsMissed, m.AlertsDuplicate)
 	}
 	for _, q := range c.Queries {
@@ -184,6 +197,13 @@ func Markdown(w io.Writer, c Case, rs []Result, h Human) error {
 	p := func(f string, a ...any) { fmt.Fprintf(&b, f+"\n", a...) }
 	p("# %s: %s\n", c.ID, c.Title)
 	p("> %s\n", strings.TrimSpace(c.Request))
+	if len(c.Assumptions) > 0 {
+		p("Assumed, and not confirmed by the person:\n")
+		for _, a := range c.Assumptions {
+			p("- %s", a)
+		}
+		p("")
+	}
 	p("## Runs\n")
 	rows := [][]string{{"Run", "Strategy", "Mode", "Split", "Case version", "At", "Revision"}}
 	for i, r := range rs {
