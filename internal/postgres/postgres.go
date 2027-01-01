@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -25,6 +26,15 @@ var migrations embed.FS
 // password, when not empty, overrides any password in url. Errors never
 // include the connection string, which may hold a password.
 func Open(ctx context.Context, url, password string) (*pgxpool.Pool, error) {
+	return open(ctx, url, password, nil)
+}
+
+// OpenReadOnly is Open for who only reads: the database refuses the rest.
+func OpenReadOnly(ctx context.Context, url, password string) (*pgxpool.Pool, error) {
+	return open(ctx, url, password, map[string]string{"default_transaction_read_only": "on"})
+}
+
+func open(ctx context.Context, url, password string, params map[string]string) (*pgxpool.Pool, error) {
 	cfg, err := pgxpool.ParseConfig(url)
 	if err != nil {
 		// pgx parse errors can quote the URL; drop the detail.
@@ -36,6 +46,7 @@ func Open(ctx context.Context, url, password string) (*pgxpool.Pool, error) {
 	cfg.MaxConns = 10
 	cfg.MaxConnIdleTime = 5 * time.Minute
 	cfg.ConnConfig.RuntimeParams["application_name"] = "opencommerce-gateway"
+	maps.Copy(cfg.ConnConfig.RuntimeParams, params)
 
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"net/http"
 	"sync"
 	"testing"
 	"time"
@@ -33,3 +34,13 @@ func waitFor(t *testing.T, what string, logs *safeBuffer, ok func() bool) {
 		}
 	}
 }
+
+type tokenTransport string
+
+func (tok tokenTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	r.Header.Set("Authorization", "Bearer "+string(tok))
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+func withToken(tok string) *http.Client { return &http.Client{Transport: tokenTransport(tok)} }
