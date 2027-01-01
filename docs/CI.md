@@ -18,6 +18,7 @@ without new commits.
 | `integration` | The same tests plus the PostgreSQL ones pass against a real database                    |
 | `security`    | govulncheck finds no reachable vulnerability; gitleaks finds no secret in the history   |
 | `image`       | The production image builds, starts, migrates, restarts and shuts down cleanly          |
+| `nix`         | The Nix package builds, with the hash of its Go modules. Not the virtual machine test   |
 | `ci-ok`       | Every job above succeeded. A failed, cancelled or skipped job fails it                  |
 
 CodeQL runs separately, through GitHub's default setup.
@@ -48,6 +49,8 @@ markdownlint-cli2 "**/*.md"
 actionlint && shellcheck scripts/*.sh && zizmor --strict-collection .
 scripts/mcp-contract.sh   # the MCP tools against origin/main
 scripts/smoke.sh   # builds and boots the image in a disposable environment
+nix build .#default --no-link
+nix build .#checks.x86_64-linux.remote -L --no-link   # by hand: needs KVM
 ```
 
 The integration tests need a database; see
@@ -64,6 +67,10 @@ touch your testbed.
   few minutes, revert the merge through a pull request and fix it calmly.
 - **`security`, with no change of yours:** a new vulnerability was published.
   Update the dependency in its own pull request.
+
+- **`nix`, "hash mismatch":** the Go modules changed. Put the hash that it got
+  in `vendorHash` of `nix/package.nix`. Pull requests of Dependabot need this
+  too.
 
 ## Dependency updates
 
