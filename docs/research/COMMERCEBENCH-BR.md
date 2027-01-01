@@ -24,7 +24,7 @@ A ready case has the ways to ask for the product, invented markets with a known 
 | `validation`  | See whether a change holds for other data | Everything, but no change is made to fit it     |
 | `held_out`    | Judge a release                           | Totals only, and each use is kept with a reason |
 
-A mistake found in a validation case is fixed against a new development scenario with another product. Pages of real stores have a split too (`-capture-split`), and the stricter of the two counts: a held-out case needs its `-reason` to be replayed, run live or recorded by hand as well. Those of 2026-12-31 were used to build the extraction, so they are development data. There is no held-out case yet: the author of the gateway should not write them. They can be kept in a private folder and used with `-cases`.
+A mistake found in a validation case is fixed against a new development scenario with another product. Pages of real stores have a split too (`-capture-split`), and the stricter of the two counts: a held-out case needs its `-reason` to be replayed, run live or recorded by hand as well. Those of 2026-12-31 were used to build the extraction, so they are development data. There is no held-out case yet, only held-out requests of the pilot: the author of the gateway should not write them. They can be kept in a private folder and used with `-cases`.
 
 [known-failures.yaml](../../benchmarks/commercebench-br/known-failures.yaml) lists what fails today. CI fails when something else fails, and when something listed there passes.
 
@@ -109,6 +109,46 @@ bench compare "$D/result-deterministic.json" "$D/result-deterministic-D.json"
 
 A failure of strategy D does not fail the command: it is what is being measured.
 
+## Pilot
+
+Thirty requests of a person in Brazil, in their words: exact products, versions that look alike, what fits what, a budget, units, ways to pay, stock, delivery, lists for a market, substitutes and requests that leave something open. What is right is not written down. The gateway answers from pages of real stores, and a person judges the offers.
+
+| Set           | Requests | Where it is                                                                                 |
+| ------------- | -------- | ------------------------------------------------------------------------------------------- |
+| `development` | 10       | [development.yaml](../../benchmarks/commercebench-br/pilot/development.yaml)                |
+| `validation`  | 10       | [validation.yaml](../../benchmarks/commercebench-br/pilot/validation.yaml)                  |
+| `held_out`    | 10       | Only on the maintainer's machine. An assistant that had not read the matching code wrote it |
+
+Every strategy answers from the same pages, kept once:
+
+```sh
+P=$DATA/commercebench/pilot/$(date +%F)/development
+
+# Once, free: real stores, one request every 10 seconds to each. Read their terms first.
+bench pilot capture -set benchmarks/commercebench-br/pilot/development.yaml -dir "$P" \
+  -max-requests 400 -stores www.kabum.com.br,patoloco.com.br -refresh 30m
+
+bench pilot run -dir "$P"                                         # A, offline
+bench pilot run -dir "$P" -strategy D -estimate                   # what D would ask, and its price at most; asks nothing
+bench pilot run -dir "$P" -strategy D -spend-up-to-usd 1.00       # D, which costs money: see above
+
+bench pilot review -dir "$P"                                      # a page in the browser, in Portuguese
+bench pilot score -dir "$P"
+```
+
+The page shows each offer once, in an order that says nothing, and not who proposed it. Answers are kept as they are given, and one can stop and go on another day. Run both strategies before the review when that is possible. If D runs later, what it proposes is new on the page, mixed with as many offers that nobody proposed: that is less blind, and the report of such a review has to say so. Held-out requests print totals only and need a `-reason`, which is kept.
+
+Answers belong to the requests, pages and lists that they were given about. Another capture needs another folder, a result of other pages is refused, and so are two results of different versions of this program.
+
+What the numbers leave out:
+
+- Recall is over the offers that were judged. A store reads at most four pages for a question, those whose address fits the words, so a good page with another address is missed by A and by D alike.
+- A request counts for both strategies or for neither. It counts when the first offer of each was judged yes or no. Where one of them recommended nothing, every offer on the page has to be judged, and the person must not know a better one. Precision and recall at five need all the offers that were shown.
+- Precision and recall are over requests where something was right. A wrong offer where nothing was right is among the "wrong first offers".
+- The cost of a task done has only the requests for one product that were measured. The time is without the stores, whose answers were kept.
+- A model judges titles of the pages that were read. It cannot find others.
+- The person says whether an offer is the thing asked for. Prices and delivery are not checked again, so "tasks done" here means the right product first, or rightly none. An offer that its page shows as sold out, over the budget or without a sure price is rightly not recommended.
+
 ## What a live run keeps
 
 The folder is private to its owner and never goes to Git. Copy it with `cp -a`: a `.gitignore` in it keeps it out of any repository, and `*` would leave that file behind.
@@ -124,6 +164,9 @@ The folder is private to its owner and never goes to Git. Copy it with `cp -a`: 
 | `truth.json`               | Optional. What is known about pages, and whether an assistant or a person judged it  |
 | `review.csv`               | The blind sheet                                                                      |
 | `review-key.json`          | Who said what. Not to be opened before the sheet is filled in                        |
+| `set.yaml`                 | Pilot: the requests, as they were when the pages were kept                           |
+| `sheet.json`               | Pilot: what the page shows. It names no strategy                                     |
+| `answers.json`             | Pilot: what the person answered                                                      |
 
 ## Metrics
 
@@ -147,11 +190,11 @@ RVP@K, the count of the first K results with a relevant, verified offer and veri
 - Words alone recommend a used item when the person does not ask for a new one, and cannot tell a page whose title names one model and whose part number is of another.
 - Words tell a model from its versions only when the version is one of the common names and letters, such as "Pro", "XT" or "12400 F". A name that only one maker uses, "HyperSpeed", or the number of a later generation, "Superlight 2", passes for the model. A part number settles it.
 - A title that leaves out a word of the question, such as "mouse", is not matched.
-- Two cases and few stores allow no conclusion about quality in general.
+- Three products, two lists and few stores allow no conclusion about quality in general.
 
 ## Next
 
-About 30 queries, then 200: exact products, several constraints, delivery, compatibility, ambiguity and hostile input, with other categories. Then the same questions to other systems, close in time, with versions, costs and failures recorded, and blind human judgment.
+The blind review of the pilot, and strategy D on the same pages. Then about 200 requests, with other categories and hostile input. Then the same questions to other systems, close in time, with versions, costs and failures recorded, and blind human judgment.
 
 References to verify before use:
 

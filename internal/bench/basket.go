@@ -227,14 +227,19 @@ func (r *Result) basket(ctx context.Context, svc *service.Service, in service.Ba
 			got, a.Verdict.Right = "error: "+a.Error, false
 		}
 		r.Verdicts = append(r.Verdicts, Verdict{Scenario: s.Name, Step: i + 1, WantPick: want, GotPick: got, Pass: want == got})
-		for id, o := range out.Offers {
-			withoutCEP(&o)
-			out.Offers[id] = o
-		}
-		for j := range out.ToCheck {
-			withoutCEP(&out.ToCheck[j].Offer)
-		}
+		hideBasket(out)
 		r.Answers = append(r.Answers, a)
+	}
+}
+
+// hideBasket masks where the person lives in what a run keeps.
+func hideBasket(out service.BasketOutput) {
+	for id, o := range out.Offers {
+		withoutCEP(&o)
+		out.Offers[id] = o
+	}
+	for i := range out.ToCheck {
+		withoutCEP(&out.ToCheck[i].Offer)
 	}
 }
 

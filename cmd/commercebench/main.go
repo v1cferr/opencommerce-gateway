@@ -13,10 +13,12 @@
 //	commercebench review -dir D                 a blind sheet for a person to fill in
 //	commercebench score -dir D                  what the person said
 //	commercebench report -dir D                 all of a folder, in Markdown
+//	commercebench pilot                         requests that a person judges: see its own help
 //	commercebench ledger                        what was paid to models, and out of how much
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/csv"
 	"encoding/json"
@@ -67,7 +69,10 @@ type options struct {
 
 func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("say list, strategies, run, compare, record, review, score, report or ledger")
+		return errors.New("say list, strategies, run, compare, record, review, score, report, ledger or pilot")
+	}
+	if args[0] == "pilot" {
+		return runPilot(ctx, args[1:], getenv, stdout, stderr)
 	}
 	var o options
 	f := flag.NewFlagSet(args[0], flag.ContinueOnError)
@@ -100,12 +105,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		f.DurationVar(&o.refresh, "refresh", 15*time.Minute, "live: time to read the stores' lists of pages")
 		f.StringVar(&o.captureSplit, "capture-split", bench.Development, "live: what the kept pages may be used for: development, validation or held_out")
 		f.StringVar(&o.strategy, "strategy", "A", "A or D: see strategies")
-		f.StringVar(&o.model, "model", "claude-opus-5-6", "D: the model")
-		f.StringVar(&o.effort, "effort", "medium", "D: how much the model thinks: low, medium, high, xhigh or max")
-		f.StringVar(&o.answers, "answers", "", "D: folder of the kept answers; by default inference/answers in the data folder of this project")
-		f.StringVar(&o.spend, "spend-up-to-usd", "", "D: pay for answers that are not kept, up to this much in this run; without it nothing is paid")
-		f.StringVar(&o.spendDay, "day-limit-usd", "", "D: the most to pay in one day, over all runs, when it is less than the ledger allows")
-		f.IntVar(&o.maxCalls, "max-calls", 200, "D: the most questions to pay for in this run")
+		o.modelFlags(f)
 	case "record":
 		f.StringVar(&o.strategy, "strategy", "", "strategy whose answers are recorded: see strategies")
 		f.StringVar(&o.reason, "reason", "", "held_out: why it is used now; it is kept on record")
@@ -267,18 +267,24 @@ func runCases(ctx context.Context, o options, getenv func(string) string, stdout
 
 // onRecord notes the use of a held-out case next to the cases.
 func onRecord(o options, r bench.Result, failed bool) error {
-	model := ""
-	if o.strategy == "D" {
+	return logHeldOut(filepath.Dir(filepath.Clean(o.cases)), "run", o, r, failed)
+}
+
+func logHeldOut(dir, use string, o options, r bench.Result, failed bool) error {
+	strategy, model := cmp.Or(o.strategy, r.Strategy), ""
+	if r.Inference != nil {
+		model = r.Inference.Model
+	} else if o.strategy == "D" {
 		model = o.model
 	}
 	b, err := json.Marshal(map[string]any{
-		"case": r.Case, "case_version": r.CaseVersion, "mode": r.Mode, "strategy": o.strategy, "model": model, "failed": failed, "revision": r.Revision, "at": r.StartedAt, "reason": o.reason,
+		"case": r.Case, "case_version": r.CaseVersion, "mode": r.Mode, "use": use, "strategy": strategy, "model": model, "failed": failed, "revision": r.Revision, "at": r.StartedAt, "reason": o.reason,
 		"scenario_days": r.Metrics.Scenarios, "tasks_done": r.Metrics.Success,
 	})
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(filepath.Join(filepath.Dir(filepath.Clean(o.cases)), "held-out-log.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // G304: the operator chooses the folder.
+	f, err := os.OpenFile(filepath.Join(dir, "held-out-log.jsonl"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // G304: the operator chooses the folder.
 	if err != nil {
 		return err
 	}
@@ -292,6 +298,48 @@ type kept struct {
 	Split string `json:"split"`
 }
 
+// live is the world of real stores, whose pages are kept in -dir as pages of k.
+func (o options) live(k kept) (bench.World, *capture.Recorder, error) {
+	w := bench.World{Mode: "live", Dir: o.dir}
+	if o.maxRequests <= 0 || o.stores == "" || o.gap < 5*time.Second {
+		return w, nil, errors.New("live needs -stores, -max-requests, and a -gap of at least 5s")
+	}
+	w.Stores, w.Gap, w.Refresh = strings.Split(o.stores, ","), o.gap, o.refresh
+	rec, err := capture.NewRecorder(nil, o.dir, o.maxRequests)
+	if err != nil {
+		return w, nil, err
+	}
+	w.Fetcher = func(e egress.Config) jsonld.Fetcher { return rec.With(egress.New(e)) }
+	return w, rec, errors.Join(save(o.dir, "stores.json", w.Stores), save(o.dir, "capture.json", k))
+}
+
+// replay is the world of the pages that are kept in -dir, which have to be of
+// the case that k names. Their split comes with them.
+func (o options) replay(k *kept) (bench.World, *capture.Replayer, error) {
+	w := bench.World{Mode: "replay", Dir: o.dir, Gap: -1}
+	if err := capture.Protect(o.dir); err != nil { // a copy may have lost this
+		return w, nil, err
+	}
+	rep, err := capture.Open(o.dir)
+	if err != nil {
+		return w, nil, err
+	}
+	if err := read(o.dir, "stores.json", &w.Stores); err != nil {
+		return w, nil, err
+	}
+	want := k.Case
+	if err := read(o.dir, "capture.json", k); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return w, nil, err
+	}
+	if k.Case != want {
+		return w, nil, fmt.Errorf("the pages in %s are of %s", o.dir, k.Case)
+	}
+	at := rep.Time()
+	w.Now = func() time.Time { return at }
+	w.Fetcher = func(egress.Config) jsonld.Fetcher { return rep }
+	return w, rep, nil
+}
+
 func runPages(ctx context.Context, o options, c bench.Case, m *inference.Meaning, cep string, stdout io.Writer, logger *slog.Logger) error {
 	if o.dir == "" {
 		return errors.New("-dir is needed to keep or replay pages")
@@ -299,59 +347,38 @@ func runPages(ctx context.Context, o options, c bench.Case, m *inference.Meaning
 	if cep != "" {
 		c.SetCEP(cep)
 	}
-	w := bench.World{Mode: o.mode, Dir: o.dir, Meaning: m}
-	if err := read(o.dir, "truth.json", &w.Truth); err != nil && !errors.Is(err, os.ErrNotExist) {
+	var truth []bench.Truth
+	if err := read(o.dir, "truth.json", &truth); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
+	var w bench.World
 	var requests func() int
 	switch o.mode {
 	case "live":
-		if o.maxRequests <= 0 || o.stores == "" || o.gap < 5*time.Second {
-			return errors.New("live needs -stores, -max-requests, and a -gap of at least 5s")
-		}
 		if !slices.Contains([]string{bench.Development, bench.Validation, bench.HeldOut}, o.captureSplit) {
 			return fmt.Errorf("unknown -capture-split %q", o.captureSplit)
 		}
-		w.Stores, w.Gap, w.Refresh = strings.Split(o.stores, ","), o.gap, o.refresh
-		rec, err := capture.NewRecorder(nil, o.dir, o.maxRequests)
-		if err != nil {
-			return err
-		}
-		w.Fetcher = func(e egress.Config) jsonld.Fetcher { return rec.With(egress.New(e)) }
-		requests = rec.Requests
 		c.Split = bench.Stricter(c.Split, o.captureSplit)
-		if err := errors.Join(save(o.dir, "stores.json", w.Stores), save(o.dir, "capture.json", kept{c.ID, c.Split})); err != nil {
-			return err
-		}
-	case "replay":
-		if err := capture.Protect(o.dir); err != nil { // a copy may have lost this
-			return err
-		}
-		rep, err := capture.Open(o.dir)
+		world, rec, err := o.live(kept{c.ID, c.Split})
 		if err != nil {
 			return err
 		}
-		if err := read(o.dir, "stores.json", &w.Stores); err != nil {
-			return err
-		}
+		w, requests = world, rec.Requests
+	case "replay":
 		k := kept{c.ID, bench.Development} // folders older than capture.json
-		if err := read(o.dir, "capture.json", &k); err != nil && !errors.Is(err, os.ErrNotExist) {
+		world, rep, err := o.replay(&k)
+		if err != nil {
 			return err
 		}
-		if k.Case != c.ID {
-			return fmt.Errorf("the pages in %s are of %s", o.dir, k.Case)
-		}
+		w, requests = world, rep.Requests
 		c.Split = bench.Stricter(c.Split, k.Split)
-		at := rep.Time()
-		w.Now, w.Gap = func() time.Time { return at }, -1
-		w.Fetcher = func(egress.Config) jsonld.Fetcher { return rep }
-		requests = rep.Requests
 	default:
 		return fmt.Errorf("unknown mode %q", o.mode)
 	}
 	if c.Split == bench.HeldOut && o.reason == "" {
 		return errors.New("held-out pages need -reason: each use makes them less independent")
 	}
+	w.Truth, w.Meaning = truth, m
 	r, err := bench.Pages(ctx, c, w, logger)
 	if err != nil {
 		if c.Split == bench.HeldOut {
@@ -585,7 +612,12 @@ func save(dir, name string, v any) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, name), append(b, '\n'), 0o600) //nolint:gosec // G703: the operator chooses the folder.
+	// A program that ends half-way leaves the old file.
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path+".tmp", append(b, '\n'), 0o600); err != nil { //nolint:gosec // G703: the operator chooses the folder.
+		return err
+	}
+	return os.Rename(path+".tmp", path) //nolint:gosec // G703: as above.
 }
 
 func read(dir, name string, v any) error {
@@ -594,4 +626,14 @@ func read(dir, name string, v any) error {
 		return err
 	}
 	return json.Unmarshal(b, v)
+}
+
+// modelFlags are the options of strategy D.
+func (o *options) modelFlags(f *flag.FlagSet) {
+	f.StringVar(&o.model, "model", "claude-opus-5-6", "D: the model")
+	f.StringVar(&o.effort, "effort", "medium", "D: how much the model thinks: low, medium, high, xhigh or max")
+	f.StringVar(&o.answers, "answers", "", "D: folder of the kept answers; by default inference/answers in the data folder of this project")
+	f.StringVar(&o.spend, "spend-up-to-usd", "", "D: pay for answers that are not kept, up to this much in this run; without it nothing is paid")
+	f.StringVar(&o.spendDay, "day-limit-usd", "", "D: the most to pay in one day, over all runs, when it is less than the ledger allows")
+	f.IntVar(&o.maxCalls, "max-calls", 200, "D: the most questions to pay for in this run")
 }

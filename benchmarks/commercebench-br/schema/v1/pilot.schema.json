@@ -1,0 +1,55 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/v1cferr/opencommerce-gateway/benchmarks/commercebench-br/schema/v1/pilot.schema.json",
+  "title": "CommerceBench-BR pilot, version commercebench-pilot/v1",
+  "description": "Requests that are answered from pages of real stores and judged by a person. They have no right answer written down: see rules.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "version", "split", "needs"],
+  "properties": {
+    "schema_version": { "const": "commercebench-pilot/v1" },
+    "version": { "type": "integer", "minimum": 1, "description": "Goes up when a request or a rule changes." },
+    "split": { "enum": ["development", "validation", "held_out"] },
+    "needs": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/need" } }
+  },
+  "$defs": {
+    "need": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "topics", "request", "rules"],
+      "oneOf": [{ "required": ["ask"] }, { "required": ["basket"] }],
+      "properties": {
+        "id": { "type": "string", "pattern": "^P[DVF]-[0-9]{2}$" },
+        "topics": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "enum": ["exact", "variant", "compatibility", "budget", "units", "payment", "availability", "freight", "basket", "substitution", "ambiguous"] }
+        },
+        "request": { "$ref": "case.schema.json#/$defs/text", "description": "In the words of a person, in Brazilian Portuguese." },
+        "rules": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "case.schema.json#/$defs/text" },
+          "description": "What an offer must have to answer the request, in Portuguese: the person who judges reads them."
+        },
+        "ask": { "$ref": "#/$defs/ask" },
+        "basket": { "$ref": "case.schema.json#/$defs/basket" }
+      }
+    },
+    "ask": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["query"],
+      "description": "How the gateway is asked. Every strategy gets the same.",
+      "properties": {
+        "query": { "$ref": "case.schema.json#/$defs/text" },
+        "cep": { "$ref": "case.schema.json#/$defs/cep" },
+        "max_price": { "$ref": "case.schema.json#/$defs/money" },
+        "mpn": { "$ref": "case.schema.json#/$defs/text" },
+        "gtin": { "$ref": "case.schema.json#/$defs/text" },
+        "new_only": { "type": "boolean" },
+        "price_basis": { "enum": ["item", "delivered"] }
+      }
+    }
+  }
+}
