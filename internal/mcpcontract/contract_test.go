@@ -96,15 +96,20 @@ func TestDiff(t *testing.T) {
 		"input: a bound is gone":       {in: [2]string{`,"enum":["item","delivered"]`, ``}, changes: 1},
 		"input: takes other fields":    {in: [2]string{`"additionalProperties":false,"required":["query"]`, `"required":["query"]`}, changes: 1},
 
-		"output: new field":           {out: [2]string{`"price":`, `"stock":{"type":"string"},"price":`}, changes: 1},
-		"output: field is gone":       {out: [2]string{`,"price":{"type":"integer"}`, ``}, changes: 1, breaking: true},
-		"output: list is gone":        {out: [2]string{`"offers":{"type":["null","array"]`, `"items":{"type":["null","array"]`}, changes: 2, breaking: true},
-		"output: may be left out":     {out: [2]string{`"required":["id"],`, ``}, changes: 1, breaking: true},
-		"output: always there":        {out: [2]string{`["id"]`, `["id","price"]`}, changes: 1},
-		"output: another type":        {out: [2]string{`"integer"`, `"number"`}, changes: 1, breaking: true},
-		"output: may be null":         {out: [2]string{`"price":{"type":"integer"`, `"price":{"type":["integer","null"]`}, changes: 1, breaking: true},
-		"output: never null":          {out: [2]string{`["null","array"]`, `"array"`}, changes: 1},
-		"output: map of other things": {out: [2]string{`"additionalProperties":{"type":"string"}`, `"additionalProperties":{"type":"integer"}`}, changes: 1, breaking: true},
+		"output: new field":            {out: [2]string{`"price":`, `"stock":{"type":"string"},"price":`}, changes: 1},
+		"output: field is gone":        {out: [2]string{`,"price":{"type":"integer"}`, ``}, changes: 1, breaking: true},
+		"output: map has a new name":   {out: [2]string{`"verdicts"`, `"votes"`}, changes: 2, breaking: true},
+		"output: may be left out":      {out: [2]string{`"required":["id"],`, ``}, changes: 1, breaking: true},
+		"output: new and always there": {out: [2]string{`["id"],"properties":{`, `["id","n"],"properties":{"n":{"type":"integer"},`}, changes: 1},
+		"output: new bound":            {out: [2]string{`"price":{`, `"price":{"minimum":0,`}, changes: 1},
+		"output: in a map, the same":   {out: [2]string{`"additionalProperties":{"type":"string"}`, `"properties":{"k":{"type":"string"}},"additionalProperties":{"type":"string"}`}, changes: 1},
+		"output: in a map, another":    {out: [2]string{`"additionalProperties":{"type":"string"}`, `"properties":{"k":{"type":"integer"}},"additionalProperties":{"type":"string"}`}, changes: 1, breaking: true},
+		"input: a wider number":        {in: [2]string{`["integer","null"]`, `["number","null"]`}, changes: 1},
+		"output: always there":         {out: [2]string{`["id"]`, `["id","price"]`}, changes: 1},
+		"output: another type":         {out: [2]string{`"integer"`, `"number"`}, changes: 1, breaking: true},
+		"output: may be null":          {out: [2]string{`"price":{"type":"integer"`, `"price":{"type":["integer","null"]`}, changes: 1, breaking: true},
+		"output: never null":           {out: [2]string{`["null","array"]`, `"array"`}, changes: 1},
+		"output: map of other things":  {out: [2]string{`"additionalProperties":{"type":"string"}`, `"additionalProperties":{"type":"integer"}`}, changes: 1, breaking: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			in, out := input, output
@@ -153,7 +158,10 @@ func TestWhatIsNotAContract(t *testing.T) {
 			t.Errorf("%s was read", s)
 		}
 	}
-	for _, s := range []string{`{"type":"string"}`, `{"type":"object","anyOf":[]}`, `{"type":"object","properties":{"a.b":{}}}`, `[]`} {
+	for _, s := range []string{`{"type":"string"}`, `{"type":"object","anyOf":[]}`, `{"type":"object","properties":{"a.b":{}}}`, `[]`,
+		// Something would be lost, and a change of it not seen.
+		`{"type":"object","properties":{"a":{"properties":{"b":{"type":"string"}}}}}`, `{"type":"object","properties":{"a":{"items":{"type":"string"}}}}`,
+		`{"type":"object","properties":{"a":false}}`, `{"type":"object","required":["a"]}`} {
 		if _, err := Of("1.0", []*mcp.Tool{{Name: "x", InputSchema: json.RawMessage(s)}}); err == nil {
 			t.Errorf("%s was taken", s)
 		}

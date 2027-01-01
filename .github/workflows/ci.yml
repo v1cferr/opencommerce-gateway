@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # edited is for another base branch: the contracts are compared with it.
+    types: [opened, synchronize, reopened, edited]
   schedule:
     # New vulnerabilities appear without new commits: re-check main weekly.
     - cron: "17 6 * * 1"

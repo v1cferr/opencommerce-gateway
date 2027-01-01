@@ -89,16 +89,22 @@ func TestCheckARunningGateway(t *testing.T) {
 // What could not be looked at is not called incompatible, nor fine.
 func TestCheckThatCannotTell(t *testing.T) {
 	bad := write(t, "bad", "Bearer secret-of-the-test")
+	colon := write(t, "colon", "Authorization Bearer secret-of-the-test:x")
+	long := write(t, "long", "X-A: "+strings.Repeat("a", 70_000)+"\nAuthorization: Bearer secret-of-the-test")
 	for name, args := range map[string][]string{
 		"no token":         {"check", "-endpoint", gateway(t, "search")},
 		"nobody there":     {"check", "-endpoint", "http://127.0.0.1:1/mcp"},
 		"headers, no name": {"check", "-endpoint", gateway(t, "search"), "-headers-file", bad},
+		"a space in one":   {"check", "-endpoint", gateway(t, "search"), "-headers-file", colon},
+		"a line too long":  {"check", "-endpoint", gateway(t, "search"), "-headers-file", long},
 		"no endpoint":      {"check"},
 		"no such file":     {"diff", "nowhere.json", "nowhere.json"},
 		"nothing":          nil,
 	} {
 		err := run(t.Context(), args, &bytes.Buffer{})
 		if err == nil || errors.Is(err, errBreaks) {
+			t.Errorf("%s: %v", name, err)
+		} else if strings.Contains(name, "line") && !strings.Contains(err.Error(), "too long") {
 			t.Errorf("%s: %v", name, err)
 		} else if strings.Contains(err.Error(), "secret-of-the-test") {
 			t.Errorf("%s: a credential is in the error: %v", name, err)

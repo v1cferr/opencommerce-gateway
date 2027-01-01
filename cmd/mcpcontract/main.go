@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"golang.org/x/net/http/httpguts"
 
 	contracts "github.com/v1cferr/opencommerce-gateway/api/mcp"
 	"github.com/v1cferr/opencommerce-gateway/internal/mcpcontract"
@@ -142,17 +143,22 @@ func readHeaders(path string) (http.Header, error) {
 		return nil, err
 	}
 	h := http.Header{}
-	for s := bufio.NewScanner(bytes.NewReader(b)); s.Scan(); {
+	s := bufio.NewScanner(bytes.NewReader(b))
+	for s.Scan() {
 		line := strings.TrimSpace(s.Text())
 		if line == "" {
 			continue
 		}
 		name, value, ok := strings.Cut(line, ":")
-		if !ok || strings.TrimSpace(value) == "" {
+		name, value = strings.TrimSpace(name), strings.TrimSpace(value)
+		if !ok || value == "" || !httpguts.ValidHeaderFieldName(name) || !httpguts.ValidHeaderFieldValue(value) {
 			// The line may be a credential: it is not repeated.
 			return nil, fmt.Errorf("%s: a line is not \"Name: value\"", path)
 		}
-		h.Add(strings.TrimSpace(name), strings.TrimSpace(value))
+		h.Add(name, value)
+	}
+	if err := s.Err(); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
 	}
 	return h, nil
 }

@@ -137,8 +137,18 @@ func (f Fields) add(path string, s map[string]any, required bool) (Field, error)
 		}
 		slices.Sort(self.Types)
 	}
+	// What says something of its fields has to say that it is an object, or they
+	// would be lost here.
+	for key, kind := range map[string]string{"properties": "object", "required": "object", "additionalProperties": "object", "items": "array"} {
+		if _, ok := s[key]; ok && !slices.Contains(self.Types, kind) {
+			return self, fmt.Errorf("%q has %s and is not an %s", path, key, kind)
+		}
+	}
 	child := func(at string, v any, required bool) error {
 		sub, ok := v.(map[string]any)
+		if v == false {
+			return fmt.Errorf("%s accepts nothing", at)
+		}
 		if !ok { // true, or nothing said
 			sub = nil
 		}
@@ -149,6 +159,11 @@ func (f Fields) add(path string, s map[string]any, required bool) (Field, error)
 	if slices.Contains(self.Types, "object") {
 		must, _ := s["required"].([]any)
 		props, _ := s["properties"].(map[string]any)
+		for _, name := range must {
+			if _, ok := props[fmt.Sprint(name)]; !ok {
+				return self, fmt.Errorf("%q needs %v, and does not say what it is", path, name)
+			}
+		}
 		for name, v := range props {
 			if name == "" || strings.ContainsAny(name, ".[]{} ") {
 				return self, fmt.Errorf("a field is named %q", name)
@@ -267,20 +282,34 @@ func (f Fields) diff(to Fields, side string, input bool, add func(bool, string, 
 			add(true, "%s %s is gone", side, path)
 			continue
 		case !had:
-			add(input && b.Required, "%s %s is new: %s", side, path, b)
+			breaking := input && b.Required
+			// A map had this name already, with a value of the type of the map.
+			if old, ok := f[parent(path)+"{}"]; ok {
+				breaking = breaking || !fits(old, b, input) || !slices.Equal(old.Types, []string{"any"}) && !plain(b)
+			}
+			add(breaking, "%s %s is new: %s", side, path, b)
 			continue
 		}
 		if a.String() == b.String() {
 			continue
 		}
-		// What is sent may be allowed more, and what comes back may not.
-		less, more := a, b
-		if !input {
-			less, more = b, a
-		}
-		ok := within(less.Types, more.Types) && (less.Rest == more.Rest || more.Rest == "") && (less.Required || !more.Required)
-		add(!ok, "%s %s was %q and is %q", side, path, a, b)
+		add(!fits(a, b, input), "%s %s was %q and is %q", side, path, a, b)
 	}
+}
+
+// fits tells whether a client of a can go on with b: what is sent may be
+// allowed more, and what comes back may not.
+func fits(a, b Field, input bool) bool {
+	less, more := a, b
+	if !input {
+		less, more = b, a
+	}
+	return within(less.Types, more.Types) && (less.Rest == more.Rest || more.Rest == "") && (less.Required || !more.Required)
+}
+
+// plain is for a value without fields of its own.
+func plain(f Field) bool {
+	return !slices.ContainsFunc(f.Types, func(t string) bool { return t == "object" || t == "array" || t == "any" })
 }
 
 func within(less, more []string) bool {
@@ -288,7 +317,7 @@ func within(less, more []string) bool {
 		return true
 	}
 	for _, t := range less {
-		if !slices.Contains(more, t) {
+		if !slices.Contains(more, t) && (t != "integer" || !slices.Contains(more, "number")) {
 			return false
 		}
 	}

@@ -191,3 +191,44 @@ func TestMCPAnswersAreWhole(t *testing.T) {
 		}
 	}
 }
+
+// From version 2026-07-28 on a request says in headers what it asks for, and a
+// proxy that drops them breaks it. Only then can a client have a stream.
+func TestTheNewestMCPNeedsItsHeaders(t *testing.T) {
+	u, _ := backend(t)
+	const meta = `"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"c","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}`
+	for name, tc := range map[string]struct {
+		method, params string
+		header         map[string]string
+		code           int
+		stream         bool
+	}{
+		"list":             {"tools/list", "", map[string]string{"Mcp-Method": "tools/list"}, http.StatusOK, false},
+		"call":             {"tools/call", `"name":"search_products","arguments":{"query":"fone"},`, map[string]string{"Mcp-Method": "tools/call", "Mcp-Name": "search_products"}, http.StatusOK, false},
+		"without a method": {"tools/list", "", nil, http.StatusBadRequest, false},
+		"without a name":   {"tools/call", `"name":"search_products","arguments":{"query":"fone"},`, map[string]string{"Mcp-Method": "tools/call"}, http.StatusBadRequest, false},
+		"subscription":     {"subscriptions/listen", `"notifications":{"toolsListChanged":true},`, map[string]string{"Mcp-Method": "subscriptions/listen"}, http.StatusOK, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			body := `{"jsonrpc":"2.0","id":1,"method":"` + tc.method + `","params":{` + tc.params + meta + `}}`
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, u.String()+"/mcp", strings.NewReader(body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", "application/json, text/event-stream")
+			req.Header.Set("Mcp-Protocol-Version", "2026-07-28")
+			for k, v := range tc.header {
+				req.Header.Set(k, v)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			_ = resp.Body.Close()
+			if stream := resp.Header.Get("Content-Type") == "text/event-stream"; resp.StatusCode != tc.code || stream != tc.stream {
+				t.Errorf("%d, %s", resp.StatusCode, resp.Header.Get("Content-Type"))
+			}
+		})
+	}
+}
