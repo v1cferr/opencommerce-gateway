@@ -74,9 +74,13 @@ func newSearchRouter(cfg config.Config, logger *slog.Logger, o Options) (*federa
 		if err := reg.Register(st); err != nil {
 			return nil, nil, err
 		}
-		// A search reads a few pages of the store, one by one.
+		// A search looks through the list of the store, which is here, and
+		// reads a few of its pages, one by one. The store's Gap paces those,
+		// however many searches there are, so a shopping list may search for
+		// one thing after the other.
 		pol := federation.DefaultPolicy
 		pol.Timeout = cmp.Or(o.SearchTimeout, discoveryTimeout)
+		pol.RatePerSecond, pol.Burst = 20, 200
 		if o.Gap < 0 || o.Patient {
 			pol.RatePerSecond, pol.Burst = 1e6, 1e6
 		}
@@ -96,6 +100,10 @@ func newSearchRouter(cfg config.Config, logger *slog.Logger, o Options) (*federa
 // discoveryTimeout bounds one store's part of a search. It is below the
 // API's own limit, so that a slow store leaves the others' answers intact.
 const discoveryTimeout = 20 * time.Second
+
+// basketTime is how long a list may take. It too is below the API's limit: an
+// answer with a part of the list is better than none.
+const basketTime = 25 * time.Second
 
 // discovery returns a provider for each store whose sitemap may be read.
 func discovery(cfg config.Config, logger *slog.Logger, o Options) ([]*sitemap.Store, error) {
@@ -118,7 +126,10 @@ func NewService(cfg config.Config, logger *slog.Logger, o Options) (*service.Ser
 	if err != nil {
 		return nil, nil, err
 	}
-	svc := &service.Service{Searcher: router, Now: o.Now, Meaning: o.Meaning}
+	svc := &service.Service{Searcher: router, Now: o.Now, Meaning: o.Meaning, BasketTime: basketTime}
+	if o.Patient {
+		svc.BasketTime = 0
+	}
 	if len(cfg.EgressAllowedDomains) > 0 {
 		svc.Verifier = jsonld.New(o.fetcher(egress.Config{AllowedDomains: cfg.EgressAllowedDomains}))
 	}
