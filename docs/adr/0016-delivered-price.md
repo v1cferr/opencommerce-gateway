@@ -36,7 +36,14 @@ the page: it appears after the CEP is typed in a form.
 - **A source that fails is not a price that rose.** While the shop of the
   last price cannot be read, a dearer offer elsewhere changes nothing in the
   watch, so the same price does not alert again when the shop is back. After
-  48 hours without that shop the watch goes on with the others.
+  48 hours without that shop, or two checks when they are further apart, the
+  watch goes on with the others.
+- **The item of `item_below_target` has a time of last sight of its own.** The
+  rule above counts from the last confirmed price, and another shop may confirm
+  one every day. So the watch stores when a check last found that item. When
+  that is 48 hours ago, another item within the target is news, also if it was
+  there all along. Each outage longer than that may tell the other item once
+  more.
 - **A budget is compared with the lower of the list and the Pix price.** ADR
   0012 used the list price. In Brazil the advertised price is mostly the Pix
   one, and `price_kind` says which it is.
@@ -45,6 +52,15 @@ the page: it appears after the CEP is typed in a form.
   Watches show it as `13560-***`. The answer to a search repeats it in
   `destination_cep` to the client that has just sent it, and it is removed
   before offers are recorded. Benchmark results keep it masked.
+- **The history of deliveries knows the area, not the CEP.** What a shop
+  states goes to a table of its own with the destination as `13560-***`, and
+  the database refuses a whole one. `price_history` lists each destination
+  apart. A hash was not used: there are few enough CEPs to try them all. Two
+  CEPs of one area share a history, which is right only while the costs that
+  count are valid in all of Brazil. A source that states them by CEP needs
+  another answer first.
+- **A cost that is not stated is unknown, never zero.** It is kept only after
+  the shop has stated one to that destination, as the moment when it stopped.
 
 ## Alternatives considered
 

@@ -43,9 +43,17 @@ const (
 	maxFiles     = 150
 	maxURLs      = 2_000_000
 	maxFileBytes = 64 << 20
-	maxPages     = 4
+	// A search reads pages until maxPages of them have an offer, and no more
+	// than maxTries: lists keep products that the store no longer sells.
+	maxPages = 4
+	maxTries = 10
+	// maxWaiting searches may want a page of the store at the same time.
+	maxWaiting = 4
 	// pageTTL lets searches that follow each other share a page read.
-	pageTTL    = 10 * time.Minute
+	pageTTL = 10 * time.Minute
+	// timeToRead is what a page may take. With less than that left it is not
+	// asked for: it would be a request for nothing, and look like a slow store.
+	timeToRead = 3 * time.Second
 	defaultGap = time.Second
 	// pauseTime follows an answer 429.
 	pauseTime = 10 * time.Minute
@@ -54,6 +62,16 @@ const (
 	// maxFailed files that the store fails to serve end a refresh.
 	maxFailed = 5
 )
+
+// searchPage is the address of a store's own search, which some stores list.
+var searchPage = regexp.MustCompile(`(?i)^https?://[^/]+/(?:[^?#]*/)?(?:buscas?|buscar|search|search-results?|pesquisa|resultados?-(?:de-)?busca|catalogsearch)(?:[/?#]|$)`)
+
+// saysProduct is an address that says so, whatever the words before it are.
+var saysProduct = regexp.MustCompile(`(?i)^https?://[^/]+/(?:[^?#]*/)?(?:p|dp|produtos?|products?)(?:[/?#]|$)`)
+
+func isSearch(address string) bool {
+	return searchPage.MatchString(address) && !saysProduct.MatchString(address)
+}
 
 // Fit is how well an address fits a query.
 type Fit int
@@ -95,7 +113,9 @@ type Config struct {
 type Store struct {
 	cfg Config
 
-	turn chan struct{} // held by who asks the store for a page
+	room    time.Duration // see timeToRead
+	turn    chan struct{} // held by who asks the store for a page
+	waiting chan struct{} // held by who asks, and by who waits for the turn
 
 	mu     sync.Mutex
 	next   time.Time // when the store may be asked again
@@ -130,7 +150,7 @@ func New(cfg Config) (*Store, error) {
 	if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
 		return nil, fmt.Errorf("sitemap: %w", err)
 	}
-	return &Store{cfg: cfg, turn: make(chan struct{}, 1), cache: map[string]cached{}}, nil
+	return &Store{cfg: cfg, room: timeToRead, turn: make(chan struct{}, 1), waiting: make(chan struct{}, maxWaiting), cache: map[string]cached{}}, nil
 }
 
 // ProviderID is the provider ID of a store.
@@ -162,7 +182,7 @@ func (s *Store) wait(ctx context.Context) error {
 	if s.cfg.Patient && s.paused.After(start) {
 		start = s.paused // long ago in a replay, which so does not wait
 	}
-	if d, ok := ctx.Deadline(); ok && start.After(d) {
+	if d, ok := ctx.Deadline(); ok && start.Add(s.room).After(d) {
 		s.mu.Unlock()
 		return fmt.Errorf("%w: no turn at %s in time", provider.ErrRateLimited, s.cfg.Host)
 	}
@@ -492,10 +512,11 @@ type candidate struct {
 	url    string
 	number bool // it has the part number asked for
 	fit    Fit
+	counts bool // it fits everything that addresses can tell
 }
 
 // Search reads the pages whose addresses fit q best. When some of them could
-// not be read, the others come with ErrPartial.
+// not be read, the others come with ErrPartial. Unread says how many more fit.
 func (s *Store) Search(parent context.Context, q provider.SearchQuery) ([]commerce.Offer, error) {
 	age, err := s.age()
 	if err != nil || age > maxAge {
@@ -508,14 +529,21 @@ func (s *Store) Search(parent context.Context, q provider.SearchQuery) ([]commer
 		ctx, cancel = context.WithDeadline(parent, d.Add(-time.Until(d)/10))
 		defer cancel()
 	}
-	found, err := s.candidates(ctx, q)
+	found, fit, err := s.candidates(ctx, q)
 	if err != nil {
 		return nil, err
 	}
 	var out []commerce.Offer
 	var failed error
+	failures := 0
 	for _, c := range found {
+		if len(out) == maxPages || failures == maxPages {
+			break
+		}
 		o, err := s.page(ctx, c.url, q.CEP)
+		if c.counts && (err == nil || errors.Is(err, provider.ErrNotFound)) {
+			fit--
+		}
 		if err == nil {
 			out = append(out, o)
 			continue
@@ -525,6 +553,7 @@ func (s *Store) Search(parent context.Context, q provider.SearchQuery) ([]commer
 		}
 		s.cfg.Logger.WarnContext(ctx, "store page not read", "store", s.cfg.Host, "error", err)
 		failed = err
+		failures++
 		if ctx.Err() != nil || errors.Is(err, provider.ErrRateLimited) {
 			break
 		}
@@ -533,7 +562,9 @@ func (s *Store) Search(parent context.Context, q provider.SearchQuery) ([]commer
 	case parent.Err() != nil:
 		return nil, parent.Err()
 	case failed != nil && len(out) > 0:
-		return out, fmt.Errorf("%w: %w", provider.ErrPartial, failed)
+		return out, fmt.Errorf("%w: %w: %w", provider.ErrPartial, failed, provider.Unread(fit))
+	case failed == nil && fit > 0:
+		return out, provider.Unread(fit)
 	}
 	return out, failed
 }
@@ -551,6 +582,24 @@ func (s *Store) cached(key string) (cached, bool) {
 	return c, ok
 }
 
+// queue refuses a search when several wait already, so that one does not take
+// long because of the others. A measurement waits for its place.
+func (s *Store) queue(ctx context.Context) error {
+	select {
+	case s.waiting <- struct{}{}:
+		return nil
+	default:
+	}
+	if s.cfg.Patient {
+		select {
+		case s.waiting <- struct{}{}:
+			return nil
+		case <-ctx.Done():
+		}
+	}
+	return fmt.Errorf("%w: other searches wait for %s", provider.ErrRateLimited, s.cfg.Host)
+}
+
 // page reads one page, or repeats what it said a moment ago. The store gets
 // one request for a page at a time.
 func (s *Store) page(ctx context.Context, raw string, cep commerce.CEP) (commerce.Offer, error) {
@@ -558,6 +607,10 @@ func (s *Store) page(ctx context.Context, raw string, cep commerce.CEP) (commerc
 	if c, ok := s.cached(key); ok {
 		return c.offer, c.err
 	}
+	if err := s.queue(ctx); err != nil {
+		return commerce.Offer{}, err
+	}
+	defer func() { <-s.waiting }()
 	select {
 	case s.turn <- struct{}{}:
 		defer func() { <-s.turn }()
@@ -581,11 +634,12 @@ func (s *Store) page(ctx context.Context, raw string, cep commerce.CEP) (commerc
 	return o, err
 }
 
-// candidates scans the list for the addresses that fit q best.
-func (s *Store) candidates(ctx context.Context, q provider.SearchQuery) ([]candidate, error) {
+// candidates scans the list for the addresses that fit q best, and counts all
+// that fit: those with the part number, when any address has it.
+func (s *Store) candidates(ctx context.Context, q provider.SearchQuery) ([]candidate, int, error) {
 	f, err := os.Open(s.index())
 	if err != nil {
-		return nil, fmt.Errorf("%w: %w", provider.ErrUnavailable, err)
+		return nil, 0, fmt.Errorf("%w: %w", provider.ErrUnavailable, err)
 	}
 	defer func() { _ = f.Close() }()
 	var must []string
@@ -597,10 +651,10 @@ func (s *Store) candidates(ctx context.Context, q provider.SearchQuery) ([]candi
 	lines.Buffer(nil, 1<<20)
 	for n := 0; lines.Scan(); n++ {
 		if n%10_000 == 0 && ctx.Err() != nil {
-			return nil, ctx.Err()
+			return nil, 0, ctx.Err()
 		}
 		line := lines.Text()
-		if !hasAll(line, must) {
+		if !hasAll(line, must) || isSearch(line) {
 			continue
 		}
 		title := words(line)
@@ -610,7 +664,7 @@ func (s *Store) candidates(ctx context.Context, q provider.SearchQuery) ([]candi
 		}
 	}
 	if err := lines.Err(); err != nil {
-		return nil, fmt.Errorf("sitemap: %w", err)
+		return nil, 0, fmt.Errorf("sitemap: %w", err)
 	}
 	ownHost := func(a, b string) int { // the address the store was named by comes first
 		is := func(u string) bool { return strings.HasPrefix(u, "https://"+s.cfg.Host+"/") }
@@ -639,7 +693,16 @@ func (s *Store) candidates(ctx context.Context, q provider.SearchQuery) ([]candi
 		seen[page] = true
 		return was
 	})
-	return best[:min(len(best), maxPages)], nil
+	// When no address has the part number, it may be in any page that fits.
+	known := slices.ContainsFunc(best, func(c candidate) bool { return c.number })
+	fit := 0
+	for i := range best {
+		c := &best[i]
+		if c.counts = c.fit == Fits && (c.number || !known); c.counts {
+			fit++
+		}
+	}
+	return best[:min(len(best), maxTries)], fit, nil
 }
 
 // hasAll is a cheap filter before the full comparison: a list has up to

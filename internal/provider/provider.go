@@ -142,6 +142,12 @@ var (
 	ErrPartial = errors.New("provider: part of the answer is missing")
 )
 
+// Unread comes with offers, as an error: how many pages fit the search as well
+// as those that were read, and were left out to ask little of the store.
+type Unread int
+
+func (n Unread) Error() string { return fmt.Sprintf("provider: %d more pages fit the search", int(n)) }
+
 // Capabilities lists what p implements.
 func Capabilities(p Provider) []Capability {
 	var caps []Capability

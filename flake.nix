@@ -1,5 +1,5 @@
 {
-  description = "OpenCommerce Gateway development shell";
+  description = "OpenCommerce Gateway";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 
@@ -9,6 +9,18 @@
       forAll = f: nixpkgs.lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
     in
     {
+      packages = forAll (pkgs: {
+        default = pkgs.callPackage ./nix/package.nix { version = self.shortRev or self.dirtyShortRev or "dev"; };
+      });
+
+      # A few tools that only read, for agents elsewhere: docs/REMOTE-MCP.md.
+      nixosModules.remote = { pkgs, lib, ... }: {
+        imports = [ ./nix/remote.nix ];
+        services.opencommerce-gateway-remote.package = lib.mkDefault self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+      };
+
+      checks.x86_64-linux.remote = nixpkgs.legacyPackages.x86_64-linux.testers.runNixOSTest (import ./nix/remote-test.nix self);
+
       devShells = forAll (pkgs: {
         default = pkgs.mkShell {
           packages = with pkgs; [

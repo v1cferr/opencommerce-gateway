@@ -25,6 +25,9 @@ type OfferStore struct{ pool *pgxpool.Pool }
 // NewOfferStore returns a store over pool.
 func NewOfferStore(pool *pgxpool.Pool) *OfferStore { return &OfferStore{pool: pool} }
 
+// Deliveries are not part of the substance: they depend on the place, and are
+// kept apart by RecordDeliveries.
+//
 // A row is added only when the offer's substance changed; otherwise every
 // search would add one per offer. An unchanged offer refreshes its latest
 // row instead, so observed_at says when the values were last confirmed, and
@@ -184,7 +187,9 @@ WHERE offer_id = $1 ORDER BY observed_at DESC, id DESC LIMIT $2`, id, limit)
 }
 
 // PurgeObservations deletes observations last confirmed before cutoff, except
-// each offer's latest, so get_offer keeps working. It returns the count.
+// each offer's latest, so get_offer keeps working. Nothing needs an old
+// delivery, which says where someone lives, so all of those go. It returns the
+// count of both.
 func (s *OfferStore) PurgeObservations(ctx context.Context, cutoff time.Time) (int64, error) {
 	tag, err := s.pool.Exec(ctx, `
 DELETE FROM commerce.offer_observations o
@@ -196,5 +201,9 @@ WHERE o.observed_at < $1
 	if err != nil {
 		return 0, fmt.Errorf("postgres: purge observations: %w", err)
 	}
-	return tag.RowsAffected(), nil
+	old, err := s.pool.Exec(ctx, `DELETE FROM commerce.delivery_observations WHERE observed_at < $1`, cutoff)
+	if err != nil {
+		return tag.RowsAffected(), fmt.Errorf("postgres: purge deliveries: %w", err)
+	}
+	return tag.RowsAffected() + old.RowsAffected(), nil
 }

@@ -1,6 +1,7 @@
 # ADR 0021: A list is planned exactly, and a person buys it
 
-Status: Accepted (V1C-142)
+Status: Accepted (V1C-142). [ADR 0025](0025-plan-basket-for-agents.md) replaces
+"Only the benchmark uses it".
 
 ## Context
 

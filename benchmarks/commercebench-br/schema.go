@@ -13,3 +13,9 @@ var CaseV1 []byte
 //
 //go:embed schema/v1/pilot.schema.json
 var PilotV1 []byte
+
+// AgentV1 is the JSON Schema of a set of requests for a model with tools. It
+// refers to CaseV1.
+//
+//go:embed schema/v1/agent.schema.json
+var AgentV1 []byte

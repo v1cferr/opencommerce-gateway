@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -11,7 +12,7 @@ import (
 )
 
 // Store keeps the offers the gateway has observed, as returned to
-// clients. It holds public offer data only: never the query, the CEP, a
+// clients. It holds public offer data only: never the query, a whole CEP, a
 // token or who asked.
 type Store interface {
 	// RecordOffers keeps observations. When the substance of an offer has
@@ -22,22 +23,77 @@ type Store interface {
 	LatestOffer(ctx context.Context, id string) (commerce.Offer, error)
 }
 
+// Delivery is what the shop of an offer stated about its delivery to one
+// place.
+type Delivery struct {
+	OfferID string
+	// Destination is CEP.Masked. The whole CEP is personal and is never here.
+	Destination string
+	// Cost is the cheapest delivery stated, or nil when the shop stated none
+	// for certain: that is unknown, and not free.
+	Cost       *commerce.Money
+	ObservedAt time.Time
+}
+
+// PastDelivery is a delivery as it was from Since until its ObservedAt.
+type PastDelivery struct {
+	Delivery
+	Since time.Time
+}
+
+// DeliveryStore is implemented by stores that keep deliveries over time.
+type DeliveryStore interface {
+	// RecordDeliveries keeps what changed. A place for which no cost was ever
+	// stated may be left out.
+	RecordDeliveries(ctx context.Context, ds []Delivery) error
+	// DeliveryHistory returns up to limit deliveries of an offer, to any
+	// place, newest first.
+	DeliveryHistory(ctx context.Context, offerID string, limit int) ([]PastDelivery, error)
+}
+
+// deliveriesTo returns what each offer says of its delivery to cep. Estimates
+// are not what the shop states. An outdated quote says nothing about now.
+func deliveriesTo(offers []commerce.Offer, cep commerce.CEP) []Delivery {
+	to := cep.Masked()
+	if to == "" {
+		return nil
+	}
+	var out []Delivery
+	for _, o := range offers {
+		if slices.ContainsFunc(o.Shipping, func(q commerce.ShippingQuote) bool { return q.Cost.Status == commerce.StatusStale }) {
+			continue
+		}
+		d := Delivery{OfferID: o.ID, Destination: to, ObservedAt: o.ObservedAt}
+		if stated, _ := shippingTo(o, cep); stated != nil {
+			d.Cost = stated.Cost.Value
+		}
+		out = append(out, d)
+	}
+	return out
+}
+
 // recordTimeout bounds how long a read operation waits for the store.
 const recordTimeout = 2 * time.Second
 
 // MaxOfferIDBytes bounds get_offer's input. Offer IDs embed URLs.
 const MaxOfferIDBytes = MaxURLBytes + 64
 
-// record keeps offers when a store is configured. Recording is a side
-// effect of a read: its failure is reported to OnStoreError and never
-// fails the read.
-func (s *Service) record(ctx context.Context, offers []commerce.Offer) {
+// record keeps offers when a store is configured, and their delivery when it
+// was asked for. Recording is a side effect of a read: its failure is reported
+// to OnStoreError and never fails the read.
+func (s *Service) record(ctx context.Context, offers []commerce.Offer, cep commerce.CEP) {
 	if s.Store == nil || len(offers) == 0 {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
 	defer cancel()
-	if err := s.Store.RecordOffers(ctx, withoutShipping(offers)); err != nil && s.OnStoreError != nil {
+	err := s.Store.RecordOffers(ctx, withoutShipping(offers))
+	if ds, ok := s.Store.(DeliveryStore); ok && err == nil {
+		if to := deliveriesTo(offers, cep); len(to) > 0 {
+			err = ds.RecordDeliveries(ctx, to)
+		}
+	}
+	if err != nil && s.OnStoreError != nil {
 		s.OnStoreError(err)
 	}
 }

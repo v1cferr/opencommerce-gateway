@@ -11,7 +11,7 @@ See [Development](docs/DEVELOPMENT.md). In short: generate the two password file
 ## Goals
 
 - Federated search across Brazilian providers, with evidence-backed price, product identity, availability and CEP-specific delivery verification.
-- Unified read-only REST and MCP tools, independent of any specific LLM.
+- Unified REST and MCP tools that cannot buy or pay, independent of any specific LLM.
 - Deterministic monitoring and optional remote inference through user-configured providers.
 - Reproducible quality evaluation with CommerceBench-BR.
 - Local self-hosting, with payments explicitly disabled in the MVP.
@@ -25,6 +25,8 @@ See [Development](docs/DEVELOPMENT.md). In short: generate the two password file
 - [CommerceBench-BR](docs/research/COMMERCEBENCH-BR.md)
 - [Provider audit](docs/research/PROVIDER-AUDIT.md)
 - [Integrating agents and applications (MCP and REST)](docs/INTEGRATIONS.md)
+- [The contract for MCP clients: connecting, limits, upgrades](docs/MCP-CONTRACT.md)
+- [Agents on other machines](docs/REMOTE-MCP.md): a few tools that only read
 - [Public roadmap](https://github.com/users/v1cferr/projects/4): what is in progress, blocked and open to contribute
 - [Project management](docs/PROJECT-MANAGEMENT.md) and [instructions for coding agents](AGENTS.md)
 - [Contributing](CONTRIBUTING.md) and [continuous integration](docs/CI.md)

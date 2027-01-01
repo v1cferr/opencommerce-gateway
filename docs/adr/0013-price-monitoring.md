@@ -52,6 +52,7 @@ old. The roadmap names Temporal as an option once it is justified.
   - active watches are capped (`OCG_MAX_WATCHES`, default 100).
 - **Freshness is measured, not promised.**
   - Each tick logs how late checks ran (`max_lag`).
+    [Development](../DEVELOPMENT.md#how-late-checks-run) has a measurement.
   - Watches expose `last_success_at`, `last_confirmed_at` and a `stale`
     flag. A check can succeed and confirm nothing, so `stale` counts from
     the last confirmed price or sold-out state: more than twice the current
@@ -60,8 +61,12 @@ old. The roadmap names Temporal as an option once it is justified.
 - **History and retention.**
   - `offer_observations` is the history: a row is written only on change,
     and says when its values were first and last seen.
+  - `delivery_observations` does the same for the delivery cost that a shop
+    states, by destination ([ADR 0016](0016-delivered-price.md)). It is apart,
+    or a search for another place, or for none, would look like a change.
   - Rows last seen longer ago than `OCG_OBSERVATION_RETENTION` (default 180
-    days) are purged daily, except each offer's latest row.
+    days) are purged daily, except each offer's latest row. Deliveries have
+    no such exception.
 - **Alerts are pulled, not pushed.** `list_alerts` pages by id. Webhooks
   would send data to arbitrary URLs, which is an SSRF and exfiltration
   surface, so they wait for a concrete need.

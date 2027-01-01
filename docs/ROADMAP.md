@@ -36,8 +36,8 @@ The reasons and the sources are in [Where more offers could come from](research/
 
 | #  | Item                                             | Issue                                                                                                                              | Depends on                                  | Needs the maintainer                        |
 | -- | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- | ------------------------------------------- |
-| 1  | `plan_basket` over MCP and REST                  | [#39](https://github.com/v1cferr/opencommerce-gateway/issues/39)                                                                   | -                                           | -                                           |
-| 2  | Two known limits of watches and names            | [#40](https://github.com/v1cferr/opencommerce-gateway/issues/40), [#41](https://github.com/v1cferr/opencommerce-gateway/issues/41) | The pilot, for the second                   | -                                           |
+| 1  | `plan_basket` over MCP and REST (built)          | [#39](https://github.com/v1cferr/opencommerce-gateway/issues/39)                                                                   | -                                           | -                                           |
+| 2  | Two limits of watches and names ((a) built)      | [#40](https://github.com/v1cferr/opencommerce-gateway/issues/40), [#41](https://github.com/v1cferr/opencommerce-gateway/issues/41) | The pilot, for the second                   | -                                           |
 | 3  | Outbox and ntfy                                  | [#42](https://github.com/v1cferr/opencommerce-gateway/issues/42)                                                                   | ADR 0023                                    | Phone, and where the server runs            |
 | 4  | Signed webhooks                                  | [#43](https://github.com/v1cferr/opencommerce-gateway/issues/43)                                                                   | 3                                           | -                                           |
 | 5  | GLANCE                                           | [#44](https://github.com/v1cferr/opencommerce-gateway/issues/44), [#45](https://github.com/v1cferr/opencommerce-gateway/issues/45) | Newest alerts first in `list_alerts`        | Which project it is                         |
@@ -51,13 +51,12 @@ The reasons and the sources are in [Where more offers could come from](research/
 
 ### 1. `plan_basket` over MCP and REST
 
-- **Goal:** an agent gives a list or a recipe, and gets the plan that only the benchmark can ask for today.
-- **Why now:** it is built and tested, and needs nobody else. No real market tells us its fees, so most answers will have no total and will say why.
-- **Done when:** contract tests of both, an example for an agent, a limit on size and time, substitutes that stay out until a person agrees, and a record that replaces "only the benchmark uses it" in ADR 0021.
+- **Built:** an agent gives a list or a recipe, and gets the plan that only the benchmark could ask for, over both. See [ADR 0025](adr/0025-plan-basket-for-agents.md) and [the example](INTEGRATIONS.md#a-shopping-list).
+- **Limits:** no real market tells us its fees, so most answers have no total and say why. It was tested with invented markets only; 6 would bring real ones.
 
 ### 2. Two known limits
 
-- **Goal:** (a) a second item within the target raises an alert even when the store of the first never answers again. Today it does not: the watch cannot tell when it last saw that item, so the 48 hours of [ADR 0016](adr/0016-delivered-price.md) do not apply to it. (b) Names of versions that only one maker uses are not taken for the model itself.
+- **Goal:** (a) a second item within the target raises an alert even when the store of the first never answers again. Built: the watch stores when it last found that item, and the 48 hours of [ADR 0016](adr/0016-delivered-price.md) count from there. (b) Names of versions that only one maker uses are not taken for the model itself.
 - **Why now:** an alert that is missed is a silent failure. For names, the pilot says whether a model finds them (strategy D), or a part number is enough.
 - **Done when:** (a) a time of last sight is stored for that item, with a migration and a test of 30 days in which the store is gone. (b) The cases are in the benchmark, without a list of products in the code.
 
@@ -95,7 +94,7 @@ The reasons and the sources are in [Where more offers could come from](research/
 
 - **Goal:** the total at the door, from the store.
 - **Why here:** it is what most answers lack, but only a store can give it. Estimates of carriers stay marked as such.
-- **Done when:** the limit of Melhor Envio (250 a minute) is respected by the client; and one store agreed in writing and its answer to a public CEP is verified, or the refusals are written down.
+- **Done when:** the limit of Melhor Envio (250 a minute) is respected by the client (built); and one store agreed in writing and its answer to a public CEP is verified, or the refusals are written down.
 
 ### 9. Browser
 

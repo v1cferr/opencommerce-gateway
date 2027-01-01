@@ -72,3 +72,25 @@ affiliate sales, and large retailers refuse automated clients outright.
 - Partial answers are normal; clients must read `sources`.
 - Shipping estimates need an explicit parcel (ADR 0008 amendment), so
   they are not attached to search results automatically.
+
+## Amendment (2027-01-01): page reads and quotes have a policy too
+
+`verify_offer`, page watches and `quote_shipping` went around the limits of this
+record, which only searches had. They now use the same rate limiter and circuit
+breaker, and are refused, never queued: 429 at a limit, 502 during a pause after
+failures.
+
+- **Pages:** for each domain of the egress allowlist, 5 in a row and then one
+  every 5 seconds. No store told us a limit, so this is a guess on the modest
+  side. It adds to the page a second that a search may read.
+- **Quotes:** Melhor Envio
+  [documents 250 requests a minute](https://docs.melhorenvio.com.br/reference/faq.md)
+  for each account. A burst of 10 and 240 a minute never exceed it.
+- **What counts as a failure** is a provider that does not answer. A page that
+  robots may not read, or that has no product, says nothing about the store.
+- **A watch that is refused by the gateway itself** waits about a minute, which
+  is not a failure, as query watches do. When the store answers 429, the watch
+  counts a failure and slows down: asking again within a minute would ignore
+  what the store said.
+- Limits are in the memory of one process. `gateway mcp` and a running gateway
+  each have their own.

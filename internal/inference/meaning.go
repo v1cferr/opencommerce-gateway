@@ -96,7 +96,7 @@ func (m *Meaning) Compare(ctx context.Context, wanted string, titles []string) (
 		m.skipped += res.Millis
 	}
 	m.used.CostMicroUSD += res.CostMicroUSD
-	m.used.Tokens.add(res.Usage)
+	m.used.Tokens.Add(res.Usage)
 	var out []resolve.Sameness
 	if err == nil {
 		out, err = samenesses(res.Output, len(titles))

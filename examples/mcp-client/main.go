@@ -1,10 +1,11 @@
 // Command mcp-client shows how an external agent talks to the gateway over
 // MCP: it starts "gateway mcp" as a subprocess (stdio, no network), lists
-// the tools and asks for the best options for one product. Build the
-// gateway first:
+// the tools and asks for the best options for one product, or for where to
+// buy a whole list. Build the gateway first:
 //
 //	go build -o bin/gateway ./cmd/gateway
 //	go run ./examples/mcp-client -gateway bin/gateway -q "thinkpad t480"
+//	go run ./examples/mcp-client -gateway bin/gateway -basket examples/mcp-client/basket.json
 //
 // Without provider credentials the answer has no sources and no pick; see
 // docs/DEVELOPMENT.md to enable providers. -json prints the raw result.
@@ -27,6 +28,7 @@ func main() {
 	gateway := flag.String("gateway", "bin/gateway", "path to the gateway binary")
 	query := flag.String("q", "fone bluetooth", "search text")
 	maxPrice := flag.String("max-price", "", "optional budget in BRL, e.g. 2500.00")
+	list := flag.String("basket", "", "plan the shopping list in this JSON file instead, see basket.json")
 	raw := flag.Bool("json", false, "print the raw structured result")
 	flag.Parse()
 
@@ -50,11 +52,21 @@ func main() {
 		fmt.Printf("tool %-16s read-only=%v\n", t.Name, t.Annotations != nil && t.Annotations.ReadOnlyHint)
 	}
 
-	args := map[string]any{"query": *query}
-	if *maxPrice != "" {
-		args["max_price"] = *maxPrice
+	call := &mcp.CallToolParams{Name: "recommend_products"}
+	if *list != "" {
+		b, err := os.ReadFile(*list)
+		if err != nil {
+			log.Fatalf("basket: %v", err)
+		}
+		call = &mcp.CallToolParams{Name: "plan_basket", Arguments: json.RawMessage(b)}
+	} else {
+		args := map[string]any{"query": *query}
+		if *maxPrice != "" {
+			args["max_price"] = *maxPrice
+		}
+		call.Arguments = args
 	}
-	res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "recommend_products", Arguments: args})
+	res, err := session.CallTool(ctx, call)
 	if err != nil {
 		log.Fatalf("call: %v", err)
 	}
@@ -71,6 +83,14 @@ func main() {
 		return
 	}
 	b, _ := json.Marshal(res.StructuredContent)
+	if *list != "" {
+		var p plans
+		if err := json.Unmarshal(b, &p); err != nil {
+			log.Fatalf("decode: %v", err)
+		}
+		showPlans(p)
+		return
+	}
 	var rec recommendation
 	if err := json.Unmarshal(b, &rec); err != nil {
 		log.Fatalf("decode: %v", err)

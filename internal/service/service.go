@@ -1,10 +1,11 @@
 // Package service is the gateway's use-case layer. REST and MCP are thin
 // adapters over it, so both expose exactly the same behavior, limits and
-// provenance rules. Every operation is read-only: nothing here buys,
-// reserves, pays or writes to a third party.
+// provenance rules. Nothing here buys, reserves, pays or writes to a third
+// party: the only state is the gateway's own.
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -59,6 +60,8 @@ type Service struct {
 	// Terms, when set, says what markets charge besides the items. Without it
 	// a basket has no total.
 	Terms MarketTerms
+	// BasketTime is how long a list may take; 0 is no limit.
+	BasketTime time.Duration
 	// Store, when set, keeps every offer returned by search and verify.
 	Store Store
 	// OnStoreError receives recording failures, which never fail a read.
@@ -112,6 +115,9 @@ type SearchOutput struct {
 	Partial     bool                          `json:"partial"`
 	Assessments map[string]resolve.Assessment `json:"assessments,omitempty"`
 	Rejected    int                           `json:"rejected_by_constraints"`
+
+	// dear are offers that were rejected for their price alone.
+	dear []commerce.Offer
 }
 
 func (in SearchInput) parse() (provider.SearchQuery, resolve.Constraints, error) {
@@ -175,13 +181,18 @@ func (s *Service) SearchProducts(ctx context.Context, in SearchInput) (SearchOut
 			a := resolve.Check(o, c)
 			if a.Verdict == resolve.Reject || c.NewOnly && titleSaysUsed(o.Title) {
 				out.Rejected++
+				cheap := c
+				cheap.MaxPrice = nil
+				if c.MaxPrice != nil && resolve.Check(o, cheap).Verdict == resolve.Match && (!c.NewOnly || !titleSaysUsed(o.Title)) {
+					out.dear = append(out.dear, o)
+				}
 				continue
 			}
 			out.Assessments[o.ID] = a
 		}
 		out.Offers = append(out.Offers, o)
 	}
-	s.record(ctx, out.Offers)
+	s.record(ctx, out.Offers, q.CEP)
 	return out, nil
 }
 
@@ -358,7 +369,7 @@ func (s *Service) QuoteShipping(ctx context.Context, in QuoteInput) (QuoteOutput
 // from third parties. It does not try to detect prompt injection; the
 // Notice and the structured output are the separation.
 func sanitize(o commerce.Offer) commerce.Offer {
-	o.Merchant.Name = clean(o.Merchant.Name)
+	o.Merchant.Name = cmp.Or(clean(o.Merchant.Name), o.Merchant.Domain)
 	o.Title, o.MPN = cleanField(o.Title), cleanField(o.MPN)
 	o.Shipping = slices.Clone(o.Shipping) // the provider may keep its own
 	for i := range o.Shipping {
@@ -367,6 +378,8 @@ func sanitize(o commerce.Offer) commerce.Offer {
 	return o
 }
 
+// cleanField returns nil, as for a source that says nothing, when a text has
+// only characters that nobody can see.
 func cleanField(f *commerce.Field[string]) *commerce.Field[string] {
 	if f == nil {
 		return nil
@@ -374,11 +387,17 @@ func cleanField(f *commerce.Field[string]) *commerce.Field[string] {
 	t := *f
 	if t.Value != nil {
 		v := clean(*t.Value)
+		if v == "" {
+			return nil
+		}
 		t.Value = &v
 	}
 	cs := make([]commerce.Candidate[string], len(t.Candidates))
 	for i, c := range t.Candidates {
 		cs[i] = commerce.Candidate[string]{Value: clean(c.Value), Evidence: c.Evidence}
+		if cs[i].Value == "" {
+			return nil
+		}
 	}
 	t.Candidates = cs
 	return &t

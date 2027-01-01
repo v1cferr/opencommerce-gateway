@@ -2,6 +2,7 @@
 //
 //	gateway              HTTP server: REST under /v1 and MCP at /mcp
 //	gateway mcp          MCP over stdio, for local agents (no database, no port)
+//	gateway remote       a few tools that only read, for agents elsewhere
 //	gateway healthcheck  probe used by the container healthcheck
 package main
 
@@ -51,6 +52,13 @@ func main() {
 		// stdout carries the protocol; logs go to stderr.
 		if err := runMCPStdio(ctx, os.Getenv, os.Stderr, &mcp.StdioTransport{}); err != nil {
 			fmt.Fprintln(os.Stderr, "gateway mcp:", err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) > 1 && os.Args[1] == "remote" {
+		if err := runRemote(ctx, os.Args[2:], os.Getenv, os.Stdout, nil); err != nil {
+			fmt.Fprintln(os.Stderr, "gateway remote:", err)
 			os.Exit(1)
 		}
 		return
