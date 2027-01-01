@@ -13,3 +13,8 @@ body:
       label: Proposal and alternatives considered
       description: For a new provider, link its official API documentation, terms of use and rate limits.
     validations: { required: true }
+  - type: textarea
+    id: criteria
+    attributes:
+      label: How would we know that it is done?
+      description: Facts that anyone can check. Leave it empty if you are not sure; we will write them together.

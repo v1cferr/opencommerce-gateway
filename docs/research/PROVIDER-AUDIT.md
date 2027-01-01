@@ -67,12 +67,12 @@ repository (`secrets/`, see docs/DEVELOPMENT.md):
 
 ## Implementation status
 
-| Provider         | Package                         | Capability     | Wired                                                   | Tested against                             |
-| ---------------- | ------------------------------- | -------------- | ------------------------------------------------------- | ------------------------------------------ |
-| Lomadee          | `internal/provider/lomadee`     | search         | `GET /v1/search` when `OCG_LOMADEE_API_KEY_FILE` is set | Synthetic fixture in the documented format |
-| JSON-LD verifier | `internal/provider/jsonld`      | offer_lookup   | Library only, until the API exposes lookups (V1C-143)   | Synthetic page; robots.txt cases; 20s fuzz |
-| Store sitemaps   | `internal/provider/sitemap`     | search         | `OCG_DISCOVERY_STORES`                                  | Invented stores; live in the ones below    |
-| Melhor Envio     | `internal/provider/melhorenvio` | shipping_quote | Library only: needs an explicit parcel                  | Synthetic fixture in the documented format |
+| Provider         | Package                         | Capability     | Wired                                                                               | Tested against                             |
+| ---------------- | ------------------------------- | -------------- | ----------------------------------------------------------------------------------- | ------------------------------------------ |
+| Lomadee          | `internal/provider/lomadee`     | search         | `GET /v1/search` when `OCG_LOMADEE_API_KEY_FILE` is set                             | Synthetic fixture in the documented format |
+| JSON-LD verifier | `internal/provider/jsonld`      | offer_lookup   | `verify_offer` and watches, when `OCG_EGRESS_ALLOWED_DOMAINS` is set                | Synthetic page; robots.txt cases; 20s fuzz |
+| Store sitemaps   | `internal/provider/sitemap`     | search         | `OCG_DISCOVERY_STORES`                                                              | Invented stores; live in the ones below    |
+| Melhor Envio     | `internal/provider/melhorenvio` | shipping_quote | `quote_shipping` when `OCG_MELHORENVIO_TOKEN_FILE` is set; needs an explicit parcel | Synthetic fixture in the documented format |
 
 Not yet checked against the live APIs: Lomadee's real response for the
 `search` parameter, and whether Melhor Envio returns an `error` field for

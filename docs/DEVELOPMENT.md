@@ -1,5 +1,8 @@
 # Development
 
+How to run and test the gateway. How work is planned and followed is in
+[Project management](PROJECT-MANAGEMENT.md).
+
 ## Prerequisites
 
 - Docker with Compose v2.

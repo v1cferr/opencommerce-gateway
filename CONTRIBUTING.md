@@ -18,8 +18,11 @@ for it before being merged.
 
 Read the [architecture](docs/ARCHITECTURE.md) and the
 [decision records](docs/adr/README.md) that touch your change.
-Planning lives in the maintainer's private Jira; keys such as `V1C-137` in
-commits refer to it. You do not need one: reference the GitHub issue.
+
+Everything you need is on GitHub.
+[Project management](docs/PROJECT-MANAGEMENT.md) says where to find
+something to work on, what each status means and when a task is done. Keys
+such as `V1C-137` belong to the maintainer's private planning: ignore them.
 
 ## Workflow
 
@@ -36,15 +39,16 @@ every change is a pull request that passes CI.
    why. Pull requests are merged with a merge commit, so your commits stay
    in the history as you wrote them.
 4. Run the [checks](docs/CI.md#run-the-checks-locally) before pushing.
-5. Open the pull request, fill in the template with the exact commands you
-   ran and their results, and state the limitations.
+5. Open the pull request, as a draft if it is early. Name its issue, or say
+   why there is none, and fill in the template with the exact commands you
+   ran, their results and the limitations. A maintainer updates the Project.
 6. Keep it up to date with `main` and resolve every review conversation.
    Small, short-lived pull requests are reviewed first.
 
 ## Rules for the code
 
 - Everything is in US English: code, comments, documentation and commits.
-- Tests come with the change and run offline, against fixtures or mocks.
+- Tests and documentation come with the change. Tests run offline, against fixtures or mocks.
   Live or paid integrations are opt-in and never run by default.
 - Exact money arithmetic, field-level evidence, and explicit unknown,
   stale or conflicting states. Never invent a price, stock or shipping
