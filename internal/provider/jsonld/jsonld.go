@@ -519,14 +519,15 @@ func itemCondition(p ldProduct) *commerce.Field[commerce.Condition] {
 	unreadable := false
 	add := func(s string) {
 		var c commerce.Condition
-		switch s[strings.LastIndex(s, "/")+1:] {
+		s = strings.ToLower(strings.TrimRight(s, "/"))
+		switch strings.TrimSuffix(s[strings.LastIndex(s, "/")+1:], "condition") {
 		case "":
 			return
-		case "NewCondition":
+		case "new":
 			c = commerce.ConditionNew
-		case "UsedCondition", "DamagedCondition":
+		case "used", "damaged":
 			c = commerce.ConditionUsed
-		case "RefurbishedCondition":
+		case "refurbished":
 			c = commerce.ConditionRefurbished
 		default:
 			unreadable = true

@@ -31,6 +31,9 @@ old. The roadmap names Temporal as an option once it is justified.
   - price alerts wait while the offer is out of stock. When it is back, its
     price is compared with the last one it could be bought at, and the
     target is judged again;
+  - a query watch is out of stock when every source answered and every
+    matching offer is confirmed as sold out. One that is not sure is enough
+    for it not to be;
   - a page that now leads to another address or GTIN fails its check: the
     price of another product is not news about this one;
   - a unique dedup key (watch, kind, offer, price, observation time)

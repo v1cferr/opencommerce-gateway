@@ -115,6 +115,10 @@ func TestNewOnlyReadsTheTitle(t *testing.T) {
 	}
 	for title, used := range map[string]bool{
 		"Mouse Exemplo Viper M3 nunca usado": false, "Mouse Exemplo Viper M3 lacrado, não é recondicionado": false, "Mouse Exemplo Viper M3 Novo": false, "Mouse Exemplo Viper M3 Gift Box": false,
+		"Mouse Exemplo Viper M3 não é um produto usado": false, "Mouse Exemplo Viper M3, nunca foi usado": false, "Mouse Exemplo Viper M3 não é semi novo": false,
+		// What is denied is something else.
+		"Mouse Exemplo Viper M3 nunca consertado, usado": true, "Mouse Exemplo Viper M3 não original usado": true, "Mouse Exemplo Viper M3 não aberto seminovo": true,
+		"Mouse Exemplo Viper M3 Remanufaturado": true, "Mouse Exemplo Viper M3 recertificado": true, "Mouse Exemplo Viper M3 segunda mão": true, "Mouse Exemplo Viper M3 de 2ª mão": true,
 		"Mouse Exemplo Viper M3 Semi-novo": true, "Mouse Exemplo Viper M3 semi novo": true, "Mouse Exemplo Viper M3 Used": true, "Mouse Exemplo Viper M3 (Open Box)": true,
 	} {
 		s, _ := svc(mouse("a.example", title, 38999))
@@ -130,5 +134,72 @@ func TestNewOnlyReadsTheTitle(t *testing.T) {
 	s, _ = svc(mouse("a.example", "Vitrine Refrigerada Exemplo", 380000))
 	if out, err := s.SearchProducts(context.Background(), SearchInput{Query: "vitrine refrigerada", NewOnly: true}); err != nil || len(out.Offers) != 1 {
 		t.Errorf("%+v, %v", out, err)
+	}
+	if out, err := s.RecommendProducts(context.Background(), RecommendInput{Query: "vitrine refrigerada", NewOnly: true}); err != nil || out.Pick == nil {
+		t.Errorf("%+v, %v", out, err)
+	}
+}
+
+// A longer name is another model, also when its last part is apart.
+func TestVersionsOfAModel(t *testing.T) {
+	for _, c := range []struct {
+		query, title string
+		want         relevance
+	}{
+		{"rx 7600", "Placa de Vídeo RX 7600 XT 16GB", relevanceOther},
+		{"rx 7600 xt", "Placa de Vídeo RX 7600 XT 16GB", relevanceMatch},
+		{"ryzen 7 5800x", "Processador Ryzen 7 5800X 3D", relevanceOther},
+		{"ryzen 7 5800x", "Processador Ryzen 7 5800X 3.8GHz", relevanceMatch},
+		{"ryzen 7 5800x 3d", "Processador Ryzen 7 5800X 3D", relevanceMatch},
+		{"ryzen 5 5600", "Processador Ryzen 5 5600 GT", relevanceOther},
+		{"intel i5 12400", "Processador Intel Core i5 12400 F", relevanceOther},
+		{"intel i5 12400", "Processador Intel Core i5 12400 2.5GHz", relevanceMatch},
+		{"intel i5 12400f", "Processador Intel Core i5 12400 F", relevanceMatch},
+		{"rtx 4070", "Placa de Vídeo RTX 4070 12GB Super", relevanceOther},
+		{"rtx 4070", "Placa de Vídeo RTX 4070 12 GB Super", relevanceOther},
+		{"rtx 4070", "Placa de Vídeo RTX 4070 12GB GDDR6X", relevanceMatch},
+		{"rtx 4070 super", "Placa de Vídeo RTX 4070 12GB Super", relevanceMatch},
+		{"exemplo master 3", "Mouse Exemplo Master 3 S", relevanceOther},
+		{"exemplo master 3s", "Mouse Exemplo Master 3 S", relevanceMatch},
+		{"exemplo g502", "Mouse Exemplo G502 X", relevanceOther},
+		{"exemplo master 3", "Mouse Exemplo Master 3 s/ fio", relevanceMatch}, // "sem", and no 3S
+		{"tv 50 4k", "TV 50 4 K Exemplo", relevanceMatch},
+		{"monitor exemplo 1920", "Monitor Exemplo 1920 x 1080", relevanceMatch},
+		{"tv exemplo 50", "TV Exemplo 50 3D", relevanceMatch},
+	} {
+		title := commerce.Known(commerce.StatusVerified, c.title, "e1")
+		if got := titleRelevance(c.query, &title); got != c.want {
+			t.Errorf("titleRelevance(%q, %q) = %d, want %d", c.query, c.title, got, c.want)
+		}
+	}
+}
+
+// A substitute states the number of what it takes the place of.
+func TestASubstituteIsNotTheOriginal(t *testing.T) {
+	for _, c := range []struct {
+		query, mpn, title string
+		other             bool
+	}{
+		{"toner exemplo ab258a", "", "Toner Compatível Exemplo AB258A 58A", true},
+		{"toner exemplo ab258a", "AB258A", "Toner Compatível Exemplo AB258A 58A", true},
+		{"toner exemplo ab258a", "", "Toner Exemplo AB258A Compatível", true},
+		{"toner exemplo ab258a", "", "Toners Compatíveis com Exemplo AB258A", true},
+		{"toner exemplo 58a", "AB258A", "Toner compatível com Exemplo 58A AB258A", true},
+		{"toner compativel exemplo ab258a", "", "Toner Compatível Exemplo AB258A 58A", false},
+		{"toner compativel exemplo ab258a", "AB258A", "Toner Compatível Exemplo AB258A 58A", false},
+		{"toner exemplo ab258a", "AB258A", "Toner Exemplo AB258A Original", false},
+		{"mouse exemplo viper", "AB01-0464", "Mouse Exemplo Viper AB01-0464 compatível com Windows", false},
+		{"mouse exemplo ab010464", "", "Mouse Exemplo AB010464 compatível com base AB010464", false},
+		{"mouse sem fio exemplo", "", "Mouse sem Fio Exemplo compatível com Windows e Mac", false},
+		{"carregador fone 13", "", "Carregador Turbo compatível com Fone 13", false}, // as "para Fone 13"
+	} {
+		s, _ := svc(mouse("a.example", c.title, 9900))
+		out, err := s.RecommendProducts(context.Background(), RecommendInput{Query: c.query, MPN: c.mpn})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (out.OtherProducts == 1) != c.other || (out.Pick == nil) != c.other {
+			t.Errorf("%q, %q, %q: pick %v, %d other", c.query, c.mpn, c.title, out.Pick, out.OtherProducts)
+		}
 	}
 }

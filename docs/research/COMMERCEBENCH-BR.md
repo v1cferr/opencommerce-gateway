@@ -145,6 +145,7 @@ RVP@K, the count of the first K results with a relevant, verified offer and veri
 ## Known limits
 
 - Words alone recommend a used item when the person does not ask for a new one, and cannot tell a page whose title names one model and whose part number is of another.
+- Words tell a model from its versions only when the version is one of the common names and letters, such as "Pro", "XT" or "12400 F". A name that only one maker uses, "HyperSpeed", or the number of a later generation, "Superlight 2", passes for the model. A part number settles it.
 - A title that leaves out a word of the question, such as "mouse", is not matched.
 - Two cases and few stores allow no conclusion about quality in general.
 
