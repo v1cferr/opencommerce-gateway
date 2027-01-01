@@ -11,6 +11,16 @@
   // A page kept by the browser shows what was there before the last save.
   addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });
 
+  // How much is left, as the server would count it with what is on the page.
+  const left = () => {
+    const open = [...form.querySelectorAll('fieldset[data-counts]')].filter((f) => f.querySelector('input:checked').value === '').length;
+    const n = Number(form.dataset.others) + open;
+    const of = Number(form.dataset.of);
+    const text = n ? form.dataset.left.replace('%d', n) : form.dataset.none;
+    document.querySelector('#left').textContent = text.replace('%d', of);
+    document.querySelector('#bar').value = of - n;
+  };
+
   let dirty = false;
   let leaving = false;
   let running = null;
@@ -49,7 +59,7 @@
     running = send().finally(() => { running = null; });
   };
 
-  form.addEventListener('change', () => { dirty = true; save(); });
+  form.addEventListener('change', () => { dirty = true; left(); save(); });
   form.addEventListener('input', (e) => {
     if (e.target.type !== 'textarea') return;
     dirty = true;

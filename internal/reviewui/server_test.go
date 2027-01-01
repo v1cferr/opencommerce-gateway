@@ -455,3 +455,61 @@ func TestStopsWhenAsked(t *testing.T) {
 		t.Error("still answers")
 	}
 }
+
+// A person who stops in the middle has to see how much is left, on every page.
+func TestWhatIsLeft(t *testing.T) {
+	p := openNew(t)
+	p.post("gpu", "go=stay&matches.a=yes&would_buy.b=no&clear=yes") // buying is optional: two of six
+	for path, want := range map[string]string{
+		"/":          "Faltam 4 de 6 respostas",
+		"/q?id=gpu":  "Faltam 4 de 6 respostas",
+		"/q?id=none": "Faltam 4 de 6 respostas",
+		"/done":      "Faltam 4 de 6 respostas",
+	} {
+		if body := p.get(path); !strings.Contains(body, want) {
+			t.Errorf("%s does not say %q", path, want)
+		}
+	}
+	// For the script: what is left on the other pages, and which questions count.
+	body := p.get("/q?id=gpu")
+	if !strings.Contains(body, `data-others="3"`) {
+		t.Error("the page does not say how much is left elsewhere")
+	}
+	if n := strings.Count(body, "<fieldset data-counts>"); n != 3 {
+		t.Errorf("%d questions count, want two offers and the request", n)
+	}
+	p.post("gpu", "go=stay&matches.b=no")
+	p.post("list", "go=stay&matches.c=unsure&clear=yes")
+	p.post("none", "go=stay&clear=yes")
+	if body := p.get("/"); !strings.Contains(body, "Todas as 6 respostas foram dadas") {
+		t.Error("the list does not say that nothing is left")
+	}
+}
+
+func TestHowToAnswer(t *testing.T) {
+	p := openNew(t)
+	open := `<details class="guide" open>`
+	if body := p.get("/"); !strings.Contains(body, open) || !strings.Contains(body, "esgotada") || !strings.Contains(body, "Limite de preço") {
+		t.Error("the first page does not explain how to answer")
+	}
+	p.post("gpu", "go=stay&matches.a=yes")
+	if body := p.get("/"); strings.Contains(body, open) || !strings.Contains(body, `<details class="guide">`) {
+		t.Error("the guide is in the way of a person who already started, or is gone")
+	}
+	if body := p.get("/q?id=gpu"); !strings.Contains(body, `<details class="guide">`) {
+		t.Error("the guide is not at hand while answering")
+	}
+}
+
+// The result names the strategies. Seen between two sets, it spoils the second.
+func TestTheResultWaitsForTheOtherSets(t *testing.T) {
+	p := openNew(t)
+	p.post("gpu", "go=stay&matches.a=yes&matches.b=no&clear=yes")
+	p.post("list", "go=stay&matches.c=yes&clear=yes")
+	p.post("none", "go=stay&clear=yes")
+	body := p.get("/done")
+	other, score := strings.Index(body, "outro conjunto"), strings.Index(body, "pilot score")
+	if other < 0 || score < 0 || other > score {
+		t.Errorf("the last page tells the result before the other sets: %d, %d", other, score)
+	}
+}
