@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math/rand/v2"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -540,4 +541,25 @@ func brute(r Request, markets []string) []int64 {
 	}
 	try(0, 0, 0)
 	return best
+}
+
+// Most shops do not tell their fees, and a search may find hundreds of them.
+func TestManyMarketsWithoutFeesTakeLittleMemory(t *testing.T) {
+	var os []Option
+	for m := range 400 {
+		os = append(os, Option{
+			Need: m % MaxNeeds, Market: fmt.Sprint("m", m), ID: fmt.Sprint(m), Want: Amount{1000, Gram}, Size: Amount{1000, Gram},
+			Price: commerce.Money{AmountMinor: 500, Currency: commerce.BRL},
+		})
+	}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	res, err := Optimize(t.Context(), Request{Needs: MaxNeeds, Options: os, MaxMarkets: MaxMarkets})
+	runtime.ReadMemStats(&after)
+	if err != nil || len(res.Markets) != 400 || res.Markets[0].Orders[0].Items.AmountMinor != 500 {
+		t.Fatalf("%d markets, %v", len(res.Markets), err)
+	}
+	if mb := (after.TotalAlloc - before.TotalAlloc) >> 20; mb > 50 {
+		t.Errorf("%d MB", mb)
+	}
 }
