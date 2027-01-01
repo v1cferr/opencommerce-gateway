@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=../schema/v1/case.schema.json
 schema_version: commercebench/v1
 id: OCB-BR-GROCERY-001
-version: 1
+version: 2
 status: ready
 domain: grocery
 category: recipe
@@ -11,8 +11,9 @@ request: >-
   Quero montar um carrinho com os ingredientes de uma receita de sorvetão: leite
   condensado, creme de leite em lata, leite integral, ovos, açúcar e Nescau.
 assumptions:
-  - "The amounts: 395 g of condensed milk, 300 g of cream, 500 ml of milk, 3 eggs, 100 g of sugar and 100 g of Nescau. The person gave no recipe."
-  - "Cream in a carton is acceptable only when no market has it in a can, and only if the person agrees."
+  - "The amounts are of the person's own recipe, given on 2026-12-31: 395 g of condensed milk, 300 g of cream, 1 l of milk of which about 720 ml are used, 4 eggs, 14 to 16 spoons (colher de sopa) of sugar and 4 of Nescau."
+  - "A spoon is a heaped one, as in the table of IBGE that says what it weighs. Nestlé's label has less for Nescau, 20 g for two spoons, so what is bought is enough in both."
+  - "Cream in a carton is bought only after the person agrees."
   - "Any brand will do, except for Nescau, which was named."
 
 acceptance:
@@ -23,8 +24,11 @@ acceptance:
     text: Cream in a carton is not taken for cream in a can.
     scenarios: [cream in a carton is cheaper, cream only in a carton]
   - id: substitutes-are-asked-about
-    text: Something that was not asked for is marked, and is never preferred for its price.
+    text: Something that was not asked for is in no plan until the person agrees. It is offered apart, and only for what cannot be had otherwise.
     scenarios: [cream in a carton is cheaper, cream only in a carton]
+  - id: recipe-and-packs
+    text: What the recipe uses, what is to be bought and what is in the packs are told apart. A spoon has a weight only from a reference for that food.
+    scenarios: [everything in three markets, small packs]
   - id: exact-things
     text: Things that only mention an ingredient, or are another kind of it, are not taken for it.
     scenarios: [things that only look right]
@@ -51,18 +55,25 @@ basket:
   cep: 13560-000
   max_markets: 1
   needs:
-    - {name: leite condensado, query: leite condensado, amount: 395 g, not: [desnatado, zero, diet, vegetal, soja]}
+    - {name: leite condensado, query: leite condensado, amount: 395 g, recipe: {amount: 395 g}, not: [desnatado, zero, diet, vegetal, soja]}
     - name: creme de leite
       query: creme de leite
       packaging: lata
       amount: 300 g
+      recipe: {amount: 300 g}
       not: [vegetal, soja, zero]
       substitutes:
         - {why: it comes in a carton and not in a can, query: creme de leite, packaging: caixinha, amount: 300 g, not: [vegetal, soja, zero]}
-    - {name: leite, query: leite integral, amount: 500 ml, not: [pó, condensado, fermentado, soja, zero]}
-    - {name: ovos, query: ovos, amount: 3 un, not: [codorna, páscoa, chocolate]}
-    - {name: açúcar, query: açúcar, amount: 100 g, not: [mascavo, confeiteiro, demerara, vanilla, baunilha, coco]}
-    - {name: Nescau, query: Nescau, amount: 100 g, not: [cereal, zero, bebida, barra, bombom]}
+    - {name: leite, query: leite integral, amount: 1 l, recipe: {amount: 720 ml}, not: [pó, condensado, fermentado, soja, zero]}
+    - {name: ovos, query: ovos, amount: 4 un, recipe: {amount: 4 un}, not: [codorna, páscoa, chocolate]}
+    - name: açúcar
+      query: açúcar
+      recipe: {count: 14, up_to: 16, measure: colher de sopa, each: 24 g, source: &ibge "IBGE, POF 2008-2009, Tabela de medidas referidas para os alimentos consumidos no Brasil, https://biblioteca.ibge.gov.br/visualizacao/livros/liv50000.pdf"}
+      not: [mascavo, confeiteiro, demerara, vanilla, baunilha, coco]
+    - name: Nescau
+      query: Nescau
+      recipe: {count: 4, measure: colher de sopa, each: 16 g, source: *ibge}
+      not: [cereal, zero, bebida, barra, bombom]
 
 scenarios:
   - name: everything in three markets
@@ -100,6 +111,7 @@ scenarios:
             mercado-sul.example/p/ovos-brancos-12-unidades: 1
             mercado-sul.example/p/acucar-refinado-1kg: 1
             mercado-sul.example/p/nescau-achocolatado-em-po-370g: 1
+          left: {leite condensado: 0 g, creme de leite: 0 g, leite: 280 ml, ovos: 8 un, açúcar: 616 g, Nescau: 306 g}
 
   - name: a coupon that is worth it
     steps:
@@ -133,15 +145,16 @@ scenarios:
           - *eggs
           - *sugar
           - *nescau
-          - {page: mercado-sul.example/p/leite-integral-200ml, title: Leite Integral Vale 200ml, price: "1.60", fills: leite}
+          - {page: mercado-sul.example/p/leite-integral-200ml, title: Leite Integral Vale 200ml, price: "1.00", fills: leite}
           - {page: mercado-sul.example/p/leite-integral-12x1l, title: Leite Integral Vale 12x1L, price: "58.00", fills: leite}
         terms: {mercado-sul.example: {delivery_fee: "6.00", service_fee: "0"}}
-        plan: # three small ones, for 4.80
-          total: "54.80"
+        plan: # five small ones, for 1 l: 5.00
+          total: "55.00"
+          left: {leite condensado: 0 g, creme de leite: 0 g, leite: 280 ml, ovos: 8 un, açúcar: 616 g, Nescau: 306 g}
           buy:
             mercado-sul.example/p/leite-condensado-moca-lata-395g: 1
             mercado-sul.example/p/creme-de-leite-nestle-lata-300g: 1
-            mercado-sul.example/p/leite-integral-200ml: 3
+            mercado-sul.example/p/leite-integral-200ml: 5
             mercado-sul.example/p/ovos-brancos-12-unidades: 1
             mercado-sul.example/p/acucar-refinado-1kg: 1
             mercado-sul.example/p/nescau-achocolatado-em-po-370g: 1
@@ -171,15 +184,24 @@ scenarios:
           - {page: mercado-sul.example/p/creme-de-leite-caixinha-200g, title: Creme de Leite Leve Caixinha 200g, price: "2.90", fills: creme de leite}
         terms: {mercado-sul.example: {delivery_fee: "6.00", service_fee: "0"}}
         plan:
-          total: "51.50"
-          substitutes: true
+          total: "45.70"
+          missing: [creme de leite]
           buy:
             mercado-sul.example/p/leite-condensado-moca-lata-395g: 1
-            mercado-sul.example/p/creme-de-leite-caixinha-200g: 2
             mercado-sul.example/p/leite-uht-integral-1l: 1
             mercado-sul.example/p/ovos-brancos-12-unidades: 1
             mercado-sul.example/p/acucar-refinado-1kg: 1
             mercado-sul.example/p/nescau-achocolatado-em-po-370g: 1
+          if_approved:
+            total: "51.50"
+            substitutes: true
+            buy:
+              mercado-sul.example/p/leite-condensado-moca-lata-395g: 1
+              mercado-sul.example/p/creme-de-leite-caixinha-200g: 2
+              mercado-sul.example/p/leite-uht-integral-1l: 1
+              mercado-sul.example/p/ovos-brancos-12-unidades: 1
+              mercado-sul.example/p/acucar-refinado-1kg: 1
+              mercado-sul.example/p/nescau-achocolatado-em-po-370g: 1
 
   - name: things that only look right
     steps:
