@@ -44,11 +44,13 @@ const (
 	CaveatNoMeaning    = "The model that matches offers to the product did not answer, so the words in the titles were used."
 	CaveatOther        = "Offers whose title does not clearly name this product were left out (other_products); search_products lists them, and a GTIN identifies the item exactly."
 	CaveatQueryPrice   = "The price written in the query was not applied: give it as max_price."
+	CaveatVersion      = "Some titles have a name or a number after the model that was not asked for, so they may be of another version: none of them is recommended, and to_check has those that may cost less than the pick. The full name or a part number (mpn) settles it."
 	uncertainCondition = "the source does not say whether the item is new"
 	uncertainMeaning   = "the title does not have the words asked for: a model said that it is the same product"
 	uncertainWarranty  = "the source does not state a warranty"
 	reasonCheapest     = "lowest confirmed price for this item among the offers found"
 	reasonCorroborated = "price confirmed by more than one source"
+	reasonVersion      = "the title has a name or a number after the model that was not asked for, which may be of another version; the full name or a part number would settle it"
 	reasonPix          = "price is the Pix price"
 )
 
@@ -221,15 +223,17 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 		cost     commerce.Money // what the ranking compares
 		opinion  bool           // only a model says that it is the product
 	}
+	named := relevances(query, slices.Concat(res.Offers, res.dear))
 	titled := func(o commerce.Offer) relevance {
 		switch {
 		case in.MPN != "" && statesPartOfOther(in.Query, in.MPN, o.Title):
 			return relevanceOther
 		case byTitle || !strings.HasPrefix(o.VariantID, "gtin:"):
-			return titleRelevance(query, o.Title)
+			return named[o.ID]
 		}
 		return relevanceMatch // an offer that states a GTIN passed the constraint on it
 	}
+	versions := false
 	groups := map[string][]cand{}
 	var order []string
 	for _, o := range res.Offers {
@@ -269,6 +273,7 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 			out.Unavailable++
 			continue
 		}
+		versions = versions || match == relevanceVersion
 		// With constraints, only offers that satisfy them for certain.
 		if a, ok := res.Assessments[o.ID]; ok && a.Verdict != resolve.Match {
 			check(ToCheck{Offer: o, Code: CheckConstraint, Reason: "does not confirm every constraint: " + strings.Join(a.Reasons, "; ")})
@@ -284,6 +289,9 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 			continue
 		case match == relevanceUnknown:
 			check(ToCheck{Offer: o, Code: CheckProduct, Reason: "the source gives no title, so the product is not confirmed"})
+			continue
+		case match == relevanceVersion:
+			check(ToCheck{Offer: o, Code: CheckProduct, Reason: reasonVersion})
 			continue
 		case match == relevanceSilent:
 			reason := "the title does not say whether it is wired or wireless; a part number (mpn) would settle it"
@@ -474,6 +482,9 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 	}
 	if out.OtherProducts > 0 {
 		out.Caveats = append(out.Caveats, CaveatOther)
+	}
+	if versions {
+		out.Caveats = append(out.Caveats, CaveatVersion)
 	}
 	if out.Partial {
 		out.Caveats = append(out.Caveats, CaveatPartial)

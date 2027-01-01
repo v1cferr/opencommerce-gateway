@@ -26,6 +26,9 @@ const (
 	// relevanceSilent: the title fits, but it does not say whether the
 	// product is wired or wireless, and the query does.
 	relevanceSilent
+	// relevanceVersion: the title fits, and a word that was not asked for
+	// follows the model. It may be the name of another version.
+	relevanceVersion
 	// relevanceMatch: the title has every term of the query.
 	relevanceMatch
 )
@@ -233,14 +236,31 @@ func terms(query string) (ts []string, isNew, hasPrice bool) {
 // titleRelevance compares words, not meaning. It errs towards "other": a
 // product left out is a gap, an accessory recommended is a wrong answer.
 func titleRelevance(query string, title *commerce.Field[string]) relevance {
+	return readTitle(query, title, answer{}).relevance
+}
+
+// readTitle is titleRelevance with what the title adds.
+func readTitle(query string, title *commerce.Field[string], known answer) naming {
 	if title == nil || title.Value == nil {
-		return relevanceUnknown
+		return naming{}
 	}
 	ts, isNew, _ := terms(query)
-	in := words(*title.Value)
-	if len(ts) == 0 || len(in) == 0 {
-		return relevanceUnknown
+	n := naming{in: words(*title.Value)}
+	if len(ts) == 0 || len(n.in) == 0 {
+		return naming{}
 	}
+	ends := make([]int, len(ts))
+	if n.relevance = compareWords(ts, n.in, isNew, ends); n.relevance == relevanceMatch && !onlyConsole(ts) {
+		if n.afterModel(ts, ends, *title.Value, known); n.added != "" {
+			n.relevance = relevanceVersion
+		}
+	}
+	return n
+}
+
+// compareWords compares the terms of a query with the words of a title, and
+// sets where each of ts that is there ends.
+func compareWords(ts, in []string, isNew bool, ends []int) relevance {
 	first, silent := len(in), false
 	for i, term := range ts {
 		at := find(in, ts, i)
@@ -259,6 +279,7 @@ func titleRelevance(query string, title *commerce.Field[string]) relevance {
 		if in[at] != term && next < len(in) && in[at]+in[next] == term {
 			next++ // one word of the query, two of the title
 		}
+		ends[i] = next
 		for next < len(in) && (in[next] == "5g" || in[next] == "4g" || capacity.MatchString(in[next])) {
 			next++
 		}
@@ -574,7 +595,7 @@ func AddressFit(query, address string) sitemap.Fit {
 	switch titleRelevance(query, &commerce.Field[string]{Status: commerce.StatusInferred, Value: &address}) {
 	case relevanceMatch:
 		return sitemap.Fits
-	case relevanceSilent:
+	case relevanceSilent, relevanceVersion:
 		return sitemap.Maybe
 	}
 	return sitemap.Other
