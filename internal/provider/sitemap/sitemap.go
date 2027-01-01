@@ -188,8 +188,10 @@ func (s *Store) gap() time.Duration {
 	if s.cfg.Gap <= 0 {
 		return s.cfg.Gap
 	}
-	return max(s.cfg.Gap, s.cfg.Pages.Pace(&url.URL{Scheme: "https", Host: s.cfg.Host}))
+	return max(s.cfg.Gap, s.cfg.Pages.Pace(s.origin()))
 }
+
+func (s *Store) origin() *url.URL { return &url.URL{Scheme: "https", Host: s.cfg.Host, Path: "/"} }
 
 // wait keeps the gap between two requests to the store. Running out of time
 // here is this gateway's doing, not the store's.
@@ -345,7 +347,7 @@ func (s *Store) pages() int {
 // of some files: by its robots.txt, or by answering 401 or 403 to all of its
 // list. missing is the last failure to serve a file.
 func (s *Store) crawl(ctx context.Context, w io.Writer) (files, urls int, missing, err error) {
-	origin := &url.URL{Scheme: "https", Host: s.cfg.Host, Path: "/"}
+	origin := s.origin()
 	if err := s.cfg.Pages.Allowed(ctx, origin); err != nil {
 		return 0, 0, nil, err
 	}

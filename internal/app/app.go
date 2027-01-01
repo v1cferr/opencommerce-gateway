@@ -141,11 +141,25 @@ const discoveryTimeout = 20 * time.Second
 // answer with a part of the list is better than none.
 const basketTime = 25 * time.Second
 
+// clients read pages and the larger lists of them, on these domains only.
+func clients(domains []string, o Options) (pages *jsonld.Verifier, files jsonld.Fetcher) {
+	return jsonld.New(o.fetcher(egress.Config{AllowedDomains: domains})),
+		o.fetcher(egress.Config{AllowedDomains: domains, MaxBodyBytes: 32 << 20, Timeout: time.Minute})
+}
+
+// Store is one store as searches see it, to look at it alone.
+func Store(host string, domains []string, dir string, logger *slog.Logger, o Options) (*sitemap.Store, error) {
+	all, err := discovery(config.Config{DiscoveryStores: []string{host}, EgressAllowedDomains: domains, DiscoveryDir: dir}, logger, o)
+	if err != nil {
+		return nil, err
+	}
+	return all[0], nil
+}
+
 // discovery returns a provider for each store whose sitemap may be read.
 func discovery(cfg config.Config, logger *slog.Logger, o Options) ([]*sitemap.Store, error) {
 	var out []*sitemap.Store
-	pages := jsonld.New(o.fetcher(egress.Config{AllowedDomains: cfg.EgressAllowedDomains}))
-	files := o.fetcher(egress.Config{AllowedDomains: cfg.EgressAllowedDomains, MaxBodyBytes: 32 << 20, Timeout: time.Minute})
+	pages, files := clients(cfg.EgressAllowedDomains, o)
 	for _, h := range cfg.DiscoveryStores {
 		st, err := sitemap.New(sitemap.Config{Host: h, Dir: cfg.DiscoveryDir, Pages: pages, Files: files, Fits: service.AddressFit, Terms: service.AddressTerms, Lists: service.CategoryFit, Logger: logger, Now: o.Now, Gap: o.Gap, Patient: o.Patient})
 		if err != nil {
