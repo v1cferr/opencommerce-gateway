@@ -76,6 +76,7 @@ legend { padding: 0; margin-bottom: .5rem; font-weight: 600; }
   padding: .5rem .9rem;
   border: 1px solid var(--line);
   border-radius: .5rem;
+  overflow-wrap: break-word; /* unlike anywhere, keeps the label as wide as its longest word */
   cursor: pointer;
 }
 .options label:has(:checked) { border-color: var(--accent); box-shadow: inset 0 0 0 2px var(--accent); font-weight: 600; }

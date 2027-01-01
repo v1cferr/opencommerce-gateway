@@ -42,7 +42,7 @@ var portuguese = words{
 	Start:      "Começar",
 	Continue:   "Continuar de onde parei",
 	SeeEnd:     "Ver o que fazer agora",
-	AnsweredOf: "%d de %d respostas",
+	AnsweredOf: "Respostas: %d de %d",
 	Finished:   "Pronto",
 
 	RequestOf:     "Pedido %d de %d",
@@ -107,7 +107,7 @@ var english = words{
 	Start:      "Start",
 	Continue:   "Continue where I stopped",
 	SeeEnd:     "See what to do next",
-	AnsweredOf: "%d of %d answers",
+	AnsweredOf: "Answers: %d of %d",
 	Finished:   "Done",
 
 	RequestOf:     "Request %d of %d",

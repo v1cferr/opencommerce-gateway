@@ -236,18 +236,20 @@ func TestStoreTextIsOnlyText(t *testing.T) {
 
 func TestOnlyThisMachine(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "answers.json")
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
 	l, err := net.Listen("tcp", "0.0.0.0:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Serve(context.Background(), l, testSheet(), path); err == nil || !strings.Contains(err.Error(), "loopback") {
+	if err := Serve(ctx, l, testSheet(), path); err == nil || !strings.Contains(err.Error(), "loopback") {
 		t.Errorf("0.0.0.0: %v", err)
 	}
 	if _, err := l.Accept(); err == nil {
 		t.Error("the refused listener was left open")
 	}
 	if l, err := net.Listen("unix", filepath.Join(t.TempDir(), "s")); err == nil {
-		if Serve(context.Background(), l, testSheet(), path) == nil {
+		if Serve(ctx, l, testSheet(), path) == nil {
 			t.Error("unix socket accepted")
 		}
 	}
@@ -280,7 +282,7 @@ func TestOnlyThePageCanPost(t *testing.T) {
 	}{
 		{"no token", "go=next&matches.a=yes", nil, http.StatusForbidden},
 		{"another token", "csrf=x&go=next&matches.a=yes", nil, http.StatusForbidden},
-		{"two tokens", "csrf=x&" + with, nil, http.StatusForbidden},
+		{"two tokens", with + "&csrf=x", nil, http.StatusForbidden},
 		{"another site", with, []string{"Sec-Fetch-Site", "cross-site", "Origin", "https://evil.example"}, http.StatusForbidden},
 		{"another port", with, []string{"Sec-Fetch-Site", "same-site", "Origin", "http://127.0.0.1:1"}, http.StatusForbidden},
 		{"only Origin", with, []string{"Origin", "https://evil.example"}, http.StatusForbidden},
