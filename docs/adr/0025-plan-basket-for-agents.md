@@ -1,6 +1,6 @@
 # ADR 0025: Agents can ask for the plan of a list
 
-Status: Proposed (V1C-148). It replaces one point of
+Status: Accepted (V1C-148). It replaces one point of
 [ADR 0021](0021-baskets.md): "Only the benchmark uses it".
 
 ## Context
