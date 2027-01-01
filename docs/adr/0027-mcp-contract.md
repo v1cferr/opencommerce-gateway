@@ -12,8 +12,8 @@ of a name and of its test in one commit would have passed.
 
 ## Decision
 
-- **The tools are a file**, `api/mcp/gateway.json`: names, inputs, outputs and
-  hints, one field in each line. A test fails when the gateway offers something
+- **The tools are a file** for each server, `api/mcp/gateway.json` and
+  `api/mcp/remote.json`: names, inputs, outputs and hints, one field in each line. A test fails when the gateway offers something
   else.
 - **CI compares with the base branch.** A snapshot alone is regenerated without a
   second look. An incompatible change needs a new major version, any other a new

@@ -9,6 +9,18 @@ like this is in [ADR 0027](adr/0027-mcp-contract.md).
 Contract version: **1.0** ([`api/mcp/gateway.json`](../api/mcp/gateway.json)).
 The project is pre-alpha and has no release yet: pin a commit.
 
+## Two servers
+
+| Server           | For                              | Tools                       | Access                        | Contract                                      |
+| ---------------- | -------------------------------- | --------------------------- | ----------------------------- | --------------------------------------------- |
+| `gateway`        | Your own agents, on this machine | All, with watches and a CEP | One token for everything      | [`gateway.json`](../api/mcp/gateway.json) 1.0 |
+| `gateway remote` | **Agents on other machines**     | Seven, which only read      | A token and limits per client | [`remote.json`](../api/mcp/remote.json) 1.0   |
+
+Through a tunnel or a portal, use `gateway remote`. Its address, settings, tools,
+access and limits are in [Agents on other machines](REMOTE-MCP.md). What this page
+says of transport, proxies, versions, checks and upgrades holds for both. Where it
+gives an address, a token, a limit or a list of tools, it means `gateway`.
+
 ## At a glance
 
 | What           | Value                                                                                                 |
@@ -140,7 +152,8 @@ What the proxy has to do:
 - pass `Content-Type`, `Accept` and every header that starts with `Mcp-` on, and
   `Authorization` too, or put the token of the gateway there itself;
 - say who may come in. The gateway only knows one token;
-- limit the requests of each client;
+- limit the requests of each client, which `gateway` does not and `gateway remote`
+  does;
 - publish `/mcp` and nothing else. `/v1` takes the same token, and `/readyz` says
   whether the database is up.
 
@@ -191,12 +204,10 @@ settings are in [Development](DEVELOPMENT.md).
 - Without stores or a provider every search is empty, and that is no error.
 - Keep the PostgreSQL volume: watches and price history are there.
 
-**Not there yet:** a profile with only the tools that read, and a credential for
-each client ([#59](https://github.com/v1cferr/opencommerce-gateway/issues/59));
-signed images and a tried procedure to restore
-([#54](https://github.com/v1cferr/opencommerce-gateway/issues/54)). Until #59,
-who is let in by the proxy has every tool, unless the proxy itself leaves some
-out.
+**Not there yet:** signed images
+([#54](https://github.com/v1cferr/opencommerce-gateway/issues/54)), and a service
+for `gateway remote` in `compose.yaml`. It runs as a program or with the NixOS
+module.
 
 ## Versions and promises
 
@@ -240,6 +251,9 @@ bin/mcpcontract check -endpoint http://127.0.0.1:8080/mcp -headers-file secrets/
   -need search_products,recommend_products,verify_offer
 ```
 
+For `gateway remote`, add `-contract api/mcp/remote.json`, its address and the token
+of a client. A client with fewer tools sees the others as not offered.
+
 `-need` is the list of tools that your client is allowed to use. The headers file
 may have more lines, for a proxy that asks for its own. They are never sent to
 another address, even if the proxy redirects to a page to sign in.
@@ -257,7 +271,7 @@ another address, even if the proxy redirects to a page to sign in.
 
    ```sh
    git fetch origin
-   git show origin/main:api/mcp/gateway.json > /tmp/next.json
+   git show origin/main:api/mcp/gateway.json > /tmp/next.json   # or remote.json
    bin/mcpcontract diff api/mcp/gateway.json /tmp/next.json
    ```
 

@@ -8,45 +8,86 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/v1cferr/opencommerce-gateway/internal/mcpcontract"
 )
 
 var update = flag.Bool("update", false, "write the contract of the tools as they are now")
 
-const contractFile = "../../api/mcp/gateway.json"
+const contractDir = "../../api/mcp/"
 
-// The contract file says what the tools are. CI compares it with the one of the
+// profiles are the contracts, and the server of each with all its tools.
+func profiles(t *testing.T) map[string]*mcp.Server {
+	svc := whole(t)
+	return map[string]*mcp.Server{
+		"gateway.json": New(svc, "test"),
+		"remote.json":  NewRemote(RemoteService(svc), "test", func(string) bool { return true }),
+	}
+}
+
+func contract(t *testing.T, file string) ([]byte, mcpcontract.Contract) {
+	t.Helper()
+	b, err := os.ReadFile(contractDir + file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := mcpcontract.Read(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b, c
+}
+
+// The contract files say what the tools are. CI compares them with those of the
 // branch that a change goes into, and refuses what would break a client.
 func TestToolsAreTheContract(t *testing.T) {
-	old, err := os.ReadFile(contractFile)
-	if err != nil {
-		t.Fatal(err)
+	for file, server := range profiles(t) {
+		t.Run(file, func(t *testing.T) {
+			old, was := contract(t, file)
+			list, err := connect(t, server).ListTools(t.Context(), nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			is, err := mcpcontract.Of(was.Version, list.Tools)
+			if err != nil {
+				t.Fatal(err)
+			}
+			now, err := mcpcontract.Write(is)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if bytes.Equal(old, now) {
+				return
+			}
+			if *update {
+				if err := os.WriteFile(contractDir+file, now, 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for _, c := range mcpcontract.Diff(was, is) {
+				t.Log(c)
+			}
+			if !*update {
+				t.Errorf("the tools are not what api/mcp/%s says. If that is meant, read docs/MCP-CONTRACT.md, then run: go test ./internal/mcpserver -run TestToolsAreTheContract -update", file)
+			}
+		})
 	}
-	was, err := mcpcontract.Read(old)
-	if err != nil {
-		t.Fatal(err)
-	}
-	is, err := mcpcontract.Of(was.Version, toolsOf(t, whole(t)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	now, err := mcpcontract.Write(is)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if bytes.Equal(old, now) {
-		return
-	}
-	if *update {
-		if err := os.WriteFile(contractFile, now, 0o600); err != nil {
-			t.Fatal(err)
+}
+
+// What a remote client is given only reads, and has no place for a CEP.
+func TestTheRemoteContractOnlyReads(t *testing.T) {
+	_, c := contract(t, "remote.json")
+	_, main := contract(t, "gateway.json")
+	for name, tool := range c.Tools {
+		if _, ok := main.Tools[name]; !ok || !tool.ReadOnly || tool.Destructive {
+			t.Errorf("%s: %+v", name, tool)
 		}
-	}
-	for _, c := range mcpcontract.Diff(was, is) {
-		t.Log(c)
-	}
-	if !*update {
-		t.Error("the tools are not what api/mcp/gateway.json says. If that is meant, read docs/MCP-CONTRACT.md, then run: go test ./internal/mcpserver -run TestToolsAreTheContract -update")
+		for field := range tool.Input {
+			if strings.Contains(field, "cep") {
+				t.Errorf("%s takes %s", name, field)
+			}
+		}
 	}
 }
 
@@ -56,16 +97,11 @@ func TestTheDocumentHasEveryTool(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, err := os.ReadFile(contractFile)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c, err := mcpcontract.Read(b)
-	if err != nil {
-		t.Fatal(err)
-	}
+	_, c := contract(t, "gateway.json")
 	rows := map[string][]string{}
-	for line := range strings.Lines(string(doc)) {
+	_, tools, _ := strings.Cut(string(doc), "\n## Tools\n")
+	tools, _, _ = strings.Cut(tools, "\n## ")
+	for line := range strings.Lines(tools) {
 		if cells := strings.Split(line, "|"); len(cells) == 7 && strings.HasPrefix(cells[1], " `") {
 			for i := range cells {
 				cells[i] = strings.TrimSpace(cells[i])
