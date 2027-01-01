@@ -99,14 +99,15 @@ func (r Recipe) uses() (from, to basket.Amount, err error) {
 	if r.Each == "" || r.Source == "" {
 		return from, to, invalid("how much is in one %q depends on the food: say it, and who says so", r.Measure)
 	}
-	one, err := basket.ParseAmount(r.Each)
+	from, err = basket.ParseEach(r.Each, r.Count)
 	if err != nil {
 		return from, to, invalid("%v", err)
 	}
-	if most > basket.MaxWant/one.N {
-		return from, to, invalid("%d x %s is more than a list can have of one thing", most, r.Each)
+	to, err = basket.ParseEach(r.Each, most)
+	if err != nil {
+		return from, to, invalid("%v", err)
 	}
-	return basket.Amount{N: r.Count * one.N, Unit: one.Unit}, basket.Amount{N: most * one.N, Unit: one.Unit}, nil
+	return from, to, nil
 }
 
 func (r Recipe) String() string {

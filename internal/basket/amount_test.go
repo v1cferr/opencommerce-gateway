@@ -111,3 +111,30 @@ func TestParseAmount(t *testing.T) {
 		}
 	}
 }
+
+// A spoon often holds a fraction of a gram. What the recipe takes of it is
+// rounded up once, after counting the spoons.
+func TestParseEach(t *testing.T) {
+	for _, c := range []struct {
+		each string
+		n    int64
+		want Amount
+	}{
+		{"12.5 g", 16, Amount{200, Gram}},
+		{"12,5 g", 3, Amount{38, Gram}},
+		{"0.5 ml", 1, Amount{1, Millilitre}},
+		{"0,0125 kg", 2, Amount{25, Gram}},
+		{"24 g", 16, Amount{384, Gram}},
+		{"1 dúzia", 2, Amount{24, Piece}},
+		{"1.000 g", 2, Amount{2000, Gram}},
+	} {
+		if got, err := ParseEach(c.each, c.n); err != nil || got != c.want {
+			t.Errorf("%d x %q: %v, %v", c.n, c.each, got, err)
+		}
+	}
+	for each, n := range map[string]int64{"0 g": 4, "0.0 g": 4, "-1 g": 4, "1.5 un": 2, "12.5 g de Nescau": 1, "": 1, "24 g": 0, "500 kg": 3, "1 g": 1 << 62, "0.5 g": 1<<62 + 1} {
+		if got, err := ParseEach(each, n); err == nil {
+			t.Errorf("%d x %q was read as %v", n, each, got)
+		}
+	}
+}

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -33,11 +34,15 @@ func New(keyFile string) (*Client, error) {
 		return nil, fmt.Errorf("anthropic: the key file %s is empty", keyFile)
 	}
 	// A sign-in token of a coding tool would be charged to another account.
-	if !strings.HasPrefix(key, "sk-ant-api") {
-		return nil, fmt.Errorf("anthropic: %s does not have an API key, which starts with sk-ant-api", keyFile)
+	if !slices.ContainsFunc(keyPrefixes, func(p string) bool { return strings.HasPrefix(key, p) }) {
+		return nil, fmt.Errorf("anthropic: %s does not have an API key, which starts with %s", keyFile, strings.Join(keyPrefixes, " or "))
 	}
 	return newClient(key, ""), nil
 }
+
+// keyPrefixes are those of API keys made in the Console: of a workspace, and of
+// a person. The second was seen in a key, and is in no document.
+var keyPrefixes = []string{"sk-ant-api", "sk-ant-usr-"}
 
 func newClient(key, baseURL string) *Client {
 	opts := []option.RequestOption{
