@@ -36,7 +36,12 @@ func planInMarket(t *testing.T, offers []bench.Offer, list any) service.BasketOu
 	var logs safeBuffer
 	done := make(chan error, 1)
 	go func() { done <- runMCPStdio(ctx, func(k string) string { return env[k] }, &logs, st) }()
-	t.Cleanup(func() { cancel(); _ = <-done })
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil && ctx.Err() == nil {
+			t.Errorf("server: %v", err)
+		}
+	})
 	waitFor(t, "the market's list", &logs, func() bool { return strings.Contains(logs.String(), `"msg":"store list refreshed"`) })
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "agent", Version: "test"}, nil).Connect(ctx, ct, nil)
 	if err != nil {
