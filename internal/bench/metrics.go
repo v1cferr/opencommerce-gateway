@@ -29,6 +29,8 @@ type Result struct {
 	Revision  string    `json:"revision"`
 	StartedAt time.Time `json:"started_at"`
 	Requests  int       `json:"requests"`
+	// Inputs tells the requests and the kept pages of a pilot from others.
+	Inputs string `json:"inputs,omitempty"`
 	// CaseVersion is the version of the right answers.
 	CaseVersion int              `json:"case_version"`
 	Split       string           `json:"split"`
@@ -174,8 +176,10 @@ func measure(answers []Answer) (m Metrics) {
 	for _, a := range answers {
 		times = append(times, a.Millis)
 		elapsed += a.Millis
-		if a.Verdict != nil {
-			m.basket(*a.Verdict)
+		if a.Basket != nil {
+			if a.Verdict != nil {
+				m.basket(*a.Verdict)
+			}
 			m.SourcesAnswered.Right += okSources(a.Basket.Sources)
 			m.SourcesAnswered.Of += len(a.Basket.Sources)
 			if a.Basket.Best != nil && m.FirstUseful == nil {
@@ -278,6 +282,9 @@ func (m *Metrics) judge(a Answer) {
 	for _, found := range suppliers {
 		m.SuppliersFound.add(found)
 	}
+	if a.unsure.first {
+		return
+	}
 	m.task(a, truth, good, recommendable)
 	if good == 0 {
 		if a.Output.Pick == nil {
@@ -303,6 +310,9 @@ func (m *Metrics) judge(a Answer) {
 		first = 1
 	}
 	m.PrecisionAt1.add(first)
+	if a.unsure.five {
+		return
+	}
 	m.PrecisionAt5.add(float64(right) / float64(max(len(top), 1)))
 	m.RecallAt5.add(float64(right) / float64(min(good, 5)))
 	m.NDCGAt5.add(dcg / ideal)

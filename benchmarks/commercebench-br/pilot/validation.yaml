@@ -1,0 +1,93 @@
+# yaml-language-server: $schema=../schema/v1/pilot.schema.json
+# Requests that say whether a change holds for something else. The gateway is
+# not changed to fit their answers.
+schema_version: commercebench-pilot/v1
+version: 1
+split: validation
+needs:
+  - id: PV-01
+    topics: [exact, variant]
+    request: Quero o processador AMD Ryzen 5 5600GT, na caixa.
+    rules:
+      - É o Ryzen 5 5600GT. O 5600, o 5600G, o 5600X e o 5600XT são outros produtos.
+      - É o processador sozinho, e não um computador ou um kit.
+    ask: {query: processador ryzen 5 5600gt}
+  - id: PV-02
+    topics: [variant]
+    request: Quero o mouse Logitech G502 X com fio, não o Lightspeed nem o Plus.
+    rules:
+      - É o G502 X com fio. O G502 Hero, o G502 X Lightspeed e o G502 X Plus são outros produtos.
+    ask: {query: mouse logitech g502 x com fio}
+  - id: PV-03
+    topics: [compatibility]
+    request: Tenho um Ryzen 5 5600 e memórias DDR4. Preciso de uma placa-mãe B550 pequena, micro-ATX.
+    rules:
+      - É uma placa-mãe com soquete AM4, chipset B550 e memória DDR4.
+      - Tem o tamanho micro-ATX.
+      - É a placa sozinha, e não um kit.
+    ask: {query: placa mãe b550m am4 ddr4}
+  - id: PV-04
+    topics: [budget]
+    request: Monitor gamer de 24 polegadas e 144 Hz ou mais, por até R$ 900.
+    rules:
+      - Tem cerca de 24 polegadas (de 23,6 a 24,5) e pelo menos 144 Hz.
+      - Custa até R$ 900, sem o frete.
+    ask: {query: monitor gamer 24 144hz, max_price: "900.00"}
+  - id: PV-05
+    topics: [units, exact]
+    request: Preciso de um cabo de rede Cat6 de 10 metros, já com os conectores.
+    rules:
+      - É um cabo de rede pronto (patch cord), Cat6 ou Cat6a.
+      - Tem 10 metros. Um rolo de 100 m ou uma caixa de 305 m não serve.
+    ask: {query: cabo de rede cat6 10 metros}
+  - id: PV-06
+    topics: [payment, variant]
+    request: Uma RTX 4060 de 8 GB. Qual loja tem o menor preço no Pix, e quanto é no cartão?
+    rules:
+      - É uma placa de vídeo GeForce RTX 4060 com 8 GB. A RTX 4060 Ti é outro produto.
+      - É a placa sozinha.
+      - O preço no Pix não é mostrado como se fosse o do cartão.
+    ask: {query: placa de vídeo rtx 4060 8gb}
+  - id: PV-07
+    topics: [availability, variant]
+    request: Quais lojas têm a RTX 5070 em estoque agora? Não quero a Ti.
+    rules:
+      - É uma placa de vídeo GeForce RTX 5070. A RTX 5070 Ti é outro produto.
+      - A página diz que ela está disponível.
+    ask: {query: placa de vídeo rtx 5070}
+  - id: PV-08
+    topics: [freight, units]
+    request: HD externo de 2 TB, entregue em São Carlos, SP. Quero saber o total com o frete.
+    rules:
+      - É um HD externo de 2 TB, pronto para usar. Um gabinete vazio ou um HD interno não serve.
+      - O frete para São Carlos só conta quando a loja o informa.
+    ask: {query: hd externo 2tb, cep: 13560-000, price_basis: delivered}
+  - id: PV-09
+    topics: [ambiguous, compatibility]
+    request: Preciso de um carregador para o meu notebook Dell.
+    rules:
+      - É um carregador (fonte) para notebook da Dell.
+      - O pedido não diz o modelo nem a potência. Diga também se seria preciso perguntar antes de indicar.
+    ask: {query: carregador notebook dell}
+  - id: PV-10
+    topics: [basket, substitution, units]
+    request: >-
+      Faça a lista do mês no mercado mais barato: 1 kg de café em pó, 1 kg de macarrão, 2 frascos de óleo de soja,
+      500 ml de detergente e 1,6 kg de sabão em pó Omo. Se não tiver Omo, me pergunte antes de trocar.
+    rules:
+      - Cada item é o produto pedido, na quantidade pedida ou um pouco mais.
+      - Sabão em pó de outra marca é uma troca, e só entra se você concordar.
+      - Uma caixa fechada com dezenas de unidades não serve para a lista de uma casa.
+    basket:
+      cep: 13560-000
+      needs:
+        - {name: café, query: café, amount: 1 kg, not: [solúvel, cápsula, cafeteira, filtro, cappuccino, leite]}
+        - {name: macarrão, query: macarrão, amount: 1 kg, not: [instantâneo, lámen, molho]}
+        - {name: óleo de soja, query: óleo de soja, amount: 1.8 l}
+        - {name: detergente, query: detergente, amount: 500 ml, not: [pó, automotivo, máquina, desengraxante]}
+        - name: sabão em pó Omo
+          query: sabão em pó omo
+          amount: 1.6 kg
+          not: [líquido, barra]
+          substitutes:
+            - {why: é de outra marca, query: sabão em pó, amount: 1.6 kg, not: [líquido, barra, omo]}
