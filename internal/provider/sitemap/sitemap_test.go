@@ -220,6 +220,26 @@ func TestReportsPagesThatFail(t *testing.T) {
 	}
 }
 
+// Page after page is not asked of a store that fails.
+func TestGivesUpOnAStoreThatFails(t *testing.T) {
+	s := newShop()
+	var urls []string
+	for i := range 2 * maxTries {
+		u := fmt.Sprintf("%s/produto/%d/exemplo-viper-m3", base, 500+i)
+		urls = append(urls, u)
+		s.status[u] = 500
+	}
+	s.files[base+"/produtos.xml.gz"] = gz(urlset(urls...))
+	st := open(t, s, t.TempDir())
+	if err := st.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	before := len(s.asked)
+	if _, err := search(st, "exemplo viper m3"); !errors.Is(err, provider.ErrUnavailable) || len(s.asked)-before > maxPages+1 { // and its robots.txt
+		t.Errorf("%d requests, %v", len(s.asked)-before, err)
+	}
+}
+
 func TestBoundsPagesPerSearch(t *testing.T) {
 	s := newShop()
 	var urls []string
@@ -242,6 +262,11 @@ func TestBoundsPagesPerSearch(t *testing.T) {
 	}
 	if _, err := search(st, "exemplo viper m3"); err != provider.Unread(len(urls)+1-maxPages) { //nolint:errorlint // alone, and not wrapped
 		t.Errorf("without it: %v", err)
+	}
+	// No address has this one: it may be in any page that fits the words.
+	_, err = st.Search(context.Background(), provider.SearchQuery{Text: "exemplo viper m3", MPN: "CD02-55"})
+	if err != provider.Unread(len(urls)+1-maxPages) { //nolint:errorlint // alone, and not wrapped
+		t.Errorf("with a part number that no address has: %v", err)
 	}
 	if offers[0].URL != numbered {
 		t.Errorf("the page with the part number comes first, got %s", offers[0].URL)
@@ -268,6 +293,17 @@ func TestSearchPagesAreNotProducts(t *testing.T) {
 	for _, u := range s.asked {
 		if strings.Contains(strings.ToLower(u), "/busca/") || strings.Contains(u, "/Search/") || strings.Contains(u, "/pesquisa/") {
 			t.Errorf("asked for %s", u)
+		}
+	}
+}
+
+func TestAddressesOfSearchPages(t *testing.T) {
+	for path, want := range map[string]bool{
+		"/busca/mouse": true, "/buscas/mouse": true, "/loja/pesquisa?q=mouse": true, "/search-results/mouse": true, "/resultado-busca/mouse": true, "/catalogsearch/result": true,
+		"/livros/pesquisa/metodologia-123/p": false, "/search/produto/123/mouse": false, "/produto/1/busca-polo": false, "/pesquisador-senior/p": false,
+	} {
+		if got := isSearch(base + path); got != want {
+			t.Errorf("%s: %v", path, got)
 		}
 	}
 }

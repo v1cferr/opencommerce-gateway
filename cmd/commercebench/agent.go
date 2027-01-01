@@ -20,6 +20,7 @@ import (
 
 	"github.com/v1cferr/opencommerce-gateway/internal/agent"
 	"github.com/v1cferr/opencommerce-gateway/internal/bench"
+	"github.com/v1cferr/opencommerce-gateway/internal/capture"
 	"github.com/v1cferr/opencommerce-gateway/internal/inference"
 	"github.com/v1cferr/opencommerce-gateway/internal/inference/anthropic"
 )
@@ -87,6 +88,9 @@ func runAgent(ctx context.Context, args []string, getenv func(string) string, st
 		}
 		world = x.name
 	}
+	if o.command != "" && strings.TrimSpace(o.command) == "" {
+		return errors.New("-command is empty")
+	}
 	if world != invented && len(tasks) > 1 && !o.tools {
 		return errors.New("with real stores, run one request at a time: -task is needed")
 	}
@@ -101,22 +105,22 @@ func runAgent(ctx context.Context, args []string, getenv func(string) string, st
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(o.out, 0o700); err != nil {
+	if err := capture.Protect(o.out); err != nil {
 		return err
 	}
 	var runs []bench.AgentRun
 	for _, t := range tasks {
 		r, err := o.one(ctx, t, world, talker, run, logger)
+		if r.Task != "" { // it was paid for, whatever came after it
+			runs = append(runs, r)
+			name := fmt.Sprintf("%s-%s-%s.json", t.ID, strings.ReplaceAll(world, " ", "-"), time.Now().UTC().Format("20060102T150405.000"))
+			err = errors.Join(err, save(o.out, name, r))
+		}
+		if r.CutShort {
+			err = errors.Join(err, fmt.Errorf("%s was cut short, and nothing more was asked: %s", t.ID, r.Error))
+		}
 		if err != nil {
-			return err
-		}
-		runs = append(runs, r)
-		name := fmt.Sprintf("%s-%s-%s.json", t.ID, strings.ReplaceAll(world, " ", "-"), time.Now().UTC().Format("20060102T150405.000"))
-		if err := save(o.out, name, r); err != nil {
-			return err
-		}
-		if errors.Is(ctx.Err(), context.Canceled) {
-			break
+			return errors.Join(bench.ReportAgent(stdout, runs), err)
 		}
 	}
 	return bench.ReportAgent(stdout, runs)
@@ -198,17 +202,23 @@ func (o agentOptions) connect(ctx context.Context, t bench.AgentTask, world stri
 	return s, shop, func() error { return errors.Join(s.Close(), stop()) }, nil
 }
 
-type bearer struct{ token string }
+type bearer struct {
+	token string
+	next  *http.Transport
+}
 
 func (b bearer) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
 	r.Header.Set("Authorization", "Bearer "+b.token)
-	return http.DefaultTransport.RoundTrip(r)
+	return b.next.RoundTrip(r)
 }
 
-// withToken is a client that never takes the token to another address.
+// withToken is a client that never takes the token to another address, nor to
+// a proxy.
 func withToken(token string) *http.Client {
-	return &http.Client{Transport: bearer{token}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	next := http.DefaultTransport.(*http.Transport).Clone() //nolint:errcheck,forcetypeassert // nobody replaces it here.
+	next.Proxy = nil
+	return &http.Client{Transport: bearer{token, next}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 }
 
 func (o agentOptions) agent(s *mcp.ClientSession, shop *bench.Shop, t inference.Talker) agent.Agent {
@@ -225,13 +235,23 @@ func (o agentOptions) one(ctx context.Context, t bench.AgentTask, world string, 
 		return bench.AgentRun{}, err
 	}
 	defer func() { err = errors.Join(err, done()) }()
+	var offered []string
+	for tool, err := range s.Tools(ctx, nil) {
+		if err != nil {
+			return bench.AgentRun{}, err
+		}
+		offered = append(offered, tool.Name)
+	}
+	if lacks := t.Lacks(offered); lacks != nil {
+		return bench.AgentRun{}, fmt.Errorf("%s needs %s, which %s does not offer: nothing was asked", t.ID, strings.Join(lacks, " and "), world)
+	}
 	start := time.Now()
 	tr, rerr := o.agent(s, shop, talker).Run(ctx, run, t.Request)
 	r := bench.AgentRun{Task: t.ID, Topic: t.Topic, World: world, Transcript: tr, Millis: float64(time.Since(start).Microseconds()) / 1000}
 	if rerr != nil {
-		r.Error = rerr.Error()
+		r.Error, r.CutShort = rerr.Error(), errors.Is(rerr, agent.ErrCutShort)
 	}
-	r.Checks, err = t.Judge(ctx, tr, shop)
+	r.Checks, err = t.Judge(context.WithoutCancel(ctx), tr, shop) // an end to the run is no end to what it said
 	return r, err
 }
 

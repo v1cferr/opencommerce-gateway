@@ -40,6 +40,10 @@ func TestTalk(t *testing.T) {
 	if _, err := c.Talk(t.Context(), h); err != nil {
 		t.Fatal(err)
 	}
+	// The prices that are reserved are those of this.
+	if !strings.Contains(bodies[0], `"inference_geo":"global"`) {
+		t.Error(bodies[0])
+	}
 	var sent struct {
 		Tools []struct {
 			Name, Description string

@@ -64,7 +64,14 @@ const (
 )
 
 // searchPage is the address of a store's own search, which some stores list.
-var searchPage = regexp.MustCompile(`(?i)^https?://[^/]+/(?:[^?#]*/)?(?:busca|buscar|search|pesquisa|catalogsearch)(?:[/?#]|$)`)
+var searchPage = regexp.MustCompile(`(?i)^https?://[^/]+/(?:[^?#]*/)?(?:buscas?|buscar|search|search-results?|pesquisa|resultados?-(?:de-)?busca|catalogsearch)(?:[/?#]|$)`)
+
+// saysProduct is an address that says so, whatever the words before it are.
+var saysProduct = regexp.MustCompile(`(?i)^https?://[^/]+/(?:[^?#]*/)?(?:p|dp|produtos?|products?)(?:[/?#]|$)`)
+
+func isSearch(address string) bool {
+	return searchPage.MatchString(address) && !saysProduct.MatchString(address)
+}
 
 // Fit is how well an address fits a query.
 type Fit int
@@ -505,7 +512,7 @@ type candidate struct {
 	url    string
 	number bool // it has the part number asked for
 	fit    Fit
-	counts bool // it fits everything asked for
+	counts bool // it fits everything that addresses can tell
 }
 
 // Search reads the pages whose addresses fit q best. When some of them could
@@ -528,14 +535,15 @@ func (s *Store) Search(parent context.Context, q provider.SearchQuery) ([]commer
 	}
 	var out []commerce.Offer
 	var failed error
+	failures := 0
 	for _, c := range found {
-		if len(out) == maxPages {
+		if len(out) == maxPages || failures == maxPages {
 			break
 		}
-		if c.counts {
+		o, err := s.page(ctx, c.url, q.CEP)
+		if c.counts && (err == nil || errors.Is(err, provider.ErrNotFound)) {
 			fit--
 		}
-		o, err := s.page(ctx, c.url, q.CEP)
 		if err == nil {
 			out = append(out, o)
 			continue
@@ -545,6 +553,7 @@ func (s *Store) Search(parent context.Context, q provider.SearchQuery) ([]commer
 		}
 		s.cfg.Logger.WarnContext(ctx, "store page not read", "store", s.cfg.Host, "error", err)
 		failed = err
+		failures++
 		if ctx.Err() != nil || errors.Is(err, provider.ErrRateLimited) {
 			break
 		}
@@ -626,7 +635,7 @@ func (s *Store) page(ctx context.Context, raw string, cep commerce.CEP) (commerc
 }
 
 // candidates scans the list for the addresses that fit q best, and counts all
-// that fit: those with the part number, when the search has one.
+// that fit: those with the part number, when any address has it.
 func (s *Store) candidates(ctx context.Context, q provider.SearchQuery) ([]candidate, int, error) {
 	f, err := os.Open(s.index())
 	if err != nil {
@@ -645,12 +654,11 @@ func (s *Store) candidates(ctx context.Context, q provider.SearchQuery) ([]candi
 			return nil, 0, ctx.Err()
 		}
 		line := lines.Text()
-		if !hasAll(line, must) || searchPage.MatchString(line) {
+		if !hasAll(line, must) || isSearch(line) {
 			continue
 		}
 		title := words(line)
 		c := candidate{url: line, number: q.MPN != "" && resolve.StatesPartNumber(title, q.MPN), fit: s.cfg.Fits(q.Text, title)}
-		c.counts = c.fit == Fits && (q.MPN == "" || c.number)
 		if c.fit != Other {
 			best = append(best, c)
 		}
@@ -685,9 +693,12 @@ func (s *Store) candidates(ctx context.Context, q provider.SearchQuery) ([]candi
 		seen[page] = true
 		return was
 	})
+	// When no address has the part number, it may be in any page that fits.
+	known := slices.ContainsFunc(best, func(c candidate) bool { return c.number })
 	fit := 0
-	for _, c := range best {
-		if c.counts {
+	for i := range best {
+		c := &best[i]
+		if c.counts = c.fit == Fits && (c.number || !known); c.counts {
 			fit++
 		}
 	}

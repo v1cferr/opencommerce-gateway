@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -28,6 +30,9 @@ func TestMain(m *testing.M) {
 		if err := mcpserver.New(&service.Service{}, "stdio").Run(context.Background(), &mcp.StdioTransport{}); err != nil {
 			os.Exit(1)
 		}
+		if os.Getenv(asGateway) == "3" {
+			os.Exit(3)
+		}
 		return
 	}
 	os.Exit(m.Run())
@@ -36,10 +41,20 @@ func TestMain(m *testing.M) {
 // searches is a model that looks for a drive once and says what the test
 // wrote. It shows the way from the command to the stores and back, and nothing
 // about what a real model would do.
-type searches struct{ asked int }
+type searches struct {
+	asked int
+	fail  error // from the second question on
+	then  func()
+}
 
 func (s *searches) Talk(_ context.Context, c inference.Chat) (inference.Reply, error) {
 	s.asked++
+	if s.fail != nil && s.asked > 1 {
+		return inference.Reply{}, s.fail
+	}
+	if s.then != nil {
+		s.then()
+	}
 	r := inference.Reply{Model: c.Model, Raw: json.RawMessage(`{}`), Usage: inference.Usage{Input: 1000, Output: 100}}
 	if len(c.Turns) == 1 {
 		r.Stop, r.Calls = inference.StopTools, []inference.ToolCall{{ID: "1", Name: "recommend_products", Input: json.RawMessage(`{"query":"ssd nvme 1tb","max_price":"400.00"}`)}}
@@ -94,13 +109,87 @@ func TestAgentAnswersFromInventedStores(t *testing.T) {
 	}
 }
 
-// A run is stopped by its budget before the call that could go over it, and
-// says so as a failed task.
-func TestAgentStopsAtTheBudget(t *testing.T) {
-	getenv, m := agentEnv(t, "0.01")
-	out, err := runAgentWith(t, getenv, "-task", "AD-07", "-out", t.TempDir(), "-spend-up-to-usd", "0.01")
-	if err != nil || m.asked != 0 || !strings.Contains(out, "FAIL AD-07") || !strings.Contains(out, "the budget does not allow this call") {
+// Each limit stops the run by itself, before the call that could go over it.
+// That says nothing about the model, and no other request is tried.
+func TestAgentStopsAtEachLimit(t *testing.T) {
+	// A first reply of this model reserves about 0.006.
+	for name, c := range map[string]struct {
+		ledger string
+		args   []string
+		asked  int
+	}{
+		"the ledger's": {"0.001", []string{"-spend-up-to-usd", "1"}, 0},
+		"the run's":    {"10", []string{"-spend-up-to-usd", "0.001"}, 0},
+		"the day's":    {"10", []string{"-spend-up-to-usd", "1", "-day-limit-usd", "0.001"}, 0},
+		"the calls'":   {"10", []string{"-spend-up-to-usd", "1", "-max-calls", "1"}, 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			getenv, m := agentEnv(t, c.ledger)
+			out, err := runAgentWith(t, getenv, append([]string{"-model", "claude-haiku-5-5", "-out", t.TempDir()}, c.args...)...)
+			if err == nil || m.asked != c.asked || !strings.Contains(out, "NOT MEASURED") || strings.Contains(out, "FAIL") || !strings.Contains(out, "0 of 0 tasks") {
+				t.Errorf("asked %d times, %v\n%s", m.asked, err, out)
+			}
+		})
+	}
+}
+
+// After a question without an answer nothing more is asked, and what was paid
+// for is kept.
+func TestAgentStopsWhenTheModelIsGone(t *testing.T) {
+	getenv, m := agentEnv(t, "10")
+	m.fail = errors.New("connection reset")
+	dir := t.TempDir()
+	out, err := runAgentWith(t, getenv, "-out", dir, "-spend-up-to-usd", "10")
+	if err == nil || m.asked != 2 || !strings.Contains(out, "NOT MEASURED AD-01") || strings.Contains(out, "AD-02") {
 		t.Errorf("asked %d times, %v\n%s", m.asked, err, out)
+	}
+	if fs, _ := filepath.Glob(filepath.Join(dir, "AD-01-*.json")); len(fs) != 1 {
+		t.Errorf("kept %v", fs)
+	}
+	if b, err := os.ReadFile(filepath.Join(dir, ".gitignore")); err != nil || string(b) != "*\n" {
+		t.Errorf("Git would take it: %q, %v", b, err)
+	}
+}
+
+// A gateway that ends badly does not take the conversation with it.
+func TestAgentKeepsWhatWasPaidFor(t *testing.T) {
+	t.Setenv(asGateway, "3")
+	getenv, _ := agentEnv(t, "10")
+	dir := t.TempDir()
+	out, err := runAgentWith(t, getenv, "-task", "AD-07", "-out", dir, "-spend-up-to-usd", "1", "-command", os.Args[0])
+	if fs, _ := filepath.Glob(filepath.Join(dir, "AD-07-*.json")); err == nil || len(fs) != 1 || !strings.Contains(out, "AD-07") {
+		t.Errorf("kept %v, %v\n%s", fs, err, out)
+	}
+}
+
+// Nothing is paid for a request that cannot be done there.
+func TestAgentNeedsTheToolsOfTheRequest(t *testing.T) {
+	t.Setenv(asGateway, "1")
+	getenv, m := agentEnv(t, "10")
+	_, err := runAgentWith(t, getenv, "-task", "AD-01", "-out", t.TempDir(), "-spend-up-to-usd", "1", "-command", os.Args[0])
+	if err == nil || !strings.Contains(err.Error(), "watch_product") || m.asked != 0 {
+		t.Errorf("asked %d times, %v", m.asked, err)
+	}
+}
+
+func TestLivePagesKeepTheirSet(t *testing.T) {
+	o := options{dir: t.TempDir(), stores: "loja.example", maxRequests: 1, gap: 5 * time.Second}
+	if _, _, err := o.live(kept{"x", bench.Validation}); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []kept{{"x", bench.Development}, {"y", bench.Validation}} {
+		if _, _, err := o.live(k); err == nil {
+			t.Errorf("the pages became %+v", k)
+		}
+	}
+	if _, _, err := o.live(kept{"x", bench.Validation}); err != nil {
+		t.Error(err)
+	}
+}
+
+func TestTheTokenGoesThroughNoProxy(t *testing.T) {
+	if tr, ok := withToken("secret").Transport.(bearer); !ok || tr.next.Proxy != nil {
+		t.Errorf("%+v", tr)
 	}
 }
 
@@ -115,6 +204,7 @@ func TestAgentRefuses(t *testing.T) {
 		"no folder":             {[]string{"-spend-up-to-usd", "1"}, "-out"},
 		"unknown request":       {[]string{"-task", "AD-99", "-out", out}, "AD-99"},
 		"two worlds":            {[]string{"-dir", out, "-endpoint", "http://127.0.0.1:1/mcp"}, "one of"},
+		"empty command":         {[]string{"-tools", "-command", " "}, "-command"},
 		"many requests for all": {[]string{"-endpoint", "http://127.0.0.1:1/mcp", "-out", out, "-spend-up-to-usd", "1"}, "one request at a time"},
 	} {
 		if _, err := runAgentWith(t, getenv, c.args...); err == nil || !strings.Contains(err.Error(), c.say) {

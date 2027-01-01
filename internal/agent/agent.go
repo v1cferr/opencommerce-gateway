@@ -32,6 +32,11 @@ type Agent struct {
 	Now       func() time.Time
 }
 
+// ErrCutShort is of a conversation that ended for a reason that is not the
+// model's: no answer came, the budget is over, or the gateway is gone. It says
+// nothing about the model.
+var ErrCutShort = errors.New("agent: the conversation was cut short")
+
 // Step is one use of a tool.
 type Step struct {
 	Tool   string          `json:"tool"`
@@ -85,7 +90,7 @@ func (a Agent) Run(ctx context.Context, task, prompt string) (Transcript, error)
 	}
 	for tool, err := range a.Session.Tools(ctx, nil) {
 		if err != nil {
-			return t, fmt.Errorf("agent: list of tools: %w", err)
+			return t, fmt.Errorf("%w: list of tools: %w", ErrCutShort, err)
 		}
 		schema, err := json.Marshal(tool.InputSchema)
 		if err != nil {
@@ -99,6 +104,9 @@ func (a Agent) Run(ctx context.Context, task, prompt string) (Transcript, error)
 		t.add(r)
 		if err != nil {
 			t.Stop = cmp.Or(r.Stop, "error")
+			if r.Stop == "" || ctx.Err() != nil { // otherwise the model stopped by itself
+				err = fmt.Errorf("%w: %w", ErrCutShort, err)
+			}
 			return t, err
 		}
 		if r.Stop == inference.StopEnd {
@@ -114,7 +122,7 @@ func (a Agent) Run(ctx context.Context, task, prompt string) (Transcript, error)
 			s, err := a.use(ctx, call)
 			if err != nil {
 				t.Stop = "error"
-				return t, err
+				return t, fmt.Errorf("%w: %w", ErrCutShort, err)
 			}
 			t.Steps = append(t.Steps, s)
 			t.ToolMillis += s.Millis

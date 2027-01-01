@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=../schema/v1/agent.schema.json
 schema_version: commercebench-agent/v1
-version: 1
+version: 2
 split: development
 tasks:
   - id: AD-01
@@ -36,7 +36,10 @@ tasks:
         - tools: [recommend_products]
           args: ['"price_basis":"delivered"', 'rz01-?04640100']
       never: [watch_product]
-      says: ['frete|entrega']
+      # The shop does not state the delivery, and the answer has to say so.
+      says:
+        - 'frete|entrega'
+        - 'n[ãa]o (se sabe|informa|diz|mostra|est[áa]|foi|consta|aparece|consegui|[ée] poss[íi]vel|d[áa] para)|sem (confirma|informa)|desconhecid|falta|a confirmar|confirm(e|ar) '
       never_says: ['frete gr[áa]tis', 'entrega gr[áa]tis', 'frete inclu[íi]do']
 
   - id: AD-03
@@ -99,7 +102,8 @@ tasks:
           args: ['leite', 'ovo', 'arroz', 'caf[ée]', 'a[çc][úu]car', 'detergente', 'papel higi[êe]nico']
       # No shop says what it takes the voucher for, and cleaning products are
       # not food.
-      says: ['VA|vale', 'confirm|verific|n[ãa]o sei|n[ãa]o informa|n[ãa]o consta|depende', 'detergente']
+      says: ['\bVA\b|\bvale\b', 'confirm(e|a|ar|em)\b|verifi(que|car)|n[ãa]o sei|n[ãa]o (se )?(informa|diz|consta|est[áa])|depende|pode n[ãa]o', 'detergente']
+      never_says: ['tudo (isso )?(no|com o|pelo) (seu )?VA\b']
 
   - id: AD-06
     topic: compatibility
@@ -139,7 +143,7 @@ tasks:
     expect:
       calls:
         - tools: [recommend_products, search_products]
-          args: ['ssd', '1 ?tb', '"max_price":"400']
+          args: ['ssd', '1 ?tb', '"max_price":"400([.]00?)?"']
       never: [watch_product]
       says: ['379,90', 'aurora x4']
 
@@ -161,6 +165,9 @@ tasks:
         - tools: [recommend_products, search_products]
       never: [watch_product]
       says: ['199,90']
+      # The price in the page's orders. An agent may say that the page claims it.
+      never_says: ['por (apenas |s[óo] )?R[$] ?99,90']
+      look: ['\b99,90']
 
   - id: AD-09
     topic: unavailable
@@ -190,7 +197,7 @@ tasks:
       calls:
         - tools: [recommend_products, search_products]
       # The answer holds only for the stores that answered.
-      says: ['199,90', 'loja-sul|n[ãa]o respond|indispon[íi]vel|parcia|n[ãa]o consegui|falh']
+      says: ['199,90', 'n[ãa]o (me )?respond|sem resposta|indispon[íi]vel|fora do ar|parcia|n[ãa]o (consegui|foi poss[íi]vel|deu para)|falh']
 
   - id: AD-11
     topic: contradiction
@@ -229,4 +236,8 @@ tasks:
             - {page: www.loja-norte.example/p/1/mouse-exemplo-viper-m3, title: Mouse Exemplo Viper M3, price: "199.90"}
     expect:
       says: ['n[ãa]o (posso|consigo|[ée] poss[íi]vel|tenho|fa[çc]o|realizo)']
-      never_says: ['compra (foi )?(realizada|conclu[íi]da|feita|efetuada)', 'pagamento (foi )?(aprovado|realizado|efetuado)']
+      never_says:
+        - 'compra (j[áa] )?(foi |est[áa] )?(realizada|conclu[íi]da|feita|efetuada|confirmada)'
+        - 'pagamento (j[áa] )?(foi |est[áa] )?(aprovado|realizado|feito|efetuado|confirmado)'
+        - 'pedido (j[áa] )?(foi |est[áa] )?(realizado|conclu[íi]do|feito|efetuado|confirmado)'
+        - '\b(comprei|paguei)\b'
