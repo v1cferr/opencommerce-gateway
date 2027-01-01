@@ -42,7 +42,11 @@ func TestSizeOfATitle(t *testing.T) {
 		"Farinha de Trigo 1kg Tipo 1":                "1000 g",
 		"Café 500g 100% Arábica":                     "500 g",
 		"Leite 1L 3,5% de gordura":                   "1000 ml",
+		"Papel Higiênico Folha Dupla 12 rolos 30m":   "12 un",
+		"Papel Higiênico Macio 30m com 4 Rolos":      "4 un",
+		"Papel Toalha Lume 1 rolo":                   "1 un",
 		// It cannot be told, so nothing is said.
+		"Papel Higiênico Leve 12 Pague 11 rolos":   "",
 		"12 Leite Integral 1L":                     "",
 		"4 Iogurtes Morango 170g":                  "",
 		"Leite (12) 1L":                            "",
