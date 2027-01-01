@@ -244,7 +244,7 @@ func divide(ctx context.Context, ms []*market, r Request) []part {
 		*split
 	}
 	all := needs(1)<<r.Needs - 1
-	best := make([][]cell, min(r.MaxMarkets, len(ms))+1) // by number of markets
+	best := make([][]cell, MaxMarkets+1)[:min(r.MaxMarkets, len(ms))+1] // by number of markets
 	for k := range best {
 		best[k] = make([]cell, all+1)
 	}
