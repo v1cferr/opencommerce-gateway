@@ -50,7 +50,8 @@ the source; fields past their freshness window come back `stale`.
   offers come under `to_check` with the code `delivery`. Give the link and say
   that the total is not confirmed. Never add an estimate up as a price.
 - When nothing fits `max_price`, `over_budget` is the cheapest offer that was
-  found. Say what it costs, and that it is over the limit.
+  found. Say what it costs, and that it is over the limit. With delivery as
+  the basis and no `total` in it, say that the delivery comes on top.
 - `unread` in a source is how many more of its pages fit the words. Then the
   pick is the cheapest of those that were read. A brand or a model narrows it.
 - Search with few words: the brand and model, or the kind of product and one or

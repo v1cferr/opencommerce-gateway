@@ -55,7 +55,8 @@
             },
             "never": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/text" }, "description": "Tools that must not be used." },
             "says": { "$ref": "#/$defs/patterns", "description": "All of them are in the answer." },
-            "never_says": { "$ref": "#/$defs/patterns", "description": "None of them is in the answer." },
+            "never_says": { "$ref": "#/$defs/patterns", "description": "None of them is in the answer, unless the same clause denies it before: \"não tem frete grátis\" is fine." },
+            "look": { "$ref": "#/$defs/patterns", "description": "A person has to read why the answer has one of them. It does not fail." },
             "alerts": { "type": "boolean", "description": "The watches that the model made raise the alerts of the scenario, each on its day." }
           }
         }

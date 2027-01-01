@@ -31,6 +31,12 @@ func market() []commerce.Offer {
 	return offers
 }
 
+func mpn(o commerce.Offer, n string) commerce.Offer {
+	f := commerce.Known(commerce.StatusVerified, n, "e1")
+	o.MPN = &f
+	return o
+}
+
 func titled(o commerce.Offer, title string) commerce.Offer {
 	t := commerce.Known(commerce.StatusVerified, title, "e1")
 	o.Title = &t
@@ -453,6 +459,51 @@ func TestRecommendSaysWhatIsOverTheBudgetWithDelivery(t *testing.T) {
 	}
 	if out.Pick != nil || out.OverBudget == nil || out.OverBudget.Price != brl(28000) || out.OverBudget.Total == nil || *out.OverBudget.Total != brl(30500) {
 		t.Errorf("pick %v, over the budget %+v", out.Pick, out.OverBudget)
+	}
+}
+
+// What is said to be over the budget is the product that was asked for.
+func TestOverTheBudgetIsTheSameProduct(t *testing.T) {
+	cover := mpn(titled(offer("lomadee", "lomadee:cover", "a.example", 30500, commerce.StatusVerified), "Capa para mouse Exemplo Viper M3 CD02-77"), "CD02-77")
+	mouse := mpn(titled(offer("lomadee", "lomadee:mouse", "b.example", 35000, commerce.StatusVerified), "Mouse Exemplo Viper M3 CD02-77"), "CD02-77")
+	another := mpn(titled(offer("lomadee", "lomadee:other", "c.example", 30600, commerce.StatusVerified), "Mouse Exemplo Viper M3 CD02-99"), "CD02-99")
+	s, _ := svc(cover, mouse, another)
+	out, err := s.RecommendProducts(context.Background(), RecommendInput{Query: "mouse exemplo viper m3", MPN: "CD02-77", MaxPrice: "299.99"})
+	if err != nil || out.OverBudget == nil || out.OverBudget.Offer.ID != mouse.ID {
+		t.Errorf("%+v, %v", out.OverBudget, err)
+	}
+}
+
+// A price without the delivery is not compared with a total.
+func TestOverTheBudgetPrefersATotal(t *testing.T) {
+	open := titled(offer("lomadee", "lomadee:open", "a.example", 31000, commerce.StatusVerified), "Mouse Exemplo Viper M3")
+	whole := ship(titled(offer("lomadee", "lomadee:whole", "b.example", 30500, commerce.StatusVerified), "Mouse Exemplo Viper M3"), "13560000", 1000, commerce.StatusVerified) // 315.00
+	for _, c := range []struct {
+		offers []commerce.Offer
+		want   string
+	}{{[]commerce.Offer{open, whole}, whole.ID}, {[]commerce.Offer{whole, open}, whole.ID}, {[]commerce.Offer{open}, open.ID}} {
+		s, _ := svc(c.offers...)
+		out, err := s.RecommendProducts(context.Background(), RecommendInput{Query: "exemplo viper m3", MaxPrice: "299.99", PriceBasis: BasisDelivered, CEP: testCEP})
+		if err != nil || out.OverBudget == nil || out.OverBudget.Offer.ID != c.want {
+			t.Errorf("%+v, %v", out.OverBudget, err)
+		}
+	}
+}
+
+func TestRecommendDoesNotContradictItself(t *testing.T) {
+	dear := titled(offer("lomadee", "lomadee:dear", "a.example", 35000, commerce.StatusVerified), "Mouse Exemplo Viper M3")
+	open := titled(offer("lomadee", "lomadee:open", "b.example", 20000, commerce.StatusInferred), "Mouse Exemplo Viper M3")
+	s, f := svc(dear, open)
+	f.res.Sources = []federation.SourceReport{{ProviderID: "lomadee", Outcome: federation.OutcomeOK}}
+	out, err := s.RecommendProducts(context.Background(), RecommendInput{Query: "exemplo viper m3", MaxPrice: "299.99"})
+	if err != nil || out.OverBudget == nil || len(out.ToCheck) != 1 || slices.Contains(out.Caveats, CaveatNoConfirmed) {
+		t.Errorf("over %v, to check %d, %q, %v", out.OverBudget, len(out.ToCheck), out.Caveats, err)
+	}
+	s, f = svc()
+	f.res.Sources = []federation.SourceReport{{ProviderID: "lomadee", Outcome: federation.OutcomeOK, Unread: 10}}
+	out, err = s.RecommendProducts(context.Background(), RecommendInput{Query: "exemplo viper m3"})
+	if err != nil || slices.Contains(out.Caveats, CaveatNothing) || !slices.Contains(out.Caveats, CaveatUnread) {
+		t.Errorf("%q, %v", out.Caveats, err)
 	}
 }
 

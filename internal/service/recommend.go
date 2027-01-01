@@ -107,7 +107,7 @@ type ToCheck struct {
 type OverBudget struct {
 	Offer commerce.Offer `json:"offer"`
 	Price commerce.Money `json:"price"`
-	// Total has the delivery that the shop states, when that is the basis.
+	// Total has the delivery, when that is the basis and the shop states it.
 	Total *commerce.Money `json:"total,omitempty"`
 }
 
@@ -221,18 +221,20 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 		cost     commerce.Money // what the ranking compares
 		opinion  bool           // only a model says that it is the product
 	}
+	titled := func(o commerce.Offer) relevance {
+		switch {
+		case in.MPN != "" && statesPartOfOther(in.Query, in.MPN, o.Title):
+			return relevanceOther
+		case byTitle || !strings.HasPrefix(o.VariantID, "gtin:"):
+			return titleRelevance(query, o.Title)
+		}
+		return relevanceMatch // an offer that states a GTIN passed the constraint on it
+	}
 	groups := map[string][]cand{}
 	var order []string
 	for _, o := range res.Offers {
 		out.seen[o.ID] = true
-		match := relevanceMatch
-		// An offer that states a GTIN passed the constraint on it.
-		if byTitle || !strings.HasPrefix(o.VariantID, "gtin:") {
-			match = titleRelevance(query, o.Title)
-		}
-		if in.MPN != "" && statesPartOfOther(in.Query, in.MPN, o.Title) {
-			match = relevanceOther
-		}
+		match := titled(o)
 		opinion, words := "", match
 		if o.Title != nil && o.Title.Value != nil {
 			opinion = string(said[*o.Title.Value])
@@ -332,9 +334,9 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 	}
 
 	for _, o := range res.dear {
-		match := relevanceMatch
-		if byTitle && in.MPN == "" { // a part number that matched names the item
-			match = titleRelevance(query, o.Title)
+		match := titled(o)
+		if in.MPN != "" && match != relevanceOther { // a part number that matched names the item
+			match = relevanceMatch
 		}
 		p, _, ok := bestConfirmedPrice(o)
 		if !ok || !inStock(o) || match != relevanceMatch {
@@ -453,19 +455,19 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 		return !c.disputed && others > n
 	})
 
+	unread := slices.ContainsFunc(out.Sources, func(r federation.SourceReport) bool { return r.Unread > 0 })
 	switch {
+	case out.OverBudget != nil:
+		out.Caveats = append(out.Caveats, CaveatOverBudget)
 	case len(out.Sources) == 0 || allFailed(out.Sources):
 		out.Caveats = append(out.Caveats, CaveatNoSources)
 	case out.Pick != nil:
 	case len(out.ToCheck) > 0:
 		out.Caveats = append(out.Caveats, CaveatNoConfirmed)
-	case out.OverBudget == nil && out.Rejected+out.Unavailable+out.OtherProducts > 0:
+	case out.Rejected+out.Unavailable+out.OtherProducts > 0:
 		out.Caveats = append(out.Caveats, CaveatNoneFits)
-	case out.OverBudget == nil:
+	case !unread:
 		out.Caveats = append(out.Caveats, CaveatNothing)
-	}
-	if out.OverBudget != nil {
-		out.Caveats = append(out.Caveats, CaveatOverBudget)
 	}
 	if out.lead != nil {
 		out.Caveats = append(out.Caveats, CaveatNoDelivery)
@@ -476,13 +478,14 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 	if out.Partial {
 		out.Caveats = append(out.Caveats, CaveatPartial)
 	}
-	if slices.ContainsFunc(out.Sources, func(r federation.SourceReport) bool { return r.Unread > 0 }) {
+	if unread {
 		out.Caveats = append(out.Caveats, CaveatUnread)
 	}
 	return out, nil
 }
 
-// over keeps c when it is the cheapest that is over the budget.
+// over keeps c when it is the cheapest that is over the budget. A total comes
+// before a price whose delivery is not known: they do not compare.
 func (out *RecommendOutput) over(c OverBudget) {
 	cost := func(c OverBudget) int64 {
 		if c.Total != nil {
@@ -490,7 +493,8 @@ func (out *RecommendOutput) over(c OverBudget) {
 		}
 		return c.Price.AmountMinor
 	}
-	if out.OverBudget == nil || cost(c) < cost(*out.OverBudget) {
+	was := out.OverBudget
+	if was == nil || (c.Total != nil) != (was.Total != nil) && c.Total != nil || (c.Total != nil) == (was.Total != nil) && cost(c) < cost(*was) {
 		out.OverBudget = &c
 	}
 }
