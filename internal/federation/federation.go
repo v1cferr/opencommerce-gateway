@@ -38,7 +38,9 @@ type SourceReport struct {
 	Offers     int           `json:"offers"`
 	Rejected   int           `json:"rejected"` // offers dropped for failing validation
 	Duration   time.Duration `json:"duration_ns"`
-	Error      string        `json:"error,omitempty"`
+	// Unread counts the pages that fit the search too, and were not read.
+	Unread int    `json:"unread,omitempty"`
+	Error  string `json:"error,omitempty"`
 }
 
 // Result is a possibly partial answer. Partial is true when any provider
@@ -176,6 +178,13 @@ func (r *Router) call(ctx context.Context, g *guarded, q provider.SearchQuery) (
 	defer func() { rep.Duration = time.Since(start) }()
 
 	found, err := ask(ctx, g.guard, func(ctx context.Context) ([]commerce.Offer, error) { return g.p.Search(ctx, q) })
+	var unread provider.Unread
+	if errors.As(err, &unread) {
+		rep.Unread = int(unread)
+		if err == error(unread) { //nolint:errorlint // alone it is no failure
+			err = nil
+		}
+	}
 	outcome := OutcomeOK
 	switch {
 	case errors.Is(err, errPaused):

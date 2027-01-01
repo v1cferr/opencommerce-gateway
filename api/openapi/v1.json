@@ -884,6 +884,11 @@
           "duration_ns": {
             "type": "integer"
           },
+          "unread": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Pages of the source that fit the search too and were not read"
+          },
           "error": {
             "type": "string"
           }
@@ -1179,6 +1184,25 @@
           }
         }
       },
+      "OverBudget": {
+        "type": "object",
+        "description": "Set when nothing is recommended: the cheapest offer of the product that has everything but a price within max_price. With price_basis delivered and no total, the shop does not state the delivery",
+        "required": [
+          "offer",
+          "price"
+        ],
+        "properties": {
+          "offer": {
+            "$ref": "../schemas/v1/commerce.schema.json#/$defs/offer"
+          },
+          "price": {
+            "$ref": "../schemas/v1/commerce.schema.json#/$defs/money"
+          },
+          "total": {
+            "$ref": "../schemas/v1/commerce.schema.json#/$defs/money"
+          }
+        }
+      },
       "RecommendOutput": {
         "type": "object",
         "required": [
@@ -1248,6 +1272,9 @@
             "type": "integer",
             "minimum": 0,
             "description": "Offers whose title does not clearly name the product; counted, not listed"
+          },
+          "over_budget": {
+            "$ref": "#/components/schemas/OverBudget"
           },
           "price_basis": {
             "type": "string",

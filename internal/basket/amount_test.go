@@ -42,7 +42,11 @@ func TestSizeOfATitle(t *testing.T) {
 		"Farinha de Trigo 1kg Tipo 1":                "1000 g",
 		"Café 500g 100% Arábica":                     "500 g",
 		"Leite 1L 3,5% de gordura":                   "1000 ml",
+		"Papel Higiênico Folha Dupla 12 rolos 30m":   "12 un",
+		"Papel Higiênico Macio 30m com 4 Rolos":      "4 un",
+		"Papel Toalha Lume 1 rolo":                   "1 un",
 		// It cannot be told, so nothing is said.
+		"Papel Higiênico Leve 12 Pague 11 rolos":   "",
 		"12 Leite Integral 1L":                     "",
 		"4 Iogurtes Morango 170g":                  "",
 		"Leite (12) 1L":                            "",
@@ -104,6 +108,33 @@ func TestParseAmount(t *testing.T) {
 	for _, s := range []string{"", "3", "g", "3 xícaras", "0 g", "-1 g", "395 g de leite", "2 de 100 g e mais"} {
 		if got, err := ParseAmount(s); err == nil {
 			t.Errorf("%q was read as %v", s, got)
+		}
+	}
+}
+
+// A spoon often holds a fraction of a gram. What the recipe takes of it is
+// rounded up once, after counting the spoons.
+func TestParseEach(t *testing.T) {
+	for _, c := range []struct {
+		each string
+		n    int64
+		want Amount
+	}{
+		{"12.5 g", 16, Amount{200, Gram}},
+		{"12,5 g", 3, Amount{38, Gram}},
+		{"0.5 ml", 1, Amount{1, Millilitre}},
+		{"0,0125 kg", 2, Amount{25, Gram}},
+		{"24 g", 16, Amount{384, Gram}},
+		{"1 dúzia", 2, Amount{24, Piece}},
+		{"1.000 g", 2, Amount{2000, Gram}},
+	} {
+		if got, err := ParseEach(c.each, c.n); err != nil || got != c.want {
+			t.Errorf("%d x %q: %v, %v", c.n, c.each, got, err)
+		}
+	}
+	for each, n := range map[string]int64{"0 g": 4, "0.0 g": 4, "-1 g": 4, "1.5 un": 2, "12.5 g de Nescau": 1, "": 1, "24 g": 0, "500 kg": 3, "1 g": 1 << 62, "0.5 g": 1<<62 + 1} {
+		if got, err := ParseEach(each, n); err == nil {
+			t.Errorf("%d x %q was read as %v", n, each, got)
 		}
 	}
 }

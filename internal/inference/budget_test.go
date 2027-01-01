@@ -155,7 +155,7 @@ func TestFailuresCountUnlessNothingWasSent(t *testing.T) {
 // A reservation that a crash left open is money that may be gone.
 func TestOpenReservationsCount(t *testing.T) {
 	g := guard(t, limits(), answer)
-	if _, err := g.reserve(request(), 700); err != nil {
+	if _, err := g.reserve("T", "claude-haiku-5-5", 700); err != nil {
 		t.Fatal(err)
 	}
 	again, err := NewGuard(Func(answer), g.path, limits())

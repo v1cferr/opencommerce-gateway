@@ -86,9 +86,10 @@ func ask[T any](ctx context.Context, g *guard, call func(context.Context) (T, er
 // learn tells the breaker what the end of a call says about the provider.
 func (g *guard) learn(err error) {
 	is := func(target error) bool { return errors.Is(err, target) }
+	var unread provider.Unread
 	switch {
 	case slices.ContainsFunc(g.answers, is): // nothing
-	case err == nil, is(provider.ErrPartial), is(provider.ErrNotFound):
+	case err == nil, is(provider.ErrPartial), is(provider.ErrNotFound), errors.As(err, &unread):
 		// Not found is an answer, and so is a part of one.
 		g.breaker.success()
 	case is(context.DeadlineExceeded):

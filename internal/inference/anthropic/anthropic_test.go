@@ -124,7 +124,7 @@ func TestLive(t *testing.T) {
 
 // A sign-in of a coding tool, put in the file by mistake, is never sent.
 func TestOnlyAnAPIKeyIsAKey(t *testing.T) {
-	for text, ok := range map[string]bool{"sk-ant-api-test\n": true, "sk-ant-oat-test": false, "eyJhbGciOi": false, " \n": false} {
+	for text, ok := range map[string]bool{"sk-ant-api-test\n": true, "sk-ant-usr-test": true, "sk-ant-oat-test": false, "sk-ant-oat01-usr-test": false, "sk-ant-admin01-test": false, "sk-ant-usrtest": false, "eyJhbGciOi": false, " \n": false} {
 		path := filepath.Join(t.TempDir(), "key")
 		if err := os.WriteFile(path, []byte(text), 0o600); err != nil {
 			t.Fatal(err)
