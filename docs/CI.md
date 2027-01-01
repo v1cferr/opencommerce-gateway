@@ -14,7 +14,7 @@ without new commits.
 | ------------- | --------------------------------------------------------------------------------------- |
 | `lint`        | golangci-lint (with gosec) and markdownlint are clean                                   |
 | `workflows`   | actionlint, shellcheck and zizmor find no error or security problem in workflows        |
-| `test`        | Modules match `go.sum`; unit tests pass under the race detector                         |
+| `test`        | Modules match `go.sum`; unit tests pass under the race detector; no MCP tool breaks     |
 | `integration` | The same tests plus the PostgreSQL ones pass against a real database                    |
 | `security`    | govulncheck finds no reachable vulnerability; gitleaks finds no secret in the history   |
 | `image`       | The production image builds, starts, migrates, restarts and shuts down cleanly          |
@@ -46,6 +46,7 @@ govulncheck ./...
 gitleaks git .
 markdownlint-cli2 "**/*.md"
 actionlint && shellcheck scripts/*.sh && zizmor --strict-collection .
+scripts/mcp-contract.sh   # the MCP tools against origin/main
 scripts/smoke.sh   # builds and boots the image in a disposable environment
 ```
 

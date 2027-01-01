@@ -23,6 +23,10 @@ except for watches, which are kept in the gateway itself:
 | New alerts                 | `list_alerts`             | `GET /v1/alerts?after=`                      | Database                                               |
 | Shipping estimate          | `quote_shipping`          | `POST /v1/shipping/quote`                    | `OCG_MELHORENVIO_TOKEN_FILE` is set                    |
 
+Names, inputs and outputs of the tools do not change without a warning. That
+promise, and how to connect through a proxy or a tunnel, are in
+[The contract for MCP clients](MCP-CONTRACT.md).
+
 No operation can buy, reserve or pay. `get_offer` returns the latest
 stored observation of an offer from an earlier result without contacting
 the source; fields past their freshness window come back `stale`.

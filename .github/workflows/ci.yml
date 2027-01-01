@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   pull_request:
+    # edited is for another base branch: the contracts are compared with it.
+    types: [opened, synchronize, reopened, edited]
   schedule:
     # New vulnerabilities appear without new commits: re-check main weekly.
     - cron: "17 6 * * 1"
@@ -73,6 +75,14 @@ jobs:
       - run: go mod verify
       - run: go test -race -count=1 -coverprofile=coverage.out ./...
       - run: go tool cover -func=coverage.out | tail -1
+      # A tool that is renamed or removed breaks clients that nobody here sees.
+      - name: Compare the MCP contracts with those of the base branch
+        if: github.event_name == 'pull_request'
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE"
+          scripts/mcp-contract.sh FETCH_HEAD
+        env:
+          BASE: ${{ github.base_ref }}
 
   integration:
     runs-on: ubuntu-24.04
