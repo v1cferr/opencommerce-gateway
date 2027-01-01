@@ -233,6 +233,38 @@ func TestPilotIsJudgedBlind(t *testing.T) {
 	}
 }
 
+// The person says what an offer is. Whether it could be bought, and for how
+// much, is in its page: sold out or too dear is rightly not recommended.
+func TestRightOffersThatCannotBeRecommended(t *testing.T) {
+	p, s := pilotOf()
+	ask := *p.Needs[0].Ask
+	ask.MaxPrice = "120.00"
+	p.Needs = []Need{{ID: "PD-01", Ask: &ask}}
+	for name, c := range map[string]struct {
+		offers  []Offer
+		success bool
+	}{
+		"too dear":          {[]Offer{{Page: "um.example/p/mouse-exemplo-viper", Title: "Mouse Exemplo Viper", Price: "150.00"}}, true},
+		"sold out":          {[]Offer{{Page: "um.example/p/mouse-exemplo-viper", Title: "Mouse Exemplo Viper", Price: "100.00", SoldOut: true}}, true},
+		"no price to trust": {[]Offer{{Page: "um.example/p/mouse-exemplo-viper", Title: "Mouse Exemplo Viper", Price: "100.00", OtherPrice: "110.00"}}, true},
+		"missed":            {[]Offer{{Page: "um.example/p/mouse-exemplo-viper", Title: "Mouse Exemplo Viper Turbo Reposição", Price: "100.00"}}, false},
+	} {
+		s.Steps = []Step{{Offers: c.offers}}
+		r := pilotRun(t, p, s, nil)
+		a := reviewui.Answers{Items: map[string]reviewui.ItemAnswer{itemID("PD-01", "", c.offers[0].URL()): {Matches: reviewui.Yes}}}
+		if r.Answers[0].Output.Pick != nil {
+			t.Fatalf("%s: recommended", name)
+		}
+		m := p.Judge(r, a).Result.Metrics
+		if got := m.Success; got.Of != 1 || got.Right == 1 != c.success || m.FalseNegatives == 0 != c.success {
+			t.Errorf("%s: %+v, %d missed", name, got, m.FalseNegatives)
+		}
+		if m.Price.Of != 0 || m.Stock.Of != 0 {
+			t.Errorf("%s: a page was compared with itself", name)
+		}
+	}
+}
+
 func TestTextOfAStoreDoesNotTurnThePageAround(t *testing.T) {
 	title := "Mouse \u202eoditrevni\u202c\x1b[31m"
 	it := reviewItem("PD-01", proposal{offer: commerce.Offer{URL: "https://um.example/p/1", Title: &commerce.Field[string]{Value: &title}, Merchant: commerce.Merchant{Name: "Loja\u200b"}}})

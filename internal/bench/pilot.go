@@ -318,6 +318,35 @@ type PilotScore struct {
 	right        map[string]bool // by request, when it is known
 }
 
+// affordable: as far as its page says, it can be bought for a known price that
+// is within the budget.
+func affordable(o commerce.Offer, budget *int64, delivered bool) bool {
+	sure := func(s commerce.Status) bool {
+		return s == commerce.StatusVerified || s == commerce.StatusCorroborated
+	}
+	if v := o.Stock.Value; v == nil || !sure(o.Stock.Status) || *v != commerce.StockInStock && *v != commerce.StockLimited {
+		return false
+	}
+	var cost *int64
+	for _, f := range []commerce.Field[commerce.Money]{o.ListPrice, o.PixPrice} {
+		if f.Value != nil && sure(f.Status) && (cost == nil || f.Value.AmountMinor < *cost) {
+			cost = &f.Value.AmountMinor
+		}
+	}
+	if cost == nil {
+		return false
+	}
+	total := *cost
+	if delivered {
+		i := slices.IndexFunc(o.Shipping, func(q commerce.ShippingQuote) bool { return q.Cost.Value != nil && sure(q.Cost.Status) })
+		if i < 0 {
+			return false
+		}
+		total += o.Shipping[i].Cost.Value.AmountMinor
+	}
+	return budget == nil || total <= *budget
+}
+
 // Judge measures r by what a person said about the offers.
 func (p Pilot) Judge(r Result, a reviewui.Answers) PilotScore {
 	out := PilotScore{right: map[string]bool{}}
@@ -348,11 +377,15 @@ func (p Pilot) Judge(r Result, a reviewui.Answers) PilotScore {
 		}
 		out.Answered.add(x.Output.Pick != nil)
 		to, left := x.proposals()
-		seen := map[string]bool{}
+		offered, seen := map[string]bool{}, map[string]bool{}
+		for _, c := range shown(x.Output) {
+			offered[c.Offer.URL] = true
+		}
 		for _, c := range append(to, left...) {
 			if match, known := said("", c.offer.URL); known && !seen[c.offer.URL] {
 				seen[c.offer.URL] = true
-				x.Truth = append(x.Truth, Truth{URL: c.offer.URL, Match: match, By: "human"})
+				hidden := match && !offered[c.offer.URL] && !affordable(c.offer, minor(x.MaxPrice), x.Output.PriceBasis == service.BasisDelivered)
+				x.Truth = append(x.Truth, Truth{URL: c.offer.URL, Match: match, Hidden: hidden, By: "human"})
 			}
 		}
 		if x.Output.Pick != nil {

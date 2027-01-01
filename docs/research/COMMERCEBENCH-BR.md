@@ -142,7 +142,7 @@ What the numbers leave out:
 
 - Recall is over the offers that were judged. A store reads at most four pages for a question, those whose address fits the words, so a good page with another address is missed by A and by D alike.
 - A model judges titles of the pages that were read. It cannot find others.
-- The person says whether an offer is the thing asked for. Prices and delivery are not checked again, so "tasks done" here means the right product first, or rightly none.
+- The person says whether an offer is the thing asked for. Prices and delivery are not checked again, so "tasks done" here means the right product first, or rightly none. An offer that its page shows as sold out, over the budget or without a sure price is rightly not recommended.
 
 ## What a live run keeps
 
