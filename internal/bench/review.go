@@ -21,9 +21,11 @@ var questions = []string{
 
 // Source is where an offer of a review sheet came from.
 type Source struct {
-	Mode  string `json:"mode"`
-	Query string `json:"query"` // or "given"
-	Rank  int    `json:"rank"`  // 1 is the pick; 0 is an offer to check
+	Mode string `json:"mode"`
+	// Strategy is left out for A.
+	Strategy string `json:"strategy,omitempty"`
+	Query    string `json:"query"` // or "given"
+	Rank     int    `json:"rank"`  // 1 is the pick; 0 is an offer to check
 }
 
 // Sheet is a blind review: the rows, and apart from them, who said what.
@@ -44,17 +46,21 @@ func NewSheet(rng *rand.Rand, results ...Result) Sheet {
 		from[o.URL] = append(from[o.URL], s)
 	}
 	for _, r := range results {
+		by := r.Strategy
+		if by == "A" {
+			by = ""
+		}
 		for _, a := range r.Answers {
 			for i, c := range shown(a.Output) {
-				add(c.Offer, Source{r.Mode, a.Query, i + 1})
+				add(c.Offer, Source{r.Mode, by, a.Query, i + 1})
 			}
 			for _, c := range a.Output.ToCheck {
-				add(c.Offer, Source{r.Mode, a.Query, 0})
+				add(c.Offer, Source{r.Mode, by, a.Query, 0})
 			}
 		}
 		for _, g := range r.Given {
 			if g.Offer != nil {
-				add(*g.Offer, Source{r.Mode, "given", 0})
+				add(*g.Offer, Source{r.Mode, by, "given", 0})
 			}
 		}
 	}
@@ -152,12 +158,16 @@ func Score(sheet io.Reader, key map[string][]Source) (Human, error) {
 			once.add(yes)
 			h.Overall[q] = once
 			for _, s := range from {
-				if h.ByQuery[s.Query] == nil {
-					h.ByQuery[s.Query] = map[string]Share{}
+				name := s.Query
+				if s.Strategy != "" {
+					name = s.Strategy + ": " + name
 				}
-				sh := h.ByQuery[s.Query][q]
+				if h.ByQuery[name] == nil {
+					h.ByQuery[name] = map[string]Share{}
+				}
+				sh := h.ByQuery[name][q]
 				sh.add(yes)
-				h.ByQuery[s.Query][q] = sh
+				h.ByQuery[name][q] = sh
 			}
 		}
 		if answered {

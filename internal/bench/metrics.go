@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
+	"github.com/v1cferr/opencommerce-gateway/internal/inference"
 	"github.com/v1cferr/opencommerce-gateway/internal/monitor"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider/jsonld"
 	"github.com/v1cferr/opencommerce-gateway/internal/service"
@@ -36,6 +37,8 @@ type Result struct {
 	Answers     []Answer         `json:"answers"`
 	Given       []Given          `json:"given,omitempty"`
 	Effort      Effort           `json:"effort"`
+	// Inference is what the model of strategy D took.
+	Inference *inference.Used `json:"inference,omitempty"`
 	// Metrics cover the whole run, ByQuery each way of asking.
 	Metrics Metrics            `json:"metrics"`
 	ByQuery map[string]Metrics `json:"by_query"`
@@ -113,7 +116,7 @@ type Metrics struct {
 	// when none had.
 	FirstUseful *float64 `json:"time_to_first_useful_ms"`
 
-	PaidRequests int     `json:"paid_requests"` // always 0: no paid service is used
+	PaidRequests int     `json:"paid_requests"` // answers of a paid model, also when kept from before
 	HeapMiB      float64 `json:"heap_mib"`
 	CPUSeconds   float64 `json:"cpu_seconds"`
 }

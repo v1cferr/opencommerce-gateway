@@ -6,6 +6,8 @@
 //	commercebench run -case ID                  one of them; or -category C, or -split S
 //	commercebench run -mode live -dir D ...     one case in real stores, keeping their pages in D
 //	commercebench run -mode replay -dir D       one case in the pages kept in D, offline
+//	commercebench run -strategy D               with a model that matches titles, from kept answers
+//	commercebench run -strategy D -spend-up-to-usd 2   the same, paying for new answers
 //	commercebench compare OLD NEW               two results: versions, or strategies
 //	commercebench record -strategy G -dir D     what a person or another system answered
 //	commercebench review -dir D                 a blind sheet for a person to fill in
@@ -33,6 +35,7 @@ import (
 	"github.com/v1cferr/opencommerce-gateway/internal/bench"
 	"github.com/v1cferr/opencommerce-gateway/internal/capture"
 	"github.com/v1cferr/opencommerce-gateway/internal/egress"
+	"github.com/v1cferr/opencommerce-gateway/internal/inference"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider/jsonld"
 )
 
@@ -56,11 +59,14 @@ type options struct {
 	strategy, result                        string
 	humanMinutes                            float64
 	interventions                           int
+	model, effort, answers, spend, spendDay string
+	maxCalls                                int
+	ledger                                  string
 }
 
 func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("say list, strategies, run, compare, record, review, score or report")
+		return errors.New("say list, strategies, run, compare, record, review, score, report or ledger")
 	}
 	var o options
 	f := flag.NewFlagSet(args[0], flag.ContinueOnError)
@@ -69,7 +75,7 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		f.StringVar(&o.cases, "cases", defaultCases, "folder of the cases")
 		f.StringVar(&o.id, "case", "", "id of one case")
 	}
-	if args[0] != "list" && args[0] != "strategies" && args[0] != "compare" {
+	if !slices.Contains([]string{"list", "strategies", "compare", "ledger"}, args[0]) {
 		f.StringVar(&o.dir, "dir", "", "folder of the results; with real pages, inside a private place such as data/")
 	}
 	if args[0] == "list" || args[0] == "run" {
@@ -78,6 +84,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		f.StringVar(&o.split, "split", "", "only the cases of this split: development, validation or held_out")
 	}
 	switch args[0] {
+	case "ledger":
+		f.StringVar(&o.ledger, "new", "", "file to write all spending down in, from zero; it must not exist yet")
 	case "list":
 		f.StringVar(&o.status, "status", "", "ready or backlog")
 	case "run":
@@ -88,6 +96,13 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		f.DurationVar(&o.gap, "gap", 10*time.Second, "live: time between two requests to one store, at least 5s")
 		f.DurationVar(&o.refresh, "refresh", 15*time.Minute, "live: time to read the stores' lists of pages")
 		f.StringVar(&o.captureSplit, "capture-split", bench.Development, "live: what the kept pages may be used for: development, validation or held_out")
+		f.StringVar(&o.strategy, "strategy", "A", "A or D: see strategies")
+		f.StringVar(&o.model, "model", "claude-opus-5-6", "D: the model")
+		f.StringVar(&o.effort, "effort", "medium", "D: how much the model thinks: low, medium, high, xhigh or max")
+		f.StringVar(&o.answers, "answers", "data/inference/answers", "D: folder of the kept answers")
+		f.StringVar(&o.spend, "spend-up-to-usd", "", "D: pay for answers that are not kept, up to this much in this run; without it nothing is paid")
+		f.StringVar(&o.spendDay, "day-limit-usd", "10", "D: the most to pay in one day, over all runs")
+		f.IntVar(&o.maxCalls, "max-calls", 200, "D: the most questions to pay for in this run")
 	case "record":
 		f.StringVar(&o.strategy, "strategy", "", "strategy whose answers are recorded: see strategies")
 		f.StringVar(&o.reason, "reason", "", "held_out: why it is used now; it is kept on record")
@@ -108,10 +123,15 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 			return err
 		}
 		return bench.List(stdout, cs)
+	case "ledger":
+		if o.ledger == "" {
+			return errors.New("-new is needed: the file to start")
+		}
+		return inference.NewLedger(o.ledger)
 	case "strategies":
 		return bench.ListStrategies(stdout)
 	case "run":
-		return runCases(ctx, o, getenv("OCG_BENCH_CEP"), stdout, slog.New(slog.NewTextHandler(stderr, nil)))
+		return runCases(ctx, o, getenv, stdout, slog.New(slog.NewTextHandler(stderr, nil)))
 	case "compare":
 		if f.NArg() != 2 {
 			return errors.New("compare needs two results: the old one and the new one")
@@ -164,13 +184,17 @@ func (o options) one() (bench.Case, error) {
 	return cs[0], nil
 }
 
-func runCases(ctx context.Context, o options, cep string, stdout io.Writer, logger *slog.Logger) error {
+func runCases(ctx context.Context, o options, getenv func(string) string, stdout io.Writer, logger *slog.Logger) error {
+	meaning, err := o.meaning(getenv)
+	if err != nil {
+		return err
+	}
 	if o.mode != "deterministic" {
 		c, err := o.one()
 		if err != nil {
 			return err
 		}
-		return runPages(ctx, o, c, cep, stdout, logger)
+		return runPages(ctx, o, c, meaning(), getenv("OCG_BENCH_CEP"), stdout, logger)
 	}
 	cs, err := o.choose()
 	if err != nil {
@@ -189,16 +213,22 @@ func runCases(ctx context.Context, o options, cep string, stdout io.Writer, logg
 	}
 	failed := 0
 	for _, c := range cs {
-		r, err := bench.Deterministic(ctx, c, slog.New(slog.DiscardHandler))
+		r, err := bench.Deterministic(ctx, c, meaning(), slog.New(slog.DiscardHandler))
 		if err != nil {
+			if c.Split == bench.HeldOut { // it was used, and its scenarios stay unnamed
+				return errors.Join(errors.Unwrap(err), onRecord(o, r, true))
+			}
 			return err
 		}
 		fresh, _ := known.Check(r)
 		if c.Split == bench.HeldOut {
-			if err := onRecord(o, r); err != nil {
+			if err := onRecord(o, r, false); err != nil {
 				return err
 			}
 			fresh = nil // the totals tell
+		}
+		if o.strategy == "D" {
+			fresh = nil // an experiment is measured, not required to pass
 		}
 		failed += len(fresh)
 		r = r.Shareable()
@@ -210,7 +240,7 @@ func runCases(ctx context.Context, o options, cep string, stdout io.Writer, logg
 			if err := os.MkdirAll(dir, 0o700); err != nil {
 				return err
 			}
-			if err := save(dir, "result-deterministic.json", r); err != nil {
+			if err := save(dir, o.resultName(), r); err != nil {
 				return err
 			}
 		}
@@ -218,6 +248,9 @@ func runCases(ctx context.Context, o options, cep string, stdout io.Writer, logg
 			return err
 		}
 		for _, k := range known[c.ID] {
+			if o.strategy == "D" {
+				break // the list is of strategy A
+			}
 			if _, err := fmt.Fprintf(stdout, "  known to fail: %s\n", k); err != nil {
 				return err
 			}
@@ -233,9 +266,13 @@ func runCases(ctx context.Context, o options, cep string, stdout io.Writer, logg
 }
 
 // onRecord notes the use of a held-out case next to the cases.
-func onRecord(o options, r bench.Result) error {
+func onRecord(o options, r bench.Result, failed bool) error {
+	model := ""
+	if o.strategy == "D" {
+		model = o.model
+	}
 	b, err := json.Marshal(map[string]any{
-		"case": r.Case, "case_version": r.CaseVersion, "mode": r.Mode, "strategy": r.Strategy, "revision": r.Revision, "at": r.StartedAt, "reason": o.reason,
+		"case": r.Case, "case_version": r.CaseVersion, "mode": r.Mode, "strategy": o.strategy, "model": model, "failed": failed, "revision": r.Revision, "at": r.StartedAt, "reason": o.reason,
 		"scenario_days": r.Metrics.Scenarios, "tasks_done": r.Metrics.Success,
 	})
 	if err != nil {
@@ -255,14 +292,14 @@ type kept struct {
 	Split string `json:"split"`
 }
 
-func runPages(ctx context.Context, o options, c bench.Case, cep string, stdout io.Writer, logger *slog.Logger) error {
+func runPages(ctx context.Context, o options, c bench.Case, m *inference.Meaning, cep string, stdout io.Writer, logger *slog.Logger) error {
 	if o.dir == "" {
 		return errors.New("-dir is needed to keep or replay pages")
 	}
 	if cep != "" {
 		c.SetCEP(cep)
 	}
-	w := bench.World{Mode: o.mode, Dir: o.dir}
+	w := bench.World{Mode: o.mode, Dir: o.dir, Meaning: m}
 	if err := read(o.dir, "truth.json", &w.Truth); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
@@ -314,6 +351,9 @@ func runPages(ctx context.Context, o options, c bench.Case, cep string, stdout i
 	}
 	r, err := bench.Pages(ctx, c, w, logger)
 	if err != nil {
+		if c.Split == bench.HeldOut {
+			err = errors.Join(err, onRecord(o, r, true))
+		}
 		return err
 	}
 	r.Requests = requests()
@@ -323,12 +363,12 @@ func runPages(ctx context.Context, o options, c bench.Case, cep string, stdout i
 		}
 	}
 	if c.Split == bench.HeldOut {
-		if err := onRecord(o, r); err != nil {
+		if err := onRecord(o, r, false); err != nil {
 			return err
 		}
 	}
 	r = r.Shareable()
-	if err := save(o.dir, "result-"+o.mode+".json", r); err != nil {
+	if err := save(o.dir, o.resultName(), r); err != nil {
 		return err
 	}
 	return bench.Report(stdout, c, r)
@@ -391,7 +431,7 @@ func record(o options, stdout io.Writer) error {
 		return err
 	}
 	if c.Split == bench.HeldOut {
-		if err := onRecord(o, r); err != nil {
+		if err := onRecord(o, r, false); err != nil {
 			return err
 		}
 	}
@@ -482,13 +522,17 @@ func review(dir string, stdout io.Writer) error {
 		}
 	}
 	var rs []bench.Result
-	for _, mode := range []string{"live", "replay"} {
-		var r bench.Result
-		if err := read(dir, "result-"+mode+".json", &r); err == nil {
-			rs = append(rs, r)
-			break // a replay repeats the live run
-		} else if !errors.Is(err, os.ErrNotExist) {
-			return err
+	for _, strategy := range []string{"", "-D"} {
+		for _, mode := range []string{"live", "replay"} {
+			var r bench.Result
+			err := read(dir, "result-"+mode+strategy+".json", &r)
+			if err == nil {
+				rs = append(rs, r)
+				break // a replay repeats the live run
+			}
+			if !errors.Is(err, os.ErrNotExist) {
+				return err
+			}
 		}
 	}
 	if len(rs) == 0 {

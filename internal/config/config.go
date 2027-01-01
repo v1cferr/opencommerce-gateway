@@ -86,8 +86,8 @@ type Config struct {
 	MaxWatches           int
 	ObservationRetention time.Duration
 
-	// InferenceMode is "mock" only in this milestone; live inference arrives
-	// with V1C-141 behind a budget guard.
+	// InferenceMode is "mock" only: models are an experiment of the benchmark
+	// (ADR 0020).
 	InferenceMode string
 	// PaymentsEnabled must stay false: payments are out of the MVP.
 	PaymentsEnabled bool

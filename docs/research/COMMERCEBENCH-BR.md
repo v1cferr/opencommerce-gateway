@@ -34,15 +34,15 @@ A mistake found in a validation case is fixed against a new development scenario
 
 ## Strategies
 
-| Strategy | What                                                  | State                                                |
-| -------- | ----------------------------------------------------- | ---------------------------------------------------- |
-| A        | Go, deterministic                                     | Runs                                                 |
-| B        | Go and Playwright                                     | Not built: [ADR 0019](../adr/0019-browser-worker.md) |
-| C        | Go, Browser Use and the Anthropic API                 | Not built: [ADR 0019](../adr/0019-browser-worker.md) |
-| D        | Go and inference to resolve meaning                   | Not wired to the cases yet                           |
-| E        | Local models                                          | Outside the MVP                                      |
-| F        | Assistants of others, asked by hand and close in time | Answers are recorded                                 |
-| G        | A person searching, with a clock                      | Answers are recorded                                 |
+| Strategy | What                                                  | State                                                                                  |
+| -------- | ----------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| A        | Go, deterministic                                     | Runs                                                                                   |
+| B        | Go and Playwright                                     | Not built: [ADR 0019](../adr/0019-browser-worker.md)                                   |
+| C        | Go, Browser Use and the Anthropic API                 | Not built: [ADR 0019](../adr/0019-browser-worker.md)                                   |
+| D        | Go and inference to resolve meaning                   | Runs, from kept answers; not measured yet: [ADR 0020](../adr/0020-inference-budget.md) |
+| E        | Local models                                          | Outside the MVP                                                                        |
+| F        | Assistants of others, asked by hand and close in time | Answers are recorded                                                                   |
+| G        | A person searching, with a clock                      | Answers are recorded                                                                   |
 
 ## Run it
 
@@ -83,6 +83,25 @@ bench report -dir "$D" > "$D/report.md"
 ```
 
 The scenarios of the first case also run through the whole process, with MCP, the scheduler, PostgreSQL, REST and restarts: `TestReferenceCaseEndToEnd` in `cmd/gateway`, part of the integration tests.
+
+### With a model
+
+Strategy D is the same gateway, with a model that says which titles are the product. It uses kept answers. New ones cost money and are asked for only with an amount, after the maintainer agreed to it:
+
+```sh
+export OCG_ANTHROPIC_API_KEY_FILE="$PWD/secrets/anthropic_api_key"  # made for this project only
+export OCG_INFERENCE_LEDGER=/full/path/to/ledger.jsonl              # one file for every worktree
+bench ledger -new "$OCG_INFERENCE_LEDGER"                           # once: a missing ledger is an error, not a new budget
+
+bench run -strategy D -case OCB-BR-HW-007 -dir "$D" -spend-up-to-usd 2.00
+bench run -strategy D -case OCB-BR-HW-007 -dir "$D"                 # again, offline and free
+bench run -case OCB-BR-HW-007 -dir "$D"
+bench compare "$D/result-deterministic.json" "$D/result-deterministic-D.json"
+```
+
+`-model`, `-effort`, `-max-calls` and `-day-limit-usd` narrow it further. The result has the model, the tokens and the cost. A question that comes back in a run counts once, and a kept answer counts what it cost when it was new. It counts the time it took then, too. Kept answers are in `data/inference/answers`.
+
+A failure of strategy D does not fail the command: it is what is being measured.
 
 ## What a live run keeps
 

@@ -35,7 +35,7 @@ func TestReadyCases(t *testing.T) {
 		if !c.Ready() {
 			continue
 		}
-		r, err := Deterministic(context.Background(), c, slog.New(slog.DiscardHandler))
+		r, err := Deterministic(context.Background(), c, nil, slog.New(slog.DiscardHandler))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -67,7 +67,7 @@ func TestReferenceCase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := Deterministic(context.Background(), c, slog.New(slog.DiscardHandler))
+	r, err := Deterministic(context.Background(), c, nil, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}

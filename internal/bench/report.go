@@ -93,6 +93,10 @@ func Report(w io.Writer, c Case, r Result) error {
 		p("  %-28s %d (paid: %d)", "requests", r.Requests, m.PaidRequests)
 		p("  %-28s %.1f MiB of heap, %.2f s of CPU", "resources", m.HeapMiB, m.CPUSeconds)
 	}
+	if u := r.Inference; u != nil {
+		p("  %-28s %s, effort %s: %d questions (%d from kept answers), %d tokens in and %d out, %s", "inference", u.Model, u.Effort, u.Calls, u.Replayed,
+			u.Tokens.Input+u.Tokens.CacheWrite+u.Tokens.CacheRead, u.Tokens.Output, usd(u.CostMicroUSD))
+	}
 	// Stores write the titles: keep them from driving the terminal.
 	_, err := io.WriteString(w, printable(b.String()))
 	return err
@@ -195,9 +199,12 @@ func Markdown(w io.Writer, c Case, rs []Result, h Human) error {
 	p("\n## Acceptance\n")
 	rows = [][]string{{"Criterion", "State", "What"}}
 	state := map[string]string{}
-	for _, r := range rs {
+	for i, r := range rs {
 		for _, a := range r.Criteria {
-			state[a.ID] = a.State
+			if state[a.ID] != "" {
+				state[a.ID] += "; "
+			}
+			state[a.ID] += fmt.Sprintf("run %d: %s", i+1, a.State)
 		}
 	}
 	for _, a := range c.Acceptance {

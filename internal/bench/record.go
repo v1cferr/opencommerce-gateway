@@ -83,7 +83,7 @@ func ReadAnswers(r io.Reader, c Case, truth []Truth) (Result, error) {
 	res.Effort = Effort{HumanMinutes: in.HumanMinutes, Interventions: in.Interventions}
 	res.Effort.CostUnknown = in.CostUSD == ""
 	if in.CostUSD != "" {
-		usd, err := parseMicroUSD(in.CostUSD)
+		usd, err := ParseMicroUSD(in.CostUSD)
 		if err != nil {
 			return fail("%w", err)
 		}
@@ -148,8 +148,8 @@ func choiceOf(page, title, price, shipping string, inStock *bool) (service.Choic
 	return ch, nil
 }
 
-// parseMicroUSD reads dollars with up to six decimals, exactly.
-func parseMicroUSD(s string) (int64, error) {
+// ParseMicroUSD reads dollars with up to six decimals, exactly.
+func ParseMicroUSD(s string) (int64, error) {
 	whole, frac, _ := strings.Cut(s, ".")
 	if len(frac) > 6 || len(whole) > 9 {
 		return 0, fmt.Errorf("%q is not an amount in dollars", s)
