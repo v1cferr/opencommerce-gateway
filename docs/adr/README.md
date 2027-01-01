@@ -34,5 +34,6 @@ supersedes it.
 | [0025](0025-plan-basket-for-agents.md)         | Agents can ask for the plan of a list                   | Proposed |
 | [0026](0026-sql-without-a-generator.md)        | SQL is written by hand, without a generator             | Proposed |
 | [0027](0027-mcp-contract.md)                   | The MCP tools are a versioned contract                  | Proposed |
+| [0028](0028-remote-profile.md)                 | Agents elsewhere get a server of their own              | Proposed |
 
 Template: Context, Decision, Alternatives considered, Consequences.
