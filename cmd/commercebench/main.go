@@ -14,6 +14,7 @@
 //	commercebench score -dir D                  what the person said
 //	commercebench report -dir D                 all of a folder, in Markdown
 //	commercebench pilot                         requests that a person judges: see its own help
+//	commercebench agent                         requests to a model that has the gateway's tools, over MCP
 //	commercebench ledger                        what was paid to models, and out of how much
 package main
 
@@ -69,10 +70,13 @@ type options struct {
 
 func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("say list, strategies, run, compare, record, review, score, report, ledger or pilot")
+		return errors.New("say list, strategies, run, compare, record, review, score, report, ledger, pilot or agent")
 	}
 	if args[0] == "pilot" {
 		return runPilot(ctx, args[1:], getenv, stdout, stderr)
+	}
+	if args[0] == "agent" {
+		return runAgent(ctx, args[1:], getenv, stdout, stderr)
 	}
 	var o options
 	f := flag.NewFlagSet(args[0], flag.ContinueOnError)
@@ -630,10 +634,10 @@ func read(dir, name string, v any) error {
 
 // modelFlags are the options of strategy D.
 func (o *options) modelFlags(f *flag.FlagSet) {
-	f.StringVar(&o.model, "model", "claude-opus-5-6", "D: the model")
-	f.StringVar(&o.effort, "effort", "medium", "D: how much the model thinks: low, medium, high, xhigh or max")
+	f.StringVar(&o.model, "model", "claude-opus-5-6", "the model")
+	f.StringVar(&o.effort, "effort", "medium", "how much the model thinks: low, medium, high, xhigh or max")
 	f.StringVar(&o.answers, "answers", "", "D: folder of the kept answers; by default inference/answers in the data folder of this project")
-	f.StringVar(&o.spend, "spend-up-to-usd", "", "D: pay for answers that are not kept, up to this much in this run; without it nothing is paid")
-	f.StringVar(&o.spendDay, "day-limit-usd", "", "D: the most to pay in one day, over all runs, when it is less than the ledger allows")
-	f.IntVar(&o.maxCalls, "max-calls", 200, "D: the most questions to pay for in this run")
+	f.StringVar(&o.spend, "spend-up-to-usd", "", "pay for answers of the model that are not kept, up to this much in this run; without it nothing is paid")
+	f.StringVar(&o.spendDay, "day-limit-usd", "", "the most to pay in one day, over all runs, when it is less than the ledger allows")
+	f.IntVar(&o.maxCalls, "max-calls", 200, "the most questions to pay for in this run")
 }

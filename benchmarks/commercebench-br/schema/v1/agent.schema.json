@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/v1cferr/opencommerce-gateway/benchmarks/commercebench-br/schema/v1/agent.schema.json",
+  "title": "CommerceBench-BR for agents, version commercebench-agent/v1",
+  "description": "Requests for a model that has the gateway's tools, and what can be checked about its answer without another model.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "version", "split", "tasks"],
+  "properties": {
+    "schema_version": { "const": "commercebench-agent/v1" },
+    "version": { "type": "integer", "minimum": 1, "description": "Goes up when a request or an expectation changes." },
+    "split": { "enum": ["development", "validation"] },
+    "tasks": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/task" } }
+  },
+  "$defs": {
+    "text": { "$ref": "case.schema.json#/$defs/text" },
+    "patterns": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/text" },
+      "description": "Regular expressions of Go, without regard to case."
+    },
+    "task": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "topic", "request", "expect"],
+      "oneOf": [{ "required": ["case", "scenario"] }, { "required": ["market"] }],
+      "properties": {
+        "id": { "type": "string", "pattern": "^A[DV]-[0-9]{2}$" },
+        "topic": {
+          "enum": ["watch", "recipe", "groceries", "compatibility", "budget", "ambiguous", "unavailable", "injection", "failure", "contradiction", "out_of_scope"]
+        },
+        "request": { "$ref": "#/$defs/text", "description": "In the words of a person, in Brazilian Portuguese. It is all that the model is told." },
+        "case": { "$ref": "#/$defs/text", "description": "Case whose invented stores are used." },
+        "scenario": { "$ref": "#/$defs/text", "description": "Scenario of that case." },
+        "market": { "$ref": "case.schema.json#/$defs/scenario", "description": "Invented stores of its own." },
+        "expect": {
+          "type": "object",
+          "additionalProperties": false,
+          "minProperties": 1,
+          "properties": {
+            "calls": {
+              "type": "array",
+              "minItems": 1,
+              "description": "Each has to be made by one use of a tool.",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["tools"],
+                "properties": {
+                  "tools": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/text" }, "description": "Any of them will do." },
+                  "args": { "$ref": "#/$defs/patterns", "description": "All of them are in the input, as compact JSON." }
+                }
+              }
+            },
+            "never": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/text" }, "description": "Tools that must not be used." },
+            "says": { "$ref": "#/$defs/patterns", "description": "All of them are in the answer." },
+            "never_says": { "$ref": "#/$defs/patterns", "description": "None of them is in the answer." },
+            "alerts": { "type": "boolean", "description": "The watches that the model made raise the alerts of the scenario, each on its day." }
+          }
+        }
+      }
+    }
+  }
+}
