@@ -52,6 +52,7 @@ old. The roadmap names Temporal as an option once it is justified.
   - active watches are capped (`OCG_MAX_WATCHES`, default 100).
 - **Freshness is measured, not promised.**
   - Each tick logs how late checks ran (`max_lag`).
+    [Development](../DEVELOPMENT.md#how-late-checks-run) has a measurement.
   - Watches expose `last_success_at`, `last_confirmed_at` and a `stale`
     flag. A check can succeed and confirm nothing, so `stale` counts from
     the last confirmed price or sold-out state: more than twice the current
