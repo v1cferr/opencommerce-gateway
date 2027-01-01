@@ -48,6 +48,7 @@ const (
 	uncertainCondition = "the source does not say whether the item is new"
 	uncertainMeaning   = "the title does not have the words asked for: a model said that it is the same product"
 	uncertainWarranty  = "the source does not state a warranty"
+	uncertainOverruled = "another source states another price or stock for this offer, seen earlier: see overruled"
 	reasonCheapest     = "lowest confirmed price for this item among the offers found"
 	reasonCorroborated = "price confirmed by more than one source"
 	reasonVersion      = "the title has a name or a number after the model that was not asked for, which may be of another version; the full name or a part number would settle it"
@@ -396,6 +397,9 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 		}
 		if g[0].opinion {
 			c.Uncertain = append(c.Uncertain, uncertainMeaning)
+		}
+		if x := g[0].offer.Overruled; x != nil {
+			c.Uncertain = append(c.Uncertain, uncertainOverruled)
 		}
 		if f := g[0].offer.Condition; f == nil || f.Value == nil {
 			c.Uncertain = append(c.Uncertain, uncertainCondition)

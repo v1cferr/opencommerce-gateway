@@ -249,10 +249,32 @@ func mergeGroup(key string, members []commerce.Offer) commerce.Offer {
 	}
 	// used marks the members behind a current value.
 	used := make([]bool, len(members))
-	out.ListPrice = mergeField(collect(members, func(o commerce.Offer) commerce.Field[commerce.Money] { return o.ListPrice }), remap, providerOf, used)
-	out.PixPrice = mergeField(collect(members, func(o commerce.Offer) commerce.Field[commerce.Money] { return o.PixPrice }), remap, providerOf, used)
-	out.Installments = mergeField(collect(members, func(o commerce.Offer) commerce.Field[commerce.InstallmentPlan] { return o.Installments }), remap, providerOf, used)
-	out.Stock = mergeField(collect(members, func(o commerce.Offer) commerce.Field[commerce.StockState] { return o.Stock }), remap, providerOf, used)
+	seen := make([]time.Time, len(members))
+	for i, m := range members {
+		seen[i] = m.ObservedAt
+	}
+	// A source states its prices together, so when one of them is outdated the
+	// others are not current either, unless a newer source confirms them.
+	list := claimsOf(collect(members, func(o commerce.Offer) commerce.Field[commerce.Money] { return o.ListPrice }), remap)
+	pix := claimsOf(collect(members, func(o commerce.Offer) commerce.Field[commerce.Money] { return o.PixPrice }), remap)
+	plans := claimsOf(collect(members, func(o commerce.Offer) commerce.Field[commerce.InstallmentPlan] { return o.Installments }), remap)
+	stock := claimsOf(collect(members, func(o commerce.Offer) commerce.Field[commerce.StockState] { return o.Stock }), remap)
+	outdated := make([]bool, len(members))
+	markOutdated(list, seen, outdated)
+	markOutdated(pix, seen, outdated)
+	markOutdated(plans, seen, outdated)
+	var older commerce.Overruled
+	list, older.ListPrice = apartOutdated(list, seen, outdated)
+	pix, older.PixPrice = apartOutdated(pix, seen, outdated)
+	plans, older.Installments = apartOutdated(plans, seen, outdated)
+	out.ListPrice, out.PixPrice, out.Installments = mergeClaims(list, providerOf, used), mergeClaims(pix, providerOf, used), mergeClaims(plans, providerOf, used)
+	outdated = make([]bool, len(members))
+	markOutdated(stock, seen, outdated)
+	stock, older.Stock = apartOutdated(stock, seen, outdated)
+	out.Stock = mergeClaims(stock, providerOf, used)
+	if older.ListPrice != nil || older.PixPrice != nil || older.Installments != nil || older.Stock != nil {
+		out.Overruled = &older
+	}
 	out.MPN = firstField(members, remap, func(o commerce.Offer) *commerce.Field[string] { return o.MPN })
 	out.Brand = firstField(members, remap, func(o commerce.Offer) *commerce.Field[string] { return o.Brand })
 	out.SKU = firstField(members, remap, func(o commerce.Offer) *commerce.Field[string] { return o.SKU })
@@ -340,6 +362,57 @@ type claim[T comparable] struct {
 	evidence []string
 }
 
+// clearlyNewer is how much later one source must have seen a value for it to
+// win over another's. Below it, which of the two is right is not known: clocks
+// differ, and a search takes its time.
+const clearlyNewer = time.Hour
+
+// markOutdated marks the members that state a current value which another one
+// saw differently, clearly later.
+func markOutdated[T comparable](claims []claim[T], seen []time.Time, outdated []bool) {
+	last := map[T]time.Time{}
+	var newest time.Time
+	for _, c := range claims {
+		if at := seen[c.member]; c.tier == 2 {
+			if at.After(last[c.value]) {
+				last[c.value] = at
+			}
+			if at.After(newest) {
+				newest = at
+			}
+		}
+	}
+	for _, c := range claims {
+		if c.tier == 2 && newest.Sub(last[c.value]) >= clearlyNewer {
+			outdated[c.member] = true
+		}
+	}
+}
+
+// apartOutdated takes what only outdated members state out of the claims.
+func apartOutdated[T comparable](claims []claim[T], seen []time.Time, outdated []bool) (kept []claim[T], older []commerce.Older[T]) {
+	confirmed := map[T]bool{}
+	for _, c := range claims {
+		confirmed[c.value] = confirmed[c.value] || c.tier == 2 && !outdated[c.member]
+	}
+	for _, c := range claims {
+		if c.tier < 2 || !outdated[c.member] || confirmed[c.value] {
+			kept = append(kept, c)
+			continue
+		}
+		i := slices.IndexFunc(older, func(o commerce.Older[T]) bool { return o.Value == c.value })
+		if i < 0 {
+			i = len(older)
+			older = append(older, commerce.Older[T]{Value: c.value})
+		}
+		if seen[c.member].After(older[i].ObservedAt) {
+			older[i].ObservedAt = seen[c.member]
+		}
+		older[i].Evidence = appendUnique(older[i].Evidence, c.evidence...)
+	}
+	return kept, older
+}
+
 // mergeField combines one field across members. Only claims from the best
 // tier count: a fresh price is not "in conflict" with last week's price.
 // Agreement between two or more providers is corroborated; disagreement is
@@ -348,6 +421,10 @@ type claim[T comparable] struct {
 // conflicting is read as current, so they leave the field unknown.
 // Members whose claim is behind a current result are marked in used.
 func mergeField[T comparable](fs []commerce.Field[T], remap []map[string]string, providerOf map[string]string, used []bool) commerce.Field[T] {
+	return mergeClaims(claimsOf(fs, remap), providerOf, used)
+}
+
+func claimsOf[T comparable](fs []commerce.Field[T], remap []map[string]string) []claim[T] {
 	var claims []claim[T]
 	for i, f := range fs {
 		switch {
@@ -360,6 +437,10 @@ func mergeField[T comparable](fs []commerce.Field[T], remap []map[string]string,
 			claims = append(claims, claim[T]{i, tier(f.Status), *f.Value, mapIDs(f.Evidence, remap[i])})
 		}
 	}
+	return claims
+}
+
+func mergeClaims[T comparable](claims []claim[T], providerOf map[string]string, used []bool) commerce.Field[T] {
 	if len(claims) == 0 {
 		return commerce.Unknown[T]()
 	}

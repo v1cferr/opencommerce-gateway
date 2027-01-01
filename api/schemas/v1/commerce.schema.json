@@ -613,6 +613,69 @@
             "$ref": "#/$defs/shippingQuote"
           }
         },
+        "overruled": {
+          "type": "object",
+          "description": "What another source states of a field and a clearly newer observation does not confirm. Absent when no source disagrees.",
+          "properties": {
+            "list_price": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": ["value", "observed_at", "evidence"],
+                "properties": {
+                  "value": { "$ref": "#/$defs/money" },
+                  "observed_at": { "$ref": "#/$defs/dateTime" },
+                  "evidence": { "$ref": "#/$defs/evidenceRefs", "minItems": 1 }
+                },
+                "additionalProperties": false
+              }
+            },
+            "pix_price": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": ["value", "observed_at", "evidence"],
+                "properties": {
+                  "value": { "$ref": "#/$defs/money" },
+                  "observed_at": { "$ref": "#/$defs/dateTime" },
+                  "evidence": { "$ref": "#/$defs/evidenceRefs", "minItems": 1 }
+                },
+                "additionalProperties": false
+              }
+            },
+            "installments": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": ["value", "observed_at", "evidence"],
+                "properties": {
+                  "value": { "$ref": "#/$defs/installmentPlan" },
+                  "observed_at": { "$ref": "#/$defs/dateTime" },
+                  "evidence": { "$ref": "#/$defs/evidenceRefs", "minItems": 1 }
+                },
+                "additionalProperties": false
+              }
+            },
+            "stock": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": ["value", "observed_at", "evidence"],
+                "properties": {
+                  "value": { "$ref": "#/$defs/stockState" },
+                  "observed_at": { "$ref": "#/$defs/dateTime" },
+                  "evidence": { "$ref": "#/$defs/evidenceRefs", "minItems": 1 }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "additionalProperties": false
+        },
         "evidence": {
           "type": "array",
           "minItems": 1,

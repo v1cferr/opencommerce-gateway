@@ -3,6 +3,7 @@ package resolve
 import (
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
 )
@@ -89,5 +90,72 @@ func TestTheStoreCodeChoosesTheOption(t *testing.T) {
 	got := Merge([]commerce.Offer{blue, page, black})
 	if len(got) != 2 || got[0].ID != blue.ID || got[1].ListPrice.Status != commerce.StatusCorroborated {
 		t.Errorf("%+v", got)
+	}
+}
+
+// The page was read now, and the network's copy is some hours old: what the
+// page says is what counts, and the other price is not hidden.
+func TestTheNewerValueWinsAndTheOtherIsStated(t *testing.T) {
+	seen := now.Add(-5 * time.Hour)
+	network := at("lomadee", "lomadee:loja.example:1", "/p/fone", 29990)
+	network.ObservedAt = seen
+	network.Stock = commerce.Known(commerce.StatusVerified, commerce.StockInStock, "e1")
+	network.PixPrice = price(commerce.StatusVerified, 28990)
+	page := at("page", "url:https://loja.example/p/fone", "/p/fone", 34990)
+	page.Stock = commerce.Known(commerce.StatusVerified, commerce.StockInStock, "e1")
+
+	for _, offers := range [][]commerce.Offer{{network, page}, {page, network}} {
+		m := one(t, offers...)
+		if m.ListPrice.Status != commerce.StatusVerified || *m.ListPrice.Value != brl(34990) || len(m.ListPrice.Evidence) != 1 {
+			t.Errorf("price %+v", m.ListPrice)
+		}
+		if m.Overruled == nil || len(m.Overruled.ListPrice) != 1 || m.Overruled.ListPrice[0].Value != brl(29990) || !m.Overruled.ListPrice[0].ObservedAt.Equal(seen) {
+			t.Fatalf("overruled %+v", m.Overruled)
+		}
+		// Both agree on the stock. Nobody confirms the Pix price of the copy
+		// whose list price is outdated, so it is not a current one.
+		if m.Stock.Status != commerce.StatusCorroborated || m.Overruled.Stock != nil || m.PixPrice.Status != commerce.StatusUnknown || len(m.Overruled.PixPrice) != 1 {
+			t.Errorf("stock %+v, pix %+v, overruled %+v", m.Stock, m.PixPrice, m.Overruled)
+		}
+		for _, e := range m.Evidence {
+			if e.ID == m.Overruled.ListPrice[0].Evidence[0] && e.ProviderID != "lomadee" {
+				t.Errorf("the old price is said to be of %s", e.ProviderID)
+			}
+		}
+	}
+}
+
+// What an older source states stands while nothing newer speaks against its
+// prices.
+func TestAnOlderPriceThatNobodyDisputes(t *testing.T) {
+	network, page := at("lomadee", "lomadee:loja.example:1", "/p/fone", 34990), at("page", "url:https://loja.example/p/fone", "/p/fone", 34990)
+	network.ObservedAt = now.Add(-5 * time.Hour)
+	network.PixPrice = price(commerce.StatusVerified, 32990)
+	m := one(t, network, page)
+	if m.ListPrice.Status != commerce.StatusCorroborated || m.PixPrice.Status != commerce.StatusVerified || m.Overruled != nil || !m.ObservedAt.Equal(network.ObservedAt) {
+		t.Errorf("%+v", m)
+	}
+}
+
+// Nothing says who is right when both were seen at about the same time, and no
+// value becomes current for being newer than a stale one.
+func TestWhenNewerDoesNotDecide(t *testing.T) {
+	a := at("lomadee", "lomadee:loja.example:1", "/p/fone", 29990)
+	b := at("page", "url:https://loja.example/p/fone", "/p/fone", 34990)
+	a.ObservedAt = now.Add(-10 * time.Minute)
+	if m := one(t, a, b); m.ListPrice.Status != commerce.StatusConflicting || m.Overruled != nil {
+		t.Errorf("price %+v, overruled %+v", m.ListPrice, m.Overruled)
+	}
+	// Sources that disagree on the condition are a conflict at any age.
+	a.ObservedAt = now.Add(-5 * time.Hour)
+	used, isNew := commerce.Known(commerce.StatusVerified, commerce.ConditionUsed, "e1"), commerce.Known(commerce.StatusVerified, commerce.ConditionNew, "e1")
+	a.Condition, b.Condition = &used, &isNew
+	if m := one(t, a, b); m.Condition.Status != commerce.StatusConflicting {
+		t.Errorf("condition %+v", m.Condition)
+	}
+	// A verified price of some hours ago is better than a newer guess.
+	b.ListPrice = price(commerce.StatusInferred, 34990)
+	if m := one(t, a, b); *m.ListPrice.Value != brl(29990) || m.ListPrice.Status != commerce.StatusVerified {
+		t.Errorf("price %+v", m.ListPrice)
 	}
 }
