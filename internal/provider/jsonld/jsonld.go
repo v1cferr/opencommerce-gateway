@@ -5,7 +5,6 @@
 package jsonld
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,7 +18,6 @@ import (
 	"time"
 
 	"github.com/temoto/robotstxt"
-	"golang.org/x/net/html"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
 	"github.com/v1cferr/opencommerce-gateway/internal/egress"
@@ -233,40 +231,8 @@ type ldOffer struct {
 
 func extractProducts(page []byte) ([]ldProduct, error) {
 	var out []ldProduct
-	z := html.NewTokenizer(bytes.NewReader(page))
-	inLD := false
-	for {
-		switch z.Next() {
-		case html.ErrorToken:
-			return out, nil
-		case html.StartTagToken:
-			name, hasAttr := z.TagName()
-			inLD = false
-			if string(name) == "script" && hasAttr {
-				for {
-					k, val, more := z.TagAttr()
-					if string(k) == "type" && strings.EqualFold(strings.TrimSpace(string(val)), "application/ld+json") {
-						inLD = true
-					}
-					if !more {
-						break
-					}
-				}
-			}
-		case html.TextToken:
-			if !inLD {
-				continue
-			}
-			inLD = false
-			dec := json.NewDecoder(bytes.NewReader(z.Text()))
-			dec.UseNumber() // keep "1234.56" exact: never a float
-			var doc any
-			if err := dec.Decode(&doc); err != nil {
-				continue // one broken block must not hide the others
-			}
-			walk(doc, &out)
-		}
-	}
+	blocks(page, func(doc any) { walk(doc, &out) })
+	return out, nil
 }
 
 func walk(n any, out *[]ldProduct) {
