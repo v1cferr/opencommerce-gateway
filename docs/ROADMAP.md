@@ -7,9 +7,10 @@ to contribute, is in the
 
 "Built" means implemented on `main` and covered by automated tests with
 synthetic fixtures. "Live check pending" means that a part of it has
-not been tried against the real service: the Lomadee search and Melhor Envio
-shipping APIs need credentials from the maintainer, and paid inference needs
-the maintainer to allow it.
+not been tried against the real service: the Melhor Envio shipping API needs
+credentials from the maintainer, and paid inference needs the maintainer to
+allow it. The Lomadee search was tried on 2027-01-01, and
+[found wanting](research/PROVIDER-AUDIT.md#lomadee-live).
 
 | Phase  | Deliverable                                                          | State                     |
 | ------ | -------------------------------------------------------------------- | ------------------------- |
