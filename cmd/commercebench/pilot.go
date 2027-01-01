@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"flag"
 	"fmt"
@@ -10,7 +12,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/bench"
@@ -27,7 +28,10 @@ const pilotHelp = `say what to do with the pilot:
   pilot review  -dir D                          a local page on which a person judges the offers
   pilot score   -dir D                          the strategies side by side`
 
-const setFile = "set.yaml" // the requests, as they were when the pages were kept
+const (
+	setFile     = "set.yaml" // the requests, as they were when the pages were kept
+	answersFile = "answers.json"
+)
 
 func runPilot(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
@@ -108,6 +112,9 @@ func (o options) pilotCapture(ctx context.Context, set, lists, cep string, stdou
 	}
 	if cep != "" {
 		p.SetCEP(cep)
+	}
+	if _, err := os.Stat(filepath.Join(o.dir, "manifest.jsonl")); !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("%s already has pages, and what was answered is about those: use another folder", o.dir)
 	}
 	w, rec, err := o.live(kept{p.Name(), p.Split})
 	if err != nil {
@@ -211,10 +218,14 @@ func (o options) pilotRun(ctx context.Context, p bench.Pilot, estimate bool, get
 		}
 		e := &inference.Estimate{}
 		w.Meaning = &inference.Meaning{Completer: e, Model: o.model, Effort: o.effort, Task: "estimate"}
-		if _, err := bench.RunPilot(ctx, p, w, logger); err != nil {
+		r, err := bench.RunPilot(ctx, p, w, logger)
+		if p.Split == bench.HeldOut {
+			err = errors.Join(err, logHeldOut(o.dir, "estimate", o, r, err != nil))
+		}
+		if err != nil {
 			return err
 		}
-		_, err := fmt.Fprintf(stdout, "%d questions to %s. Nothing was asked. They would cost less than US$ %.2f, which is what the budget would reserve.\n", e.Calls, o.model, float64(e.MostMicroUSD)/1e6)
+		_, err = fmt.Fprintf(stdout, "%d questions to %s. Nothing was asked. They would cost no more than US$ %s, which is what the budget would reserve.\n", e.Calls, o.model, atMost(e.MostMicroUSD))
 		return err
 	}
 	m, err := o.meaning(getenv)
@@ -222,10 +233,14 @@ func (o options) pilotRun(ctx context.Context, p bench.Pilot, estimate bool, get
 		return err
 	}
 	w.Meaning = m()
+	of, err := inputs(o.dir)
+	if err != nil {
+		return err
+	}
 	r, err := bench.RunPilot(ctx, p, w, logger)
-	r.Requests = rep.Requests()
+	r.Requests, r.Inputs = rep.Requests(), of
 	if p.Split == bench.HeldOut {
-		err = errors.Join(err, logHeldOut(o.dir, o, r, err != nil))
+		err = errors.Join(err, logHeldOut(o.dir, "run", o, r, err != nil))
 	}
 	if err != nil {
 		return err
@@ -236,11 +251,46 @@ func (o options) pilotRun(ctx context.Context, p bench.Pilot, estimate bool, get
 	return pilotTotals(stdout, r)
 }
 
-// pilotResults reads the results of the strategies that were run.
+// atMost is an amount in dollars, rounded up to the cent.
+func atMost(micro int64) string {
+	cents := (micro + 9_999) / 10_000
+	return fmt.Sprintf("%d.%02d", cents/100, cents%100)
+}
+
+// inputs is a short name for the requests and the pages of a folder, which
+// changes with any of them.
+func inputs(dir string) (string, error) {
+	lists, err := filepath.Glob(filepath.Join(dir, "lists", "*.urls"))
+	if err != nil {
+		return "", err
+	}
+	h := sha256.New()
+	for _, path := range append([]string{filepath.Join(dir, setFile), filepath.Join(dir, "manifest.jsonl"), filepath.Join(dir, "stores.json")}, lists...) {
+		b, err := os.ReadFile(path) //nolint:gosec // G304: the operator chooses the folder.
+		if err != nil {
+			return "", err
+		}
+		if _, err := fmt.Fprintf(h, "%s %x\n", filepath.Base(path), sha256.Sum256(b)); err != nil {
+			return "", err
+		}
+	}
+	return hex.EncodeToString(h.Sum(nil)[:4]), nil
+}
+
+// pilotResults reads the results of the strategies that were run, which have
+// to be of the requests and the pages in the folder.
 func (o options) pilotResults() (rs []bench.Result, err error) {
+	of, err := inputs(o.dir)
+	if err != nil {
+		return nil, err
+	}
 	for _, s := range []string{"A", "D"} {
 		var r bench.Result
 		switch err := read(o.dir, "result-"+s+".json", &r); {
+		case err == nil && r.Inputs != of:
+			return nil, fmt.Errorf("the result of strategy %s is of other requests or pages: run it again", s)
+		case err == nil && len(rs) > 0 && (r.Revision != rs[0].Revision || r.Extractor != rs[0].Extractor):
+			return nil, fmt.Errorf("the result of strategy %s is of another version of this program than that of %s: run both again. Kept answers cost nothing", s, rs[0].Strategy)
 		case err == nil:
 			rs = append(rs, r)
 		case !errors.Is(err, os.ErrNotExist):
@@ -263,6 +313,10 @@ func (o options) pilotReview(ctx context.Context, p bench.Pilot, addr string, st
 		return err
 	}
 	s := bench.PilotSheet(p, old, rs...)
+	// Before the old sheet is gone: are the answers about this one?
+	if _, err := reviewui.LoadAnswers(filepath.Join(o.dir, answersFile), s); err != nil {
+		return err
+	}
 	if err := save(o.dir, "sheet.json", s); err != nil {
 		return err
 	}
@@ -274,7 +328,7 @@ func (o options) pilotReview(ctx context.Context, p bench.Pilot, addr string, st
 	if _, err := fmt.Fprintf(stdout, "Open http://%s in a browser of this machine. Answers are kept as you give them. Ctrl+C ends it.\n", l.Addr()); err != nil {
 		return errors.Join(err, l.Close())
 	}
-	return reviewui.Serve(ctx, l, s, filepath.Join(o.dir, "answers.json"))
+	return reviewui.Serve(ctx, l, s, filepath.Join(o.dir, answersFile))
 }
 
 func (o options) pilotScore(p bench.Pilot, stdout io.Writer) error {
@@ -286,22 +340,20 @@ func (o options) pilotScore(p bench.Pilot, stdout io.Writer) error {
 	if err := read(o.dir, "sheet.json", &s); err != nil {
 		return fmt.Errorf("there is no review yet: see pilot review: %w", err)
 	}
-	a, err := reviewui.LoadAnswers(filepath.Join(o.dir, "answers.json"), s)
+	if n := bench.Unlisted(s, rs...); n > 0 {
+		return fmt.Errorf("%d offers of the results are not on the sheet that was judged: see pilot review", n)
+	}
+	a, err := reviewui.LoadAnswers(filepath.Join(o.dir, answersFile), s)
 	if err != nil {
 		return err
 	}
-	var scores []bench.PilotScore
-	for _, r := range rs {
-		if r.CaseVersion != p.Version || !strings.EqualFold(r.Case, p.Name()) {
-			return fmt.Errorf("the result of strategy %s is of other requests: run it again", r.Strategy)
-		}
-		x := p.Judge(r, a)
+	scores := p.Judge(s, a, rs...)
+	for _, x := range scores {
 		if p.Split == bench.HeldOut {
-			if err := logHeldOut(o.dir, o, x.Result, false); err != nil {
+			if err := logHeldOut(o.dir, "score", o, x.Result, false); err != nil {
 				return err
 			}
 		}
-		scores = append(scores, x)
 	}
 	return bench.PilotReport(stdout, p, scores, a, s)
 }

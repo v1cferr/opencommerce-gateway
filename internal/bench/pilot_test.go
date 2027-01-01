@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -169,6 +170,9 @@ func TestPilotIsJudgedBlind(t *testing.T) {
 		b, err := json.Marshal(map[string]any{"answers": said})
 		return inference.Response{Output: b, CostMicroUSD: 1000}, err
 	})})
+	if d.Answers[0].CostMicroUSD != 1000 || d.Answers[1].CostMicroUSD != 1000 || a.Answers[0].CostMicroUSD != 0 {
+		t.Errorf("costs: %d, %d, %d", d.Answers[0].CostMicroUSD, d.Answers[1].CostMicroUSD, a.Answers[0].CostMicroUSD)
+	}
 	sheet := PilotSheet(p, reviewui.Sheet{}, a, d)
 	if len(sheet.Queries) != 2 || len(sheet.Queries[0].Items) != 3 || len(sheet.Queries[1].Items) != 1 {
 		t.Fatalf("%+v", sheet)
@@ -195,7 +199,7 @@ func TestPilotIsJudgedBlind(t *testing.T) {
 	}
 
 	answers := reviewui.Answers{Items: map[string]reviewui.ItemAnswer{}}
-	before := p.Judge(a, answers)
+	before := p.Judge(sheet, answers, a)[0]
 	if m := before.Result.Metrics; m.Success.Of != 0 || before.Judged.Right != 0 || before.Judged.Of != 1 {
 		t.Errorf("measured without a person: %+v", before)
 	}
@@ -209,7 +213,8 @@ func TestPilotIsJudgedBlind(t *testing.T) {
 		}
 	}
 	d.Answers[0].Output.PriceBasis = service.BasisDelivered // nobody judges that cost
-	sa, sd := p.Judge(a, answers), p.Judge(d, answers)
+	both := p.Judge(sheet, answers, a, d)
+	sa, sd := both[0], both[1]
 	if m := sa.Result.Metrics; m.FalsePositives != 1 || m.PrecisionAt1.Value != 0 || m.PrecisionAt5.Value != 0.5 || m.RecallAt5.Value != 1 {
 		t.Errorf("A: %+v", m)
 	}
@@ -223,7 +228,7 @@ func TestPilotIsJudgedBlind(t *testing.T) {
 	if err := PilotReport(&out, p, []PilotScore{sa, sd}, answers, sheet); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"0 went right only with A, 1 only with D", "precision at 1", "US$ 0.0020", "answered 4 of 6"} {
+	for _, want := range []string{"0 went right only with A, 1 only with D", "precision at 1", "US$ 0.0020", "US$ 0.0010", "answered 4 of 6"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the report lacks %q:\n%s", want, out.String())
 		}
@@ -255,13 +260,194 @@ func TestRightOffersThatCannotBeRecommended(t *testing.T) {
 		if r.Answers[0].Output.Pick != nil {
 			t.Fatalf("%s: recommended", name)
 		}
-		m := p.Judge(r, a).Result.Metrics
+		m := p.Judge(PilotSheet(p, reviewui.Sheet{}, r), a, r)[0].Result.Metrics
 		if got := m.Success; got.Of != 1 || got.Right == 1 != c.success || m.FalseNegatives == 0 != c.success {
 			t.Errorf("%s: %+v, %d missed", name, got, m.FalseNegatives)
 		}
 		if m.Price.Of != 0 || m.Stock.Of != 0 {
 			t.Errorf("%s: a page was compared with itself", name)
 		}
+	}
+}
+
+// said makes results by hand: the offers that each one recommends, of a pool
+// that both read.
+func said(strategy string, pool []string, picks ...string) Result {
+	offer := func(name string) commerce.Offer {
+		stock, price := commerce.StockInStock, commerce.Money{AmountMinor: 10000, Currency: commerce.BRL}
+		return commerce.Offer{URL: "https://um.example/p/" + name, Title: &commerce.Field[string]{Value: &name},
+			Stock:     commerce.Field[commerce.StockState]{Value: &stock, Status: commerce.StatusVerified},
+			ListPrice: commerce.Field[commerce.Money]{Value: &price, Status: commerce.StatusVerified}}
+	}
+	a := Answer{Query: "PD-01", CostMicroUSD: 500}
+	for i, n := range picks {
+		c := service.Choice{Offer: offer(n)}
+		if i == 0 {
+			a.Output.Pick = &c
+		} else {
+			a.Output.Alternatives = append(a.Output.Alternatives, c)
+		}
+	}
+	for _, n := range pool {
+		a.Also = append(a.Also, offer(n))
+	}
+	return Result{Case: "pilot-development", CaseVersion: 1, Strategy: strategy, Inputs: "x", Answers: []Answer{a}, Effort: Effort{CostMicroUSD: 9000}}
+}
+
+func onePilot() Pilot {
+	return Pilot{Version: 1, Split: Development, Needs: []Need{{ID: "PD-01", Request: "quero um mouse", Ask: &service.RecommendInput{Query: "mouse"}}}}
+}
+
+func answered(better string, vs map[string]string) reviewui.Answers {
+	a := reviewui.Answers{Items: map[string]reviewui.ItemAnswer{}, Queries: map[string]reviewui.QueryAnswer{"PD-01": {MissingBetter: better}}}
+	for n, v := range vs {
+		a.Items[itemID("PD-01", "", "https://um.example/p/"+n)] = reviewui.ItemAnswer{Matches: v}
+	}
+	return a
+}
+
+// What the person did not say counts neither for a strategy nor against it,
+// and both are measured on the same requests.
+func TestUnjudgedOffersFavourNobody(t *testing.T) {
+	pool := []string{"a", "b", "c"}
+	const yes, no, unsure = reviewui.Yes, reviewui.No, reviewui.Unsure
+	for name, c := range map[string]struct {
+		a, d    []string
+		answers map[string]string
+		better  string
+		tasks   [2]Share // of A and D
+		at5     int      // requests measured at five
+	}{
+		"both picks judged":              {[]string{"a"}, []string{"b"}, map[string]string{"a": yes, "b": no}, "", [2]Share{{1, 1}, {0, 1}}, 1},
+		"one pick is new":                {[]string{"a"}, []string{"b"}, map[string]string{"a": yes}, "", [2]Share{}, 0},
+		"one pick is unsure":             {[]string{"a"}, []string{"b"}, map[string]string{"a": yes, "b": unsure, "c": no}, "", [2]Share{}, 0},
+		"an alternative is unsure":       {[]string{"a", "c"}, []string{"b"}, map[string]string{"a": yes, "b": no, "c": unsure}, "", [2]Share{{1, 1}, {0, 1}}, 0},
+		"abstained, and all are wrong":   {nil, []string{"b"}, map[string]string{"a": no, "b": no, "c": no}, "", [2]Share{{1, 1}, {0, 1}}, 0},
+		"abstained, and not all judged":  {nil, []string{"b"}, map[string]string{"a": no, "b": no}, "", [2]Share{}, 0},
+		"abstained, and there is better": {nil, []string{"b"}, map[string]string{"a": no, "b": no, "c": no}, yes, [2]Share{}, 0},
+		"abstained, and one was right":   {nil, []string{"b"}, map[string]string{"a": yes, "b": no, "c": no}, "", [2]Share{{0, 1}, {0, 1}}, 1},
+	} {
+		p, a, d := onePilot(), said("A", pool, c.a...), said("D", pool, c.d...)
+		sheet := PilotSheet(p, reviewui.Sheet{}, a, d)
+		got := p.Judge(sheet, answered(c.better, c.answers), a, d)
+		for i, x := range got {
+			m := x.Result.Metrics
+			if m.Success != c.tasks[i] || m.PrecisionAt5.N != c.at5 || m.RecallAt5.N != c.at5 || m.PrecisionAt1.N > m.Success.Of {
+				t.Errorf("%s, %s: tasks %+v, at one over %d, at five over %d", name, x.Result.Strategy, m.Success, m.PrecisionAt1.N, m.PrecisionAt5.N)
+			}
+		}
+	}
+}
+
+// A request that failed is not one that rightly recommends nothing.
+func TestAFailureIsNotAnAbstention(t *testing.T) {
+	p, a, d := onePilot(), said("A", nil), said("D", []string{"a", "b"}, "a")
+	a.Answers[0].Error = "broken"
+	sheet := PilotSheet(p, reviewui.Sheet{}, a, d)
+	got := p.Judge(sheet, answered("", map[string]string{"a": reviewui.No}), a, d)
+	if x := got[1]; x.Result.Metrics.Success != (Share{0, 1}) {
+		t.Errorf("D is not measured because A failed: %+v", x.Result.Metrics.Success)
+	}
+	if x := got[0]; x.Failed != (Share{1, 1}) || x.Answered.Of != 0 || x.Result.Metrics.Abstained.Of != 0 || x.Result.Metrics.Success.Of != 0 {
+		t.Errorf("A: %+v", x)
+	}
+}
+
+// What was recommended and is the product is right, whatever this program
+// would say about its page now.
+func TestWhatWasRecommendedIsNotHidden(t *testing.T) {
+	p, a := onePilot(), said("A", []string{"a"}, "a")
+	a.Answers[0].Output.Pick.Offer.Stock.Value = nil
+	a.Answers[0].Also[0].Stock.Value = nil
+	got := p.Judge(PilotSheet(p, reviewui.Sheet{}, a), answered("", map[string]string{"a": reviewui.Yes}), a)
+	if m := got[0].Result.Metrics; m.Success != (Share{1, 1}) || m.FalsePositives != 0 {
+		t.Errorf("%+v", m)
+	}
+}
+
+// The person also says which requests are unclear, and where they know better.
+func TestReportHasWhatIsSaidAboutRequests(t *testing.T) {
+	p, a, d := onePilot(), said("A", []string{"a"}), said("D", []string{"a"}, "a")
+	sheet, says := PilotSheet(p, reviewui.Sheet{}, a, d), answered(reviewui.Yes, nil)
+	q := says.Queries["PD-01"]
+	q.Clear = reviewui.No
+	says.Queries["PD-01"] = q
+	got := p.Judge(sheet, says, a, d)
+	if got[0].Unclear != (Share{1, 1}) || got[1].Unclear != (Share{0, 1}) {
+		t.Errorf("%+v, %+v", got[0].Unclear, got[1].Unclear)
+	}
+	var out strings.Builder
+	if err := PilotReport(&out, p, got, says, sheet); err != nil || !strings.Contains(out.String(), "In 1 of the 1 requests the person knows a better option") {
+		t.Errorf("%v\n%s", err, out.String())
+	}
+}
+
+// The offers left to judge are those of the same question, part number and all.
+func TestPoolIsOfTheSameQuestion(t *testing.T) {
+	p, s := pilotOf()
+	ask := *p.Needs[0].Ask
+	ask.MPN = "AB01-04640100"
+	p.Needs = []Need{{ID: "PD-01", Ask: &ask}}
+	// A store reads few pages. Only the part number puts the last one among them.
+	s.Steps[0].Offers = []Offer{{Page: "um.example/p/mouse-exemplo-viper-de-mesa-ab01-04640100", Title: "Mouse Exemplo Viper", Price: "100.00", MPN: ask.MPN}}
+	for i := range 6 {
+		s.Steps[0].Offers = append(s.Steps[0].Offers, Offer{Page: fmt.Sprintf("um.example/p/mouse-exemplo-viper-%c", 'a'+i), Title: "Mouse Exemplo Viper", Price: "100.00"})
+	}
+	a := pilotRun(t, p, s, nil).Answers[0]
+	if a.Output.Pick == nil || !slices.ContainsFunc(a.Also, func(o commerce.Offer) bool { return o.URL == a.Output.Pick.Offer.URL }) {
+		t.Errorf("recommended: %t, and it is not among the %d to judge", a.Output.Pick != nil, len(a.Also))
+	}
+}
+
+// The cost of a task done is that of the requests whose result is known.
+func TestCostOfATaskDone(t *testing.T) {
+	p, d := onePilot(), said("D", []string{"a"}, "a")
+	sheet, yes := PilotSheet(p, reviewui.Sheet{}, d), answered("", map[string]string{"a": reviewui.Yes})
+	var out strings.Builder
+	if err := PilotReport(&out, p, p.Judge(sheet, yes, d), yes, sheet); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), "US$ 0.0005") || strings.Count(out.String(), "US$ 0.0090") != 2 {
+		t.Errorf("%s", out.String())
+	}
+}
+
+// Offers that a later result brings come with as many that nobody proposed.
+func TestLateProposalsDoNotStandOut(t *testing.T) {
+	var pool []string
+	for i := range 20 {
+		pool = append(pool, fmt.Sprintf("x%02d", i))
+	}
+	p, a := onePilot(), said("A", pool, "x00")
+	first := PilotSheet(p, reviewui.Sheet{}, a)
+	has := map[string]bool{}
+	for _, it := range first.Queries[0].Items {
+		has[it.Title] = true
+	}
+	var late []string
+	for _, n := range pool {
+		if !has[n] && len(late) < 2 {
+			late = append(late, n)
+		}
+	}
+	d := said("D", pool, late...)
+	second := PilotSheet(p, first, a, d)
+	if n := len(second.Queries[0].Items); len(first.Queries[0].Items) != maxJudged || n != maxJudged+4 {
+		t.Errorf("%d items, then %d", len(first.Queries[0].Items), n)
+	}
+	if third := PilotSheet(p, second, a, d); len(third.Queries[0].Items) != maxJudged+4 {
+		t.Errorf("the sheet grows by itself: %d", len(third.Queries[0].Items))
+	}
+	if n := Unlisted(first, a, d); n != 2 {
+		t.Errorf("%d proposals are not on the first sheet", n)
+	}
+	if n := Unlisted(second, a, d); n != 0 {
+		t.Errorf("%d proposals are not on the second sheet", n)
+	}
+	// Other pages are another sheet: the same address may show another thing.
+	a.Inputs = "y"
+	if other := PilotSheet(p, second, a); other.ID == second.ID || len(other.Queries[0].Items) != maxJudged {
+		t.Errorf("%s has %d items", other.ID, len(other.Queries[0].Items))
 	}
 }
 

@@ -136,11 +136,16 @@ bench pilot review -dir "$P"                                      # a page in th
 bench pilot score -dir "$P"
 ```
 
-The page shows each offer once, in an order that says nothing, and not who proposed it. Answers are kept as they are given, and one can stop and go on another day. When D runs after the review, only the offers that A did not show are new on the page. Held-out requests print totals only and need a `-reason`, which is kept.
+The page shows each offer once, in an order that says nothing, and not who proposed it. Answers are kept as they are given, and one can stop and go on another day. Run both strategies before the review when that is possible. If D runs later, what it proposes is new on the page, mixed with as many offers that nobody proposed: that is less blind, and the report of such a review has to say so. Held-out requests print totals only and need a `-reason`, which is kept.
+
+Answers belong to the requests, pages and lists that they were given about. Another capture needs another folder, a result of other pages is refused, and so are two results of different versions of this program.
 
 What the numbers leave out:
 
 - Recall is over the offers that were judged. A store reads at most four pages for a question, those whose address fits the words, so a good page with another address is missed by A and by D alike.
+- A request counts for both strategies or for neither. It counts when the first offer of each was judged yes or no. Where one of them recommended nothing, every offer on the page has to be judged, and the person must not know a better one. Precision and recall at five need all the offers that were shown.
+- Precision and recall are over requests where something was right. A wrong offer where nothing was right is among the "wrong first offers".
+- The cost of a task done has only the requests for one product that were measured. The time is without the stores, whose answers were kept.
 - A model judges titles of the pages that were read. It cannot find others.
 - The person says whether an offer is the thing asked for. Prices and delivery are not checked again, so "tasks done" here means the right product first, or rightly none. An offer that its page shows as sold out, over the budget or without a sure price is rightly not recommended.
 

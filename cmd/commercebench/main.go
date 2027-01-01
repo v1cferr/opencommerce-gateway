@@ -18,6 +18,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/csv"
 	"encoding/json"
@@ -266,16 +267,18 @@ func runCases(ctx context.Context, o options, getenv func(string) string, stdout
 
 // onRecord notes the use of a held-out case next to the cases.
 func onRecord(o options, r bench.Result, failed bool) error {
-	return logHeldOut(filepath.Dir(filepath.Clean(o.cases)), o, r, failed)
+	return logHeldOut(filepath.Dir(filepath.Clean(o.cases)), "run", o, r, failed)
 }
 
-func logHeldOut(dir string, o options, r bench.Result, failed bool) error {
-	model := ""
-	if o.strategy == "D" {
+func logHeldOut(dir, use string, o options, r bench.Result, failed bool) error {
+	strategy, model := cmp.Or(o.strategy, r.Strategy), ""
+	if r.Inference != nil {
+		model = r.Inference.Model
+	} else if o.strategy == "D" {
 		model = o.model
 	}
 	b, err := json.Marshal(map[string]any{
-		"case": r.Case, "case_version": r.CaseVersion, "mode": r.Mode, "strategy": o.strategy, "model": model, "failed": failed, "revision": r.Revision, "at": r.StartedAt, "reason": o.reason,
+		"case": r.Case, "case_version": r.CaseVersion, "mode": r.Mode, "use": use, "strategy": strategy, "model": model, "failed": failed, "revision": r.Revision, "at": r.StartedAt, "reason": o.reason,
 		"scenario_days": r.Metrics.Scenarios, "tasks_done": r.Metrics.Success,
 	})
 	if err != nil {
@@ -609,7 +612,12 @@ func save(dir, name string, v any) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(filepath.Join(dir, name), append(b, '\n'), 0o600) //nolint:gosec // G703: the operator chooses the folder.
+	// A program that ends half-way leaves the old file.
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path+".tmp", append(b, '\n'), 0o600); err != nil { //nolint:gosec // G703: the operator chooses the folder.
+		return err
+	}
+	return os.Rename(path+".tmp", path) //nolint:gosec // G703: as above.
 }
 
 func read(dir, name string, v any) error {
