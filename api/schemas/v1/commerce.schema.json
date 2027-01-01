@@ -578,6 +578,14 @@
           "$ref": "#/$defs/stringField",
           "description": "Manufacturer's part number. Absent when the source gives none."
         },
+        "brand": {
+          "$ref": "#/$defs/stringField",
+          "description": "Who makes the item, as the source states it. Absent when the source gives none."
+        },
+        "sku": {
+          "$ref": "#/$defs/stringField",
+          "description": "The store's own code for the item. It means nothing in another store. Absent when the source gives none."
+        },
         "condition": {
           "$ref": "#/$defs/conditionField"
         },

@@ -260,6 +260,8 @@ func (c *Client) toOffers(p product, retrievedAt time.Time) ([]commerce.Offer, e
 		if commerce.ValidGTIN(string(opt.EAN)) {
 			o.VariantID = "gtin:" + string(opt.EAN)
 		}
+		sku := commerce.Known(status, string(opt.ID), evID)
+		o.SKU = &sku
 		if name := strings.TrimSpace(firstNonEmpty(p.Name, opt.Name)); name != "" {
 			t := commerce.Known(status, name, evID)
 			o.Title = &t

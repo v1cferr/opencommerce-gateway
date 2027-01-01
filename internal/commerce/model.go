@@ -143,7 +143,11 @@ type Offer struct {
 	Title *Field[string] `json:"title,omitempty"`
 	// MPN is the manufacturer's part number, Condition whether the item is
 	// new, WarrantyMonths the warranty. Absent when the source is silent.
-	MPN            *Field[string]    `json:"mpn,omitempty"`
+	MPN *Field[string] `json:"mpn,omitempty"`
+	// Brand is who makes the item, and SKU the store's own code for it: it
+	// means nothing in another store.
+	Brand          *Field[string]    `json:"brand,omitempty"`
+	SKU            *Field[string]    `json:"sku,omitempty"`
 	Condition      *Field[Condition] `json:"condition,omitempty"`
 	WarrantyMonths *Field[int]       `json:"warranty_months,omitempty"`
 
@@ -174,16 +178,14 @@ func (o Offer) Validate() error {
 	errs = append(errs, err)
 
 	money := func(m Money) error { return m.Validate() }
-	if o.Title != nil {
-		errs = append(errs, validateField("title", *o.Title, idx, func(s string) error {
-			if strings.TrimSpace(s) == "" {
-				return errors.New("empty")
-			}
-			return nil
-		}))
-	}
-	if o.MPN != nil {
-		errs = append(errs, validateField("mpn", *o.MPN, idx, func(s string) error {
+	for _, t := range []struct {
+		name string
+		f    *Field[string]
+	}{{"title", o.Title}, {"mpn", o.MPN}, {"brand", o.Brand}, {"sku", o.SKU}} {
+		if t.f == nil {
+			continue
+		}
+		errs = append(errs, validateField(t.name, *t.f, idx, func(s string) error {
 			if strings.TrimSpace(s) == "" {
 				return errors.New("empty")
 			}

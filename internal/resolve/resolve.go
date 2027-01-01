@@ -253,6 +253,8 @@ func mergeGroup(key string, members []commerce.Offer) commerce.Offer {
 	out.Installments = mergeField(collect(members, func(o commerce.Offer) commerce.Field[commerce.InstallmentPlan] { return o.Installments }), remap, providerOf, used)
 	out.Stock = mergeField(collect(members, func(o commerce.Offer) commerce.Field[commerce.StockState] { return o.Stock }), remap, providerOf, used)
 	out.MPN = firstField(members, remap, func(o commerce.Offer) *commerce.Field[string] { return o.MPN })
+	out.Brand = firstField(members, remap, func(o commerce.Offer) *commerce.Field[string] { return o.Brand })
+	out.SKU = firstField(members, remap, func(o commerce.Offer) *commerce.Field[string] { return o.SKU })
 	out.Condition = mergeOptional(members, remap, providerOf, func(o commerce.Offer) *commerce.Field[commerce.Condition] { return o.Condition })
 	out.WarrantyMonths = mergeOptional(members, remap, providerOf, func(o commerce.Offer) *commerce.Field[int] { return o.WarrantyMonths })
 	// Titles differ in wording between sources without being a conflict:

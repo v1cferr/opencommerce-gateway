@@ -28,7 +28,7 @@ import (
 
 // Version names how pages are read. Raise it when the same page may give
 // another offer, so that recorded results can be told apart.
-const Version = "jsonld/6"
+const Version = "jsonld/7"
 
 // ID is the provider ID.
 const ID = "jsonld-verifier"
@@ -421,10 +421,14 @@ func toOffer(p ldProduct, resp egress.Response, method commerce.Method) commerce
 	if commerce.ValidGTIN(p.gtin) {
 		o.VariantID = "gtin:" + p.gtin
 	}
-	if p.mpn != "" {
-		f := commerce.Known(commerce.StatusVerified, p.mpn, evidenceID)
-		o.MPN = &f
+	stated := func(s string) *commerce.Field[string] {
+		if s == "" {
+			return nil
+		}
+		f := commerce.Known(commerce.StatusVerified, s, evidenceID)
+		return &f
 	}
+	o.MPN, o.Brand, o.SKU = stated(p.mpn), stated(p.brand), stated(p.sku)
 	o.Condition = itemCondition(p)
 
 	// Prices: one distinct value is verified; several distinct values on
@@ -662,6 +666,9 @@ func combine(chosen ldProduct, ps []ldProduct, page *url.URL, match func(ldProdu
 			}
 			if p.mpn == "" {
 				p.mpn = x.mpn
+			}
+			if p.brand == "" {
+				p.brand = x.brand
 			}
 			if p.condition == "" {
 				p.condition = x.condition
