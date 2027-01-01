@@ -13,7 +13,7 @@ require (
 	github.com/pressly/goose/v3 v3.30.2
 	github.com/temoto/robotstxt v1.1.2
 	go.yaml.in/yaml/v3 v3.0.6
-	golang.org/x/net v0.64.0
+	golang.org/x/net v0.65.0
 	golang.org/x/time v0.16.0
 )
 
