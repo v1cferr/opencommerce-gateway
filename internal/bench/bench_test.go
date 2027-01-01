@@ -6,8 +6,7 @@ import (
 	"log/slog"
 	"math"
 	"net/url"
-	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,7 +18,47 @@ import (
 	"github.com/v1cferr/opencommerce-gateway/internal/service"
 )
 
-const reference = "../../benchmarks/commercebench-br/cases/OCB-BR-HW-001.json"
+const reference = "../../benchmarks/commercebench-br/cases/OCB-BR-HW-001.yaml"
+
+// Every case that can be run: no scenario fails that did not fail before, and
+// a known failure that passes is taken out of the list.
+func TestReadyCases(t *testing.T) {
+	cases, err := LoadAll(casesDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	known, err := LoadKnownFailures(casesDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range cases {
+		if !c.Ready() {
+			continue
+		}
+		r, err := Deterministic(context.Background(), c, slog.New(slog.DiscardHandler))
+		if err != nil {
+			t.Fatal(err)
+		}
+		fresh, gone := known.Check(r)
+		if len(fresh) > 0 {
+			t.Errorf("%s: new failures: %q", c.ID, fresh)
+		}
+		if len(gone) > 0 {
+			t.Errorf("%s: these pass now, take them out of the known failures: %q", c.ID, gone)
+		}
+		if n := len(known[c.ID]); n > 0 && c.Split == Development {
+			t.Logf("%s: %d known failures in a development case", c.ID, n)
+		}
+	}
+}
+
+func TestKnownFailures(t *testing.T) {
+	k := KnownFailures{"A": {"old", "fixed", "not run"}}
+	fresh, gone := k.Check(Result{Case: "A", Verdicts: []Verdict{{Scenario: "old"}, {Scenario: "old", Step: 2, Pass: true}, {Scenario: "fixed", Pass: true}, {Scenario: "new"}, {Scenario: "new", Step: 2}}})
+	if !slices.Equal(fresh, []string{"new"}) || !slices.Equal(gone, []string{"fixed"}) {
+		t.Errorf("fresh %q, gone %q", fresh, gone)
+	}
+}
 
 // The reference case: every scenario, through the gateway's own discovery,
 // extraction, ranking and watches.
@@ -61,26 +100,6 @@ func TestReferenceCase(t *testing.T) {
 	}
 }
 
-func TestLoadRefusesCasesThatCannotFail(t *testing.T) {
-	good, err := os.ReadFile(reference)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for name, edit := range map[string][2]string{
-		"a misspelled field":           {`"alerts": ["below_target"]`, `"alert": ["below_target"]`},
-		"a pick that is not on sale":   {`"pick": "www.loja-norte.example/p/1/`, `"pick": "www.loja-norte.example/p/9/`},
-		"a price that is not a number": {`"price": "279.00"`, `"price": "279,00"`},
-	} {
-		p := filepath.Join(t.TempDir(), "case.json")
-		if err := os.WriteFile(p, []byte(strings.Replace(string(good), edit[0], edit[1], 1)), 0o600); err != nil {
-			t.Fatal(err)
-		}
-		if _, err := Load(p); err == nil {
-			t.Errorf("%s was accepted", name)
-		}
-	}
-}
-
 func TestMetrics(t *testing.T) {
 	money := func(v int64) commerce.Money { m, _ := commerce.New(v, commerce.BRL); return m }
 	choice := func(u string, price int64) service.Choice {
@@ -88,13 +107,13 @@ func TestMetrics(t *testing.T) {
 	}
 	p := func(v int64) *int64 { return &v }
 	yes := true
-	first := choice("wrong", 100)
+	first := choice("https://a/wrong", 100)
 	r := Result{
 		Verdicts: []Verdict{{Pass: true, WantAlerts: []monitor.AlertKind{"a", "b"}, GotAlerts: []monitor.AlertKind{"a", "a", "c"}}},
 		Answers: []Answer{
 			{Millis: 10, Truth: []Truth{{URL: "x"}}}, // nothing to find, nothing shown
-			{Millis: 30, Output: service.RecommendOutput{Pick: &first, Alternatives: []service.Choice{choice("right", 200), choice("unjudged", 1)}},
-				Truth: []Truth{{URL: "wrong", Price: p(100)}, {URL: "right", Match: true, Price: p(250), InStock: &yes}, {URL: "missed", Match: true}}},
+			{Millis: 30, Output: service.RecommendOutput{Pick: &first, Alternatives: []service.Choice{choice("https://b/right", 200), choice("https://d/unjudged", 1)}},
+				Truth: []Truth{{URL: "https://a/wrong", Price: p(100)}, {URL: "https://b/right", Match: true, Price: p(250), InStock: &yes}, {URL: "https://c/missed", Match: true}}},
 		},
 	}
 	r.finish()
@@ -102,6 +121,7 @@ func TestMetrics(t *testing.T) {
 	want := Metrics{
 		Scenarios: Share{1, 1}, AlertsRight: 1, AlertsDuplicate: 1, AlertsFalse: 1, AlertsMissed: 1,
 		PrecisionAt1: Mean{0, 1}, PrecisionAt5: Mean{0.5, 1}, RecallAt5: Mean{0.5, 1}, NDCGAt5: Mean{(1 / math.Log2(3)) / (1 + 1/math.Log2(3)), 1},
+		Success: Share{1, 2}, FalsePositives: 1, ExactMatch: Share{0, 1}, SuppliersFound: Share{1, 2},
 		Abstained: Share{1, 1}, EntityPrecision: Share{1, 2}, EntityRecall: Share{1, 2}, EntityF1: 0.5,
 		Price: Share{1, 2}, Stock: Share{1, 1}, LatencyP50: 10, LatencyP95: 30,
 		FirstUseful: m.FirstUseful, HeapMiB: m.HeapMiB, CPUSeconds: m.CPUSeconds,

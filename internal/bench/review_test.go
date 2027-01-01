@@ -58,7 +58,7 @@ func TestReviewIsBlindAndLeftToPeople(t *testing.T) {
 	buf.Reset()
 	_ = csv.NewWriter(&buf).WriteAll(s.Rows)
 	h, err := Score(&buf, s.Key)
-	if err != nil || h.Reviewed != 2 || h.ByQuery["exact secret"]["exact_product"] != (Share{0, 1}) || h.ByQuery["loose secret"]["exact_product"] != (Share{0, 1}) || len(h.ByQuery["given"]) != 0 {
+	if err != nil || h.Reviewed != 2 || h.Overall["exact_product"] != (Share{0, 1}) || h.ByQuery["exact secret"]["exact_product"] != (Share{0, 1}) || h.ByQuery["loose secret"]["exact_product"] != (Share{0, 1}) || len(h.ByQuery["given"]) != 0 {
 		t.Errorf("scored %+v, %v", h, err)
 	}
 	if _, err := Score(strings.NewReader("item\nitem-99\n"), s.Key); err == nil {

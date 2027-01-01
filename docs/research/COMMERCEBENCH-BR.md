@@ -2,39 +2,87 @@
 
 Research question: does a regionalized multi-provider, evidence-grounded pipeline improve useful commercial search precision over generalist systems in Brazil?
 
-It is not answered yet. There is one case, no comparison with other systems and no human review. What exists shows that the path works from a person's words to an alert, and measures it. Why it is built like this: [ADR 0017](../adr/0017-commercebench.md).
+It is not answered yet. There are two product cases, no comparison with other systems and no human review. What exists shows that the path works from a person's words to an alert, and measures it. Why it is built like this: [ADR 0017](../adr/0017-commercebench.md) and [ADR 0018](../adr/0018-benchmark-cases.md).
 
-## The first case: OCB-BR-HW-001
+## Cases
 
-A person wants a Razer DeathAdder V3, the wired one, black, new, part number `RZ01-04640100`, delivered to São Carlos, SP, for less than R$ 300 in total. The case is [a JSON file](../../benchmarks/commercebench-br/cases/OCB-BR-HW-001.json), and uses a public CEP of the city, not anybody's address. It has:
+Each case is one real need of a consumer in Brazil, in [a YAML file](../../benchmarks/commercebench-br/cases) checked by [a versioned schema](../../benchmarks/commercebench-br/schema/v1/case.schema.json). `commercebench list` shows them all. A case in the backlog has the need and the questions that keep it from being ready.
 
-- three ways to ask: with the part number and the delivered price, with the part number and the item's price, and with words only;
-- 19 scenarios (22 days) of invented stores with a known answer: totals just under, at and over the target; other models, an accessory, a used one; sold out, expired and contradictory prices; delivery not stated, or stated for another place; a coupon, instalments, a duplicate; a price that rises and falls again; a store that is down; a page that gives orders;
-- one page that was pointed to. Reading it says nothing about discovery, and it is reported apart.
+A ready case has the ways to ask for the product, invented markets with a known answer, and acceptance criteria. Each criterion names the scenarios that prove it, or says that it needs real stores or a person.
+
+**OCB-BR-HW-001**, the first one: a Razer DeathAdder V3, the wired one, black, new, part number `RZ01-04640100`, delivered to São Carlos, SP, for less than R$ 300 in total. It uses a public CEP of the city, not anybody's address, and has 19 scenarios (22 days).
+
+**OCB-BR-HW-007** checks that the gateway did not learn the first one by heart: another product, brand and kind of name. It was written before the gateway ran on it, and found a mistake: "2000GB" is not read as "2TB".
+
+### What each case may be used for
+
+| Split         | May be used to                            | Shows                                           |
+| ------------- | ----------------------------------------- | ----------------------------------------------- |
+| `development` | Change the gateway                        | Everything                                      |
+| `validation`  | See whether a change holds for other data | Everything, but no change is made to fit it     |
+| `held_out`    | Judge a release                           | Totals only, and each use is kept with a reason |
+
+A mistake found in a validation case is fixed against a new development scenario with another product. Pages of real stores have a split too (`-capture-split`), and the stricter of the two counts: a held-out case needs its `-reason` to be replayed, run live or recorded by hand as well. Those of 2026-12-31 were used to build the extraction, so they are development data. There is no held-out case yet: the author of the gateway should not write them. They can be kept in a private folder and used with `-cases`.
+
+[known-failures.yaml](../../benchmarks/commercebench-br/known-failures.yaml) lists what fails today. CI fails when something else fails, and when something listed there passes.
+
+### From a real mistake to a scenario
+
+1. Keep the pages: a live run does it.
+2. Write a scenario with the same mistake in an invented store, in a development case. `regression_of` says what was seen, where and when. Do not copy text of the store.
+3. See it fail, then fix the gateway.
+
+## Strategies
+
+| Strategy | What                                                  | State                                                |
+| -------- | ----------------------------------------------------- | ---------------------------------------------------- |
+| A        | Go, deterministic                                     | Runs                                                 |
+| B        | Go and Playwright                                     | Not built: [ADR 0019](../adr/0019-browser-worker.md) |
+| C        | Go, Browser Use and the Anthropic API                 | Not built: [ADR 0019](../adr/0019-browser-worker.md) |
+| D        | Go and inference to resolve meaning                   | Not wired to the cases yet                           |
+| E        | Local models                                          | Outside the MVP                                      |
+| F        | Assistants of others, asked by hand and close in time | Answers are recorded                                 |
+| G        | A person searching, with a clock                      | Answers are recorded                                 |
 
 ## Run it
 
 ```sh
 nix develop
+alias bench='go run -buildvcs=true ./cmd/commercebench'   # so that results name their commit
 
-# Invented stores, offline. Exits with an error when a scenario fails.
-go run ./cmd/commercebench run
+bench list                       # or: -domain, -category, -split, -status
+bench strategies
+
+# Invented stores, offline and free. An unknown failure is an error.
+bench run                        # every ready case, except the held-out ones
+bench run -case OCB-BR-HW-001
+bench run -category components
+bench run -split held_out -reason "release 0.1"
 
 # Real stores: read their terms first. Pages are kept in the folder.
 export OCG_BENCH_CEP=...   # optional: a real CEP, never written to the repository
 D=data/commercebench/OCB-BR-HW-001/$(date +%F)
-go run ./cmd/commercebench run -mode live -dir "$D" -max-requests 100 \
+bench run -case OCB-BR-HW-001 -mode live -dir "$D" -max-requests 100 \
   -stores www.kabum.com.br,patoloco.com.br
 
 # The same pages again, offline, for example after changing the extraction.
-go run ./cmd/commercebench run -mode replay -dir "$D"
+bench run -case OCB-BR-HW-001 -mode replay -dir "$D"
 
-# A blind sheet for a person, and what the person said.
-go run ./cmd/commercebench review -dir "$D"
-go run ./cmd/commercebench score -dir "$D"
+# Two results: before and after a change, or two strategies.
+bench compare old.json new.json
+
+# The same need, met by a person or by another assistant. The first time it
+# writes a sheet to fill in; the second time it reads the sheet.
+bench record -case OCB-BR-HW-001 -strategy G -dir "$D"
+bench record -result "$D/result-replay.json" -human-minutes 3 -interventions 0
+
+# A blind sheet for a person, what the person said, and everything together.
+bench review -dir "$D"
+bench score -dir "$D"
+bench report -dir "$D" > "$D/report.md"
 ```
 
-The scenarios also run through the whole process, with MCP, the scheduler, PostgreSQL, REST and restarts: `TestReferenceCaseEndToEnd` in `cmd/gateway`, part of the integration tests.
+The scenarios of the first case also run through the whole process, with MCP, the scheduler, PostgreSQL, REST and restarts: `TestReferenceCaseEndToEnd` in `cmd/gateway`, part of the integration tests.
 
 ## What a live run keeps
 
@@ -46,15 +94,25 @@ The folder is private to its owner and never goes to Git.
 | `pages.json`               | Metadata of each page: title, canonical address, OpenGraph, JSON-LD, microdata       |
 | `lists/`                   | The stores' lists of pages                                                           |
 | `result-*.json`            | Offers with evidence for each field, extractor version, code revision and metrics    |
+| `capture.json`             | The case and the split of the pages                                                  |
+| `answers-*.yaml`           | What a person wrote down about a strategy that is not run here                       |
 | `truth.json`               | Optional. What is known about pages, and whether an assistant or a person judged it  |
 | `review.csv`               | The blind sheet                                                                      |
 | `review-key.json`          | Who said what. Not to be opened before the sheet is filled in                        |
 
 ## Metrics
 
-- **Automatic, with a known truth:** P@1, P@5, recall@5 and nDCG@5 over questions that have an answer; abstention over those that have none; entity precision, recall and F1; accuracy of price, stock, delivery, delivered total and instalments; alerts right, false, missed and repeated.
-- **Automatic, always:** sources that answered, time per query (p50, p95), time to the first useful answer, requests, paid requests, memory and CPU. In a live run the time includes the pauses between requests.
+- **Automatic, with a known truth:**
+  - Search: P@1, P@5, recall@5 and nDCG@5 over questions that have an answer; abstention over those that have none; entity precision, recall and F1.
+  - Task: a query is done when the first offer is the right item with its price, stock and, if asked for, delivery right, or when it rightly recommends nothing. Wrong and missed recommendations are counted apart, and so are suppliers that had an offer and were named.
+  - Fields: accuracy of price, stock, delivery, delivered total and instalments. Alerts: right, false, missed and repeated.
+- **Automatic, always:** sources that answered, time per query (p50, p95), time to the first useful answer, requests, cost, cost of each task done, memory and CPU. In a live run the time includes the pauses between requests.
+- **Between two results:** money saved, on the delivered price or else on the item's, and minutes of a person saved.
 - **Human:** whether it is the exact product, the price, stock and delivery are right, the seller can be trusted, it is useful, they would buy it, a better option was missed and time was saved. They are never mixed with the automatic ones.
+
+Counts come with Wilson's 95% confidence interval, which treats the examples as independent. Scenarios of one case are not quite, so the real uncertainty is larger. What nobody measured is shown as not measured, never as zero.
+
+Answers that are written down by hand are judged by what the case asks for, like those of the gateway: with a delivered price when it asks for one, and within its budget. What the answer leaves out is not done.
 
 RVP@K, the count of the first K results with a relevant, verified offer and verified delivery, is a proposal and is not computed yet.
 
@@ -62,7 +120,7 @@ RVP@K, the count of the first K results with a relevant, verified offer and veri
 
 - Words alone recommend a used item when the person does not ask for a new one, and cannot tell a page whose title names one model and whose part number is of another.
 - A title that leaves out a word of the question, such as "mouse", is not matched.
-- One case and few stores allow no conclusion about quality in general.
+- Two cases and few stores allow no conclusion about quality in general.
 
 ## Next
 

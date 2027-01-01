@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=../schema/v1/case.schema.json
+schema_version: commercebench/v1
+id: OCB-BR-GROCERY-003
+version: 1
+status: backlog
+domain: grocery
+category: repeat-purchase
+title: Buy the same things again
+request: Quero repetir uma compra que já fiz.
+open_questions:
+  - "Where does the list of the last purchase come from without the shop's credentials?"
+  - "What may change without asking: price, brand, size?"

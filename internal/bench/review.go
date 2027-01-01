@@ -111,12 +111,13 @@ func row(id string, o commerce.Offer) []string {
 type Human struct {
 	Reviewed int                         `json:"reviewed"` // items with at least one answer
 	Of       int                         `json:"of"`
-	ByQuery  map[string]map[string]Share `json:"by_query"` // "unsure" does not count
+	Overall  map[string]Share            `json:"overall"`  // each item once; "unsure" does not count
+	ByQuery  map[string]map[string]Share `json:"by_query"` // an item counts for each query that found it
 }
 
 // Score reads a sheet that a person filled in and says who was right.
 func Score(sheet io.Reader, key map[string][]Source) (Human, error) {
-	h := Human{ByQuery: map[string]map[string]Share{}}
+	h := Human{Overall: map[string]Share{}, ByQuery: map[string]map[string]Share{}}
 	rows, err := csv.NewReader(sheet).ReadAll()
 	if err != nil || len(rows) == 0 {
 		return h, fmt.Errorf("bench: the sheet cannot be read: %w", err)
@@ -147,6 +148,9 @@ func Score(sheet io.Reader, key map[string][]Source) (Human, error) {
 				return h, fmt.Errorf("bench: %s, %s: %q is not yes, no or unsure", r[0], q, r[i])
 			}
 			answered = true
+			once := h.Overall[q]
+			once.add(yes)
+			h.Overall[q] = once
 			for _, s := range from {
 				if h.ByQuery[s.Query] == nil {
 					h.ByQuery[s.Query] = map[string]Share{}

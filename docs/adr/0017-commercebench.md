@@ -37,4 +37,4 @@ on them.
 
 - One case and a handful of stores show that the path works. They say nothing
   about how good the gateway is in general, and no such claim is made.
-- A new product needs a JSON file, not code.
+- A new product needs a file, not code. Its format is in [ADR 0018](0018-benchmark-cases.md).

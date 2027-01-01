@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=../schema/v1/case.schema.json
+schema_version: commercebench/v1
+id: OCB-BR-GROCERY-004
+version: 1
+status: backlog
+domain: grocery
+category: meal-voucher
+title: Groceries paid with a food voucher
+request: Quero pagar as compras com o vale-alimentação.
+open_questions:
+  - "Which source states that a market accepts the voucher, and for which items?"
+  - "Is a part paid in another way accepted?"

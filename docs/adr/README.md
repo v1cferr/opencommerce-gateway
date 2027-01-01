@@ -24,5 +24,7 @@ supersedes it.
 | [0015](0015-sitemap-discovery.md)      | Product discovery through store sitemaps                | Accepted |
 | [0016](0016-delivered-price.md)        | Prices delivered to a CEP                               | Accepted |
 | [0017](0017-commercebench.md)          | CommerceBench-BR runs the gateway itself                | Accepted |
+| [0018](0018-benchmark-cases.md)        | Benchmark cases are files with a versioned schema       | Accepted |
+| [0019](0019-browser-worker.md)         | A browser worker is optional, and not built yet         | Accepted |
 
 Template: Context, Decision, Alternatives considered, Consequences.

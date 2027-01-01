@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=../schema/v1/case.schema.json
+schema_version: commercebench/v1
+id: OCB-BR-GROCERY-006
+version: 1
+status: backlog
+domain: grocery
+category: substitution
+title: Replace what is out of stock
+request: Se um produto estiver em falta, quero que sugira um substituto.
+open_questions:
+  - "Which substitutions are never accepted (allergies, brands)?"

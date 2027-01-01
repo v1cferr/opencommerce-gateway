@@ -1,0 +1,42 @@
+package bench
+
+import "slices"
+
+// Strategy is a way to meet the need of a case. All are measured in the same
+// way; how each gets its answers differs.
+type Strategy struct {
+	ID   string
+	Name string
+	// Runs says whether this program runs it. Answers of the others are
+	// recorded by a person: see ReadAnswers.
+	Runs bool
+	Note string
+}
+
+// Strategies are the ones to compare. A strategy that is not available is
+// listed with the reason, so that nobody reads its absence as a result.
+var Strategies = []Strategy{
+	{"A", "Go, deterministic", true, "available"},
+	{"B", "Go and Playwright", false, "not built: no store that we may read has needed a browser yet (ADR 0019)"},
+	{"C", "Go, Browser Use and the Anthropic API", false, "not built: needs a locked container and a budget (ADR 0019)"},
+	{"D", "Go and inference to resolve meaning", false, "not wired to the cases yet"},
+	{"E", "local models", false, "outside the MVP"},
+	{"F", "assistants of others", false, "ask them by hand, close in time, and record what they said"},
+	{"G", "a person searching", false, "search by hand with a clock, and record what was found"},
+}
+
+// Recorded says whether a person records the answers of the strategy.
+func Recorded(id string) bool {
+	i := slices.IndexFunc(Strategies, func(s Strategy) bool { return s.ID == id })
+	return i >= 0 && !Strategies[i].Runs
+}
+
+// Effort is what an answer cost besides requests. Nil is not measured, which
+// is not zero.
+type Effort struct {
+	HumanMinutes  *float64 `json:"human_minutes,omitempty"`
+	Interventions *int     `json:"interventions,omitempty"` // times a person had to step in
+	CostMicroUSD  int64    `json:"cost_micro_usd"`
+	// CostUnknown: nobody said what it cost, which is not the same as nothing.
+	CostUnknown bool `json:"cost_unknown,omitempty"`
+}

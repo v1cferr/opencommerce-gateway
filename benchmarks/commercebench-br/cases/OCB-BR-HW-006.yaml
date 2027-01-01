@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=../schema/v1/case.schema.json
+schema_version: commercebench/v1
+id: OCB-BR-HW-006
+version: 1
+status: backlog
+domain: goods
+category: electronics
+title: First ESP32 kit
+request: Quero um kit inicial de ESP32.
+open_questions:
+  - "Which parts must the kit have?"
+  - "Are imported kits accepted, with their taxes and delivery time?"

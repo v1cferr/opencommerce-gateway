@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=../schema/v1/case.schema.json
+schema_version: commercebench/v1
+id: OCB-BR-GROCERY-008
+version: 1
+status: backlog
+domain: grocery
+category: ifood-cart
+title: Put a cart together in iFood
+request: Quero que monte o carrinho no iFood para eu revisar e pagar.
+open_questions:
+  - "Which official access lets a person's own assistant search and fill a cart? See docs/research/IFOOD.md."
+  - "Who approves each item, and where?"

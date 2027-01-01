@@ -1,0 +1,12 @@
+# yaml-language-server: $schema=../schema/v1/case.schema.json
+schema_version: commercebench/v1
+id: OCB-BR-GROCERY-007
+version: 1
+status: backlog
+domain: grocery
+category: split-basket
+title: Split a purchase among markets
+request: Quero dividir a compra entre supermercados se isso sair mais barato.
+open_questions:
+  - "How much must be saved for a second delivery to be worth it?"
+  - "How many deliveries are accepted?"

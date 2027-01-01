@@ -14,7 +14,7 @@ import (
 func Report(w io.Writer, c Case, r Result) error {
 	var b strings.Builder
 	p := func(f string, a ...any) { fmt.Fprintf(&b, f+"\n", a...) }
-	p("%s, %s (%s, %s)", c.ID, r.Mode, r.Extractor, r.Revision)
+	p("%s, %s, strategy %s, %s (%s, %s)", c.ID, r.Split, r.Strategy, r.Mode, r.Extractor, r.Revision)
 	p("%s\n", c.Title)
 	for _, v := range r.Verdicts {
 		mark := "PASS"
@@ -50,6 +50,12 @@ func Report(w io.Writer, c Case, r Result) error {
 			}
 		}
 	}
+	if len(r.Criteria) > 0 {
+		p("\nAcceptance")
+		for _, a := range r.Criteria {
+			p("  %-12s %s: %s", a.State, a.ID, a.Text)
+		}
+	}
 	m := r.Metrics
 	share := func(name string, s Share) {
 		if s.Of > 0 {
@@ -57,8 +63,12 @@ func Report(w io.Writer, c Case, r Result) error {
 		}
 	}
 	p("\nMeasured")
-	share("scenario steps", m.Scenarios)
-	share("sources that answered", m.SourcesAnswered)
+	for _, s := range shares {
+		share(s.name, s.of(m))
+	}
+	if m.Success.Of > 0 {
+		p("  %-28s %d wrong, %d missed; cost of each task done: %s", "recommendations", m.FalsePositives, m.FalseNegatives, costPerSuccess(r))
+	}
 	if m.Scenarios.Of > 0 {
 		p("  %-28s %d right, %d false, %d missed, %d repeated", "alerts", m.AlertsRight, m.AlertsFalse, m.AlertsMissed, m.AlertsDuplicate)
 	}
@@ -75,20 +85,26 @@ func Report(w io.Writer, c Case, r Result) error {
 			m.Price.Right, m.Price.Of, m.Stock.Right, m.Stock.Of, m.Shipping.Right, m.Shipping.Of, m.Total.Right, m.Total.Of,
 			m.Instalments.Right, m.Instalments.Of, m.Abstained.Right, m.Abstained.Of)
 	}
-	p("  %-28s p50 %.1f ms, p95 %.1f ms", "time per query", m.LatencyP50, m.LatencyP95)
-	if m.FirstUseful != nil {
-		p("  %-28s %.1f ms", "first useful answer", *m.FirstUseful)
+	if !Recorded(r.Strategy) {
+		p("  %-28s p50 %.1f ms, p95 %.1f ms", "time per query", m.LatencyP50, m.LatencyP95)
+		if m.FirstUseful != nil {
+			p("  %-28s %.1f ms", "first useful answer", *m.FirstUseful)
+		}
+		p("  %-28s %d (paid: %d)", "requests", r.Requests, m.PaidRequests)
+		p("  %-28s %.1f MiB of heap, %.2f s of CPU", "resources", m.HeapMiB, m.CPUSeconds)
 	}
-	p("  %-28s %d (paid: %d)", "requests", r.Requests, m.PaidRequests)
-	p("  %-28s %.1f MiB of heap, %.2f s of CPU", "resources", m.HeapMiB, m.CPUSeconds)
 	// Stores write the titles: keep them from driving the terminal.
-	_, err := io.WriteString(w, strings.Map(func(r rune) rune {
+	_, err := io.WriteString(w, printable(b.String()))
+	return err
+}
+
+func printable(s string) string {
+	return strings.Map(func(r rune) rune {
 		if r != '\n' && !unicode.IsPrint(r) {
 			return -1
 		}
 		return r
-	}, b.String()))
-	return err
+	}, s)
 }
 
 func line(o commerce.Offer) string {
@@ -128,3 +144,110 @@ func uncertain(c service.Choice) string {
 	}
 	return "\n       uncertain: " + strings.Join(c.Uncertain, "; ")
 }
+
+// List writes the cases as a table.
+func List(w io.Writer, cs []Case) error {
+	rows := [][]string{{"Case", "Status", "Split", "Domain", "Category", "Scenarios", "Title"}}
+	for _, c := range cs {
+		n, split := "-", "-"
+		if c.Ready() {
+			n, split = fmt.Sprint(len(c.Scenarios)), c.Split
+		}
+		rows = append(rows, []string{c.ID, c.Status, split, c.Domain, c.Category, n, c.Title})
+	}
+	_, err := io.WriteString(w, table(rows))
+	return err
+}
+
+// ListStrategies writes the ways to meet a need that can be compared.
+func ListStrategies(w io.Writer) error {
+	rows := [][]string{{"Strategy", "What", "Answers", "State"}}
+	for _, s := range Strategies {
+		how := "recorded"
+		if s.Runs {
+			how = "run here"
+		}
+		rows = append(rows, []string{s.ID, s.Name, how, s.Note})
+	}
+	_, err := io.WriteString(w, table(rows))
+	return err
+}
+
+// Markdown writes the results of one case, side by side, with what a person
+// said about them. It has no titles or addresses of real stores.
+func Markdown(w io.Writer, c Case, rs []Result, h Human) error {
+	var b strings.Builder
+	p := func(f string, a ...any) { fmt.Fprintf(&b, f+"\n", a...) }
+	p("# %s: %s\n", c.ID, c.Title)
+	p("> %s\n", strings.TrimSpace(c.Request))
+	p("## Runs\n")
+	rows := [][]string{{"Run", "Strategy", "Mode", "Split", "Case version", "At", "Revision"}}
+	for i, r := range rs {
+		what := r.System
+		for _, s := range Strategies {
+			if s.ID == r.Strategy {
+				what = strings.TrimSuffix(s.ID+", "+s.Name+": "+r.System, ": ")
+			}
+		}
+		rows = append(rows, []string{fmt.Sprint(i + 1), cell(what), r.Mode, r.Split, fmt.Sprint(r.CaseVersion), r.StartedAt.Format("2006-01-02 15:04 MST"), cell(r.Revision)})
+	}
+	b.WriteString(table(rows))
+	p("\n## Acceptance\n")
+	rows = [][]string{{"Criterion", "State", "What"}}
+	state := map[string]string{}
+	for _, r := range rs {
+		for _, a := range r.Criteria {
+			state[a.ID] = a.State
+		}
+	}
+	for _, a := range c.Acceptance {
+		s := state[a.ID]
+		if s == "" {
+			s = "not measured"
+		}
+		if a.Needs == "human" && h.Reviewed == 0 {
+			s = "not judged by a person"
+		} else if a.Needs != "" {
+			s = "to be judged from the runs"
+		}
+		rows = append(rows, []string{a.ID, s, cell(a.Text)})
+	}
+	b.WriteString(table(rows))
+	p("\n## Measured\n")
+	p("In brackets, the 95%% confidence interval: what so few examples allow to say.\n")
+	head := []string{"Measure"}
+	for i := range rs {
+		head = append(head, fmt.Sprintf("Run %d", i+1))
+	}
+	rows = [][]string{head}
+	add := func(name string, v func(Result) string) {
+		row := []string{name}
+		for _, r := range rs {
+			row = append(row, v(r))
+		}
+		rows = append(rows, row)
+	}
+	for _, s := range shares {
+		add(s.name, func(r Result) string { return s.of(r.Metrics).text() })
+	}
+	for _, m := range others {
+		add(m.name, m.v)
+	}
+	b.WriteString(table(rows))
+	p("\n## What a person said\n")
+	if h.Reviewed == 0 {
+		p("Nothing yet.")
+	} else {
+		p("%d of %d offers were judged, without knowing where each came from.\n", h.Reviewed, h.Of)
+		rows = [][]string{{"Question", "Yes"}}
+		for _, q := range questions {
+			rows = append(rows, []string{strings.ReplaceAll(q, "_", " "), h.Overall[q].text()})
+		}
+		b.WriteString(table(rows))
+	}
+	_, err := io.WriteString(w, printable(b.String()))
+	return err
+}
+
+// cell keeps text from ending its cell of a table.
+func cell(s string) string { return strings.NewReplacer("|", "/", "\n", " ").Replace(s) }

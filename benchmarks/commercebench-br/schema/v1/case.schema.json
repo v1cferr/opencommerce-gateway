@@ -1,0 +1,121 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/v1cferr/opencommerce-gateway/benchmarks/commercebench-br/schema/v1/case.schema.json",
+  "title": "CommerceBench-BR case, version 1",
+  "description": "One real need of a consumer in Brazil and how to tell whether it was met. Cases are written in YAML. A change that makes an old case invalid needs a new version of this schema.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "id", "version", "status", "domain", "category", "title", "request"],
+  "properties": {
+    "schema_version": { "const": "commercebench/v1" },
+    "id": { "type": "string", "pattern": "^OCB-BR-[A-Z]+-[0-9]{3}$" },
+    "version": { "type": "integer", "minimum": 1, "description": "Goes up when the right answers change. Results of different versions are not compared." },
+    "status": { "enum": ["ready", "backlog"], "description": "A backlog case states a need and cannot be run." },
+    "domain": { "enum": ["goods", "grocery"], "description": "Reserved, and refused for now: real_estate, travel, mobility, services." },
+    "category": { "type": "string", "pattern": "^[a-z]+(-[a-z]+)*$" },
+    "split": { "enum": ["development", "validation", "held_out"], "description": "development: may be used to change the gateway. validation: tells whether a change holds for something else. held_out: only its totals are shown, and each use is recorded." },
+    "title": { "$ref": "#/$defs/text" },
+    "request": { "$ref": "#/$defs/text", "description": "In the words of the person." },
+    "open_questions": { "type": "array", "items": { "$ref": "#/$defs/text" }, "description": "What must be known before the case can be ready." },
+    "acceptance": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/criterion" } },
+    "queries": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/query" } },
+    "watch": { "$ref": "#/$defs/watch" },
+    "given": { "type": "array", "items": { "type": "string", "pattern": "^https://" }, "description": "Pages that somebody pointed to. The gateway did not find them." },
+    "scenarios": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/scenario" } }
+  },
+  "if": { "properties": { "status": { "const": "ready" } } },
+  "then": { "required": ["split", "acceptance", "queries", "scenarios"] },
+  "else": { "properties": { "acceptance": false, "queries": false, "watch": false, "given": false, "scenarios": false, "split": false } },
+  "$defs": {
+    "text": { "type": "string", "minLength": 1 },
+    "money": { "type": "string", "pattern": "^[0-9]+(\\.[0-9]{1,2})?$", "description": "Reais, as text: a number would lose cents." },
+    "page": { "type": "string", "pattern": "^[a-z0-9-]+(\\.[a-z0-9-]+)*\\.example/[^\\s]+$", "description": "Host and path in an invented store." },
+    "date": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$" },
+    "cep": { "type": "string", "pattern": "^[0-9]{5}-?[0-9]{3}$" },
+    "criterion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "text"],
+      "properties": {
+        "id": { "type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$" },
+        "text": { "$ref": "#/$defs/text" },
+        "scenarios": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/text" }, "description": "The scenarios that must pass." },
+        "needs": { "enum": ["live", "human"], "description": "What invented stores cannot show." }
+      },
+      "oneOf": [{ "required": ["scenarios"] }, { "required": ["needs"] }]
+    },
+    "query": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "query"],
+      "properties": {
+        "name": { "$ref": "#/$defs/text" },
+        "query": { "$ref": "#/$defs/text" },
+        "cep": { "$ref": "#/$defs/cep" },
+        "max_price": { "$ref": "#/$defs/money" },
+        "mpn": { "$ref": "#/$defs/text" },
+        "gtin": { "$ref": "#/$defs/text" },
+        "new_only": { "type": "boolean" },
+        "price_basis": { "enum": ["item", "delivered"] },
+        "alternatives": { "type": "integer", "minimum": 1, "maximum": 20 }
+      }
+    },
+    "watch": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["query"],
+      "properties": {
+        "query": { "$ref": "#/$defs/text" },
+        "target_price": { "$ref": "#/$defs/money" },
+        "price_basis": { "enum": ["item", "delivered"] },
+        "cep": { "$ref": "#/$defs/cep" },
+        "mpn": { "$ref": "#/$defs/text" },
+        "new_only": { "type": "boolean" }
+      }
+    },
+    "scenario": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "steps"],
+      "properties": {
+        "name": { "$ref": "#/$defs/text" },
+        "regression_of": { "$ref": "#/$defs/text", "description": "The real mistake that this scenario repeats: what was seen, where and when." },
+        "steps": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/step" } }
+      }
+    },
+    "step": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["offers"],
+      "properties": {
+        "offers": { "type": "array", "items": { "$ref": "#/$defs/offer" } },
+        "down": { "type": "array", "items": { "$ref": "#/$defs/text" }, "description": "Stores that do not answer on this day." },
+        "pick": { "$ref": "#/$defs/page" },
+        "alerts": { "type": "array", "items": { "$ref": "#/$defs/text" } }
+      }
+    },
+    "offer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["page", "title", "price"],
+      "properties": {
+        "page": { "$ref": "#/$defs/page" },
+        "title": { "$ref": "#/$defs/text" },
+        "mpn": { "$ref": "#/$defs/text" },
+        "gtin": { "$ref": "#/$defs/text" },
+        "price": { "$ref": "#/$defs/money" },
+        "other_price": { "$ref": "#/$defs/money" },
+        "valid_until": { "$ref": "#/$defs/date" },
+        "shipping": { "$ref": "#/$defs/money" },
+        "shipping_region": { "type": "string", "pattern": "^[A-Z]{2}$" },
+        "sold_out": { "type": "boolean" },
+        "used": { "type": "boolean" },
+        "text": { "$ref": "#/$defs/text" },
+        "instalments_total": { "$ref": "#/$defs/money" },
+        "match": { "type": "boolean" },
+        "unconfirmed": { "type": "boolean" },
+        "duplicate": { "type": "boolean" }
+      }
+    }
+  }
+}

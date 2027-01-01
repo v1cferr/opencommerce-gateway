@@ -1,0 +1,11 @@
+# yaml-language-server: $schema=../schema/v1/case.schema.json
+schema_version: commercebench/v1
+id: OCB-BR-GROCERY-005
+version: 1
+status: backlog
+domain: grocery
+category: unit-price
+title: Compare the price per kilo or litre
+request: Quero comparar o preço por quilo ou por litro, não por embalagem.
+open_questions:
+  - "How much more than needed is it fine to buy for a better unit price?"

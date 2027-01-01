@@ -66,9 +66,11 @@ func (o Offer) truth() Truth {
 
 // Answer is what the gateway said to one query.
 type Answer struct {
-	Scenario string                  `json:"scenario,omitempty"`
-	Step     int                     `json:"step,omitempty"`
-	Query    string                  `json:"query"`
+	Scenario string `json:"scenario,omitempty"`
+	Step     int    `json:"step,omitempty"`
+	Query    string `json:"query"`
+	// MaxPrice is the budget that the query had, if any.
+	MaxPrice string                  `json:"max_price,omitempty"`
 	Output   service.RecommendOutput `json:"output"`
 	Error    string                  `json:"error,omitempty"`
 	Millis   float64                 `json:"millis"`
@@ -108,6 +110,7 @@ func Deterministic(ctx context.Context, c Case, logger *slog.Logger) (Result, er
 			return res, fmt.Errorf("bench: %s: %w", s.Name, err)
 		}
 	}
+	res.Criteria = c.criteria(res.Verdicts)
 	res.finish()
 	return res, nil
 }
@@ -199,7 +202,7 @@ func ask(ctx context.Context, svc *service.Service, q Query) Answer {
 	for i := range out.ToCheck {
 		withoutCEP(&out.ToCheck[i].Offer)
 	}
-	a := Answer{Query: q.Name, Output: out, Millis: float64(time.Since(start).Microseconds()) / 1000}
+	a := Answer{Query: q.Name, MaxPrice: q.MaxPrice, Output: out, Millis: float64(time.Since(start).Microseconds()) / 1000}
 	if err != nil {
 		a.Error = err.Error()
 	}

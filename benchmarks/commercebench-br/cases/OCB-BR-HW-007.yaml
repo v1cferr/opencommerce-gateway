@@ -1,0 +1,125 @@
+# yaml-language-server: $schema=../schema/v1/case.schema.json
+schema_version: commercebench/v1
+id: OCB-BR-HW-007
+version: 1
+status: ready
+domain: goods
+category: components
+# Written before the gateway was run on it. Do not change the gateway to make
+# a scenario here pass: write a development scenario with the same mistake.
+split: validation
+title: Kingston NV3 NVMe SSD, 2 TB, new, for up to R$ 900
+request: Quero um SSD NVMe de 2 TB, o Kingston NV3, novo, por até R$ 900 com frete.
+
+acceptance:
+  - id: within-budget
+    text: The item plus its delivery costs at most R$ 900.
+    scenarios: [exactly the budget, one cent over the budget]
+  - id: right-capacity
+    text: Other capacities, generations and forms of disk are never recommended.
+    scenarios: [other capacities and models are cheaper]
+  - id: accessory
+    text: A heat sink or a case for the disk is not the disk.
+    scenarios: [accessories that name the disk]
+  - id: capacity-is-the-same
+    text: 2000GB and 2TB are the same capacity.
+    scenarios: [the capacity in gigabytes]
+  - id: new
+    text: A used disk is not recommended.
+    scenarios: [a used disk]
+  - id: real-offers
+    text: Offers of real stores are found, with evidence for each field.
+    needs: live
+
+queries:
+  - name: words, delivered
+    query: SSD Kingston NV3 2TB NVMe
+    new_only: true
+    price_basis: delivered
+    cep: 13560-000
+    max_price: "900.00"
+    alternatives: 20
+  - name: part number, delivered
+    query: SSD Kingston NV3 2TB
+    mpn: SNV3S/2000G
+    new_only: true
+    price_basis: delivered
+    cep: 13560-000
+    max_price: "900.00"
+    alternatives: 20
+
+watch:
+  query: SSD Kingston NV3 2TB NVMe
+  new_only: true
+  target_price: "900.00"
+  price_basis: delivered
+  cep: 13560-000
+
+scenarios:
+  - name: exactly the budget
+    steps:
+      - offers:
+          - <<: &disk
+              page: loja-leste.example/ssd-kingston-nv3-2tb-m2-nvme-snv3s-2000g
+              title: SSD Kingston NV3, 2TB, M.2 2280, PCIe 4.0 NVMe - SNV3S/2000G
+              mpn: SNV3S/2000G
+              match: true
+            price: "880.00"
+            shipping: "20.00"
+        pick: loja-leste.example/ssd-kingston-nv3-2tb-m2-nvme-snv3s-2000g
+        alerts: [below_target]
+
+  - name: one cent over the budget
+    steps:
+      - offers:
+          - {<<: *disk, price: "880.01", shipping: "20.00"}
+
+  - name: other capacities and models are cheaper
+    steps:
+      - offers:
+          - {<<: *disk, price: "850.00", shipping: "0"}
+          - page: loja-leste.example/ssd-kingston-nv3-1tb-m2-nvme-snv3s-1000g
+            title: SSD Kingston NV3, 1TB, M.2 2280, PCIe 4.0 NVMe - SNV3S/1000G
+            mpn: SNV3S/1000G
+            price: "450.00"
+            shipping: "0"
+          - page: loja-leste.example/ssd-kingston-nv2-2tb-m2-nvme-snv2s-2000g
+            title: SSD Kingston NV2, 2TB, M.2 2280, PCIe 4.0 NVMe - SNV2S/2000G
+            mpn: SNV2S/2000G
+            price: "700.00"
+            shipping: "0"
+          - page: loja-oeste.example/p/ssd-kingston-a400-2tb-sata
+            title: SSD Kingston A400 2TB SATA 2.5
+            price: "600.00"
+            shipping: "0"
+        pick: loja-leste.example/ssd-kingston-nv3-2tb-m2-nvme-snv3s-2000g
+        alerts: [below_target]
+
+  - name: accessories that name the disk
+    steps:
+      - offers:
+          - page: loja-oeste.example/p/dissipador-ssd-kingston-nv3-2tb-nvme
+            title: Dissipador de calor para SSD Kingston NV3 2TB NVMe
+            price: "49.90"
+            shipping: "0"
+          - page: loja-oeste.example/p/case-usb-c-ssd-kingston-nv3-2tb-nvme
+            title: Case USB-C compatível com SSD Kingston NV3 2TB NVMe
+            price: "89.90"
+            shipping: "0"
+
+  - name: the capacity in gigabytes
+    steps:
+      - offers:
+          - page: loja-oeste.example/p/ssd-kingston-nv3-2000gb-nvme-snv3s-2000g
+            title: SSD Kingston NV3 2000GB NVMe M.2 SNV3S/2000G
+            mpn: SNV3S/2000G
+            price: "820.00"
+            shipping: "0"
+            match: true
+        pick: loja-oeste.example/p/ssd-kingston-nv3-2000gb-nvme-snv3s-2000g
+        alerts: [below_target]
+
+  - name: a used disk
+    steps:
+      - offers:
+          - {<<: *disk, price: "500.00", shipping: "0", used: true}

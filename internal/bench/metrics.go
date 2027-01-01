@@ -2,9 +2,11 @@ package bench
 
 import (
 	"math"
+	"net/url"
 	"runtime"
 	"runtime/debug"
 	"slices"
+	"strings"
 	"syscall"
 	"time"
 
@@ -16,15 +18,24 @@ import (
 
 // Result is one run of one case.
 type Result struct {
-	Case      string    `json:"case"`
+	Case string `json:"case"`
+	// Strategy is one of Strategies, and System what answered when it is not
+	// this program.
+	Strategy  string    `json:"strategy"`
+	System    string    `json:"system,omitempty"`
 	Mode      string    `json:"mode"`
 	Extractor string    `json:"extractor"`
 	Revision  string    `json:"revision"`
 	StartedAt time.Time `json:"started_at"`
 	Requests  int       `json:"requests"`
-	Verdicts  []Verdict `json:"verdicts,omitempty"`
-	Answers   []Answer  `json:"answers"`
-	Given     []Given   `json:"given,omitempty"`
+	// CaseVersion is the version of the right answers.
+	CaseVersion int              `json:"case_version"`
+	Split       string           `json:"split"`
+	Verdicts    []Verdict        `json:"verdicts,omitempty"`
+	Criteria    []CriterionState `json:"criteria,omitempty"`
+	Answers     []Answer         `json:"answers"`
+	Given       []Given          `json:"given,omitempty"`
+	Effort      Effort           `json:"effort"`
 	// Metrics cover the whole run, ByQuery each way of asking.
 	Metrics Metrics            `json:"metrics"`
 	ByQuery map[string]Metrics `json:"by_query"`
@@ -57,6 +68,19 @@ func (m *Mean) add(v float64) { m.Value += (v - m.Value) / float64(m.N+1); m.N++
 // a human opinion: see Review.
 type Metrics struct {
 	Scenarios Share `json:"scenarios"`
+
+	// Success: queries that recommended the right item with its price, stock
+	// and, when asked for, delivery right; or rightly recommended nothing.
+	// Those whose first offer nobody judged are not counted.
+	Success Share `json:"success"`
+	// FalsePositives recommended what they should not. FalseNegatives
+	// recommended nothing when there was something.
+	FalsePositives int `json:"false_positives"`
+	FalseNegatives int `json:"false_negatives"`
+	// ExactMatch: first offers that are of the product asked for.
+	ExactMatch Share `json:"exact_match"`
+	// SuppliersFound: stores that had something to recommend, and were named.
+	SuppliersFound Share `json:"suppliers_found"`
 
 	// Over queries that have something to recommend.
 	PrecisionAt1 Mean `json:"precision_at_1"`
@@ -95,7 +119,7 @@ type Metrics struct {
 }
 
 func newResult(c Case, mode string) Result {
-	r := Result{Case: c.ID, Mode: mode, Extractor: jsonld.Version, Revision: "unknown", StartedAt: time.Now().UTC(), Answers: []Answer{}}
+	r := Result{Case: c.ID, CaseVersion: c.Version, Split: c.Split, Strategy: "A", Mode: mode, Extractor: jsonld.Version, Revision: "unknown", StartedAt: time.Now().UTC(), Answers: []Answer{}}
 	if b, ok := debug.ReadBuildInfo(); ok {
 		dirty := ""
 		for _, s := range b.Settings {
@@ -184,7 +208,21 @@ func (m *Metrics) judge(a Answer) {
 	truth := map[string]Truth{}
 	delivered := a.Output.PriceBasis == service.BasisDelivered
 	good := 0
-	recommendable := func(t Truth) bool { return t.Match && !t.Hidden && (!delivered || t.Shipping != nil) }
+	budget := minor(a.MaxPrice)
+	gone := func(t Truth) bool { return t.Hidden || t.InStock != nil && !*t.InStock }
+	recommendable := func(t Truth) bool {
+		if !t.Match || gone(t) || delivered && t.Shipping == nil {
+			return false
+		}
+		if budget == nil || t.Price == nil {
+			return true
+		}
+		cost := *t.Price
+		if delivered {
+			cost += *t.Shipping
+		}
+		return cost <= *budget
+	}
 	for _, t := range a.Truth {
 		truth[t.URL] = t
 		if recommendable(t) {
@@ -207,7 +245,7 @@ func (m *Metrics) judge(a Answer) {
 		}
 	}
 	for _, t := range a.Truth {
-		if t.Hidden && t.Match {
+		if t.Match && gone(t) {
 			continue // rightly left out for another reason
 		}
 		if t.Match {
@@ -217,8 +255,23 @@ func (m *Metrics) judge(a Answer) {
 			m.EntityPrecision.add(t.Match)
 		}
 	}
+	suppliers := map[string]bool{} // and whether one of its offers was named
+	for _, t := range a.Truth {
+		if recommendable(t) {
+			h := host(t.URL)
+			suppliers[h] = suppliers[h] || named[t.URL]
+		}
+	}
+	for _, found := range suppliers {
+		m.SuppliersFound.add(found)
+	}
+	m.task(a, truth, good, recommendable)
 	if good == 0 {
-		m.Abstained.add(len(hits) == 0)
+		if a.Output.Pick == nil {
+			m.Abstained.add(true)
+		} else if _, judged := truth[a.Output.Pick.Offer.URL]; judged {
+			m.Abstained.add(false)
+		}
 		return
 	}
 	top := hits[:min(len(hits), 5)]
@@ -240,6 +293,51 @@ func (m *Metrics) judge(a Answer) {
 	m.PrecisionAt5.add(float64(right) / float64(max(len(top), 1)))
 	m.RecallAt5.add(float64(right) / float64(min(good, 5)))
 	m.NDCGAt5.add(dcg / ideal)
+}
+
+// task judges the query as a whole.
+func (m *Metrics) task(a Answer, truth map[string]Truth, good int, recommendable func(Truth) bool) {
+	p := a.Output.Pick
+	if p == nil {
+		m.Success.add(good == 0)
+		if good > 0 {
+			m.FalseNegatives++
+		}
+		return
+	}
+	t, ok := truth[p.Offer.URL]
+	if !ok {
+		return
+	}
+	m.ExactMatch.add(t.Match)
+	if !recommendable(t) {
+		m.FalsePositives++
+		m.Success.add(false)
+		return
+	}
+	var one Metrics
+	one.attributes(*p, t, a.Output.PriceBasis == service.BasisDelivered)
+	right := func(s Share) bool { return s.Right == s.Of }
+	// What it left out, the person still has to find.
+	told := t.InStock == nil || p.Offer.Stock.Value != nil
+	m.Success.add(told && right(one.Price) && right(one.Stock) && right(one.Shipping) && right(one.Total))
+}
+
+func host(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	return strings.TrimPrefix(u.Host, "www.")
+}
+
+// Shareable is r as it may be kept and shown: of a held-out case, only the
+// totals. Its details would be used, even without meaning to, to fit to it.
+func (r Result) Shareable() Result {
+	if r.Split == HeldOut {
+		r.Answers, r.Verdicts, r.Criteria, r.Given, r.ByQuery = []Answer{}, nil, nil, nil, nil
+	}
+	return r
 }
 
 func (m *Metrics) attributes(c service.Choice, t Truth, delivered bool) {

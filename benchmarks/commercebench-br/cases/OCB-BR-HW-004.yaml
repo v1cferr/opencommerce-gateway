@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=../schema/v1/case.schema.json
+schema_version: commercebench/v1
+id: OCB-BR-HW-004
+version: 1
+status: backlog
+domain: goods
+category: power
+title: UPS for up to R$ 2.000
+request: Preciso de um nobreak de até R$ 2.000, com frete.
+open_questions:
+  - "What will it feed, for how long, and at which voltage?"
+  - "Must it be sine wave?"
+  - "Delivery is heavy: is picking up in a shop accepted?"
