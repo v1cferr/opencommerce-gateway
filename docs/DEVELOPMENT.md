@@ -97,6 +97,43 @@ run the watches that the tests create.
 CI runs these checks and a few more on every pull request; see
 [Continuous integration](CI.md).
 
+## How late checks run
+
+A measurement, not a promise. One test runs the scheduler by the clock on the
+wall, against PostgreSQL and simulated stores. It is skipped unless
+`OCG_MEASURE_LAG` says for how long, and it fails for no lag, however long:
+
+```sh
+docker run -d --rm --name ocg-lag -e POSTGRES_USER=ocg_ci -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=ocg_test \
+  -p 127.0.0.1:55433:5432 --tmpfs /var/lib/postgresql/data postgres:17.12-alpine
+until docker exec ocg-lag pg_isready -q -h 127.0.0.1 -U ocg_ci -d ocg_test; do sleep 1; done
+OCG_MEASURE_LAG=60s OCG_TEST_DATABASE_URL="postgres://ocg_ci@127.0.0.1:55433/ocg_test?sslmode=disable" \
+  go test -count=1 -tags integration -run TestMeasureLag -v ./internal/postgres
+docker stop ocg-lag
+```
+
+Two runs of 60 s on 2027-01-01 differed by less than 0.1 s, in all but the
+middle of the second row. This is the first:
+
+| Checks                         | Number | Lag p50 | Lag p95 | Longest lag |
+| ------------------------------ | ------ | ------- | ------- | ----------- |
+| The first of each, all at once | 100    | 2.55 s  | 4.86 s  | 5.12 s      |
+| The others, as they became due | 277    | 0.59 s  | 0.95 s  | 1.53 s      |
+
+- **Conditions:** 100 watches (the default cap), a tick of 1 s, 20 checks a
+  tick, intervals of 10 to 80 s, and stores that answer in 50 ms, where one
+  check in three finds another price. Go 1.27.5, PostgreSQL 17.12 in memory in
+  a container, and an Intel i5-11400 that was also busy with other work (a load
+  of 6 to 7 on 12 threads).
+- **Limits:** the gateway ticks once a minute, not once a second, so its lag is
+  longer. By arithmetic, and not measured: 100 watches that are due together
+  need 5 ticks, so the last ones start 4 to 5 minutes late. Checks run one
+  after the other, so slow stores add to it, and so do the 30 s between two
+  pages of one host and the limits of providers, which are not in this
+  measurement. Nor are a database on a disk, or on another machine.
+- **In a running gateway,** `max_lag` in the log line `monitor tick` has the
+  longest of each tick.
+
 ## Benchmark
 
 ```sh

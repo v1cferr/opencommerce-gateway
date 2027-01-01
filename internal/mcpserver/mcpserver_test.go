@@ -68,16 +68,16 @@ var forbidden = []string{"buy", "checkout", "pay", "order", "purchase", "cart", 
 
 // always are the tools that need no configuration, and effects every tool that
 // the gateway can offer. A new one is added here on purpose, with what it may
-// do. openWorld is also for stored offers: their text is of third parties.
+// do. openWorld is for those that reach others: the rest read what was kept.
 var (
 	always  = []string{"compare_offers", "plan_basket", "recommend_products", "search_products"}
 	effects = map[string]struct{ readOnly, destructive, openWorld bool }{
 		"compare_offers":     {true, false, true},
-		"get_offer":          {true, false, true},
-		"list_alerts":        {true, false, true},
-		"list_watches":       {true, false, true},
+		"get_offer":          {true, false, false},
+		"list_alerts":        {true, false, false},
+		"list_watches":       {true, false, false},
 		"plan_basket":        {true, false, true},
-		"price_history":      {true, false, true},
+		"price_history":      {true, false, false},
 		"quote_shipping":     {true, false, true},
 		"recommend_products": {true, false, true},
 		"search_products":    {true, false, true},

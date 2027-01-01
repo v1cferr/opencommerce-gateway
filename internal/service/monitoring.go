@@ -265,7 +265,7 @@ func (s *Service) ListAlerts(ctx context.Context, in ListAlertsInput) (ListAlert
 // PriceHistoryInput names an offer.
 type PriceHistoryInput struct {
 	ID    string `json:"id" jsonschema:"offer id from an earlier result"`
-	Limit int    `json:"limit,omitempty" jsonschema:"1 to 200 observations (default 50)"`
+	Limit int    `json:"limit,omitempty" jsonschema:"1 to 200 observations, and as many deliveries (default 50)"`
 }
 
 // PricePoint is what was seen from Since to ObservedAt, re-assessed for
@@ -278,14 +278,33 @@ type PricePoint struct {
 	Stock      commerce.Field[commerce.StockState] `json:"stock"`
 }
 
+// DeliveryPoint is the delivery cost that the shop stated from Since to
+// ObservedAt. Status is unknown, without a cost, when it stopped stating one.
+type DeliveryPoint struct {
+	Since      time.Time       `json:"since"`
+	ObservedAt time.Time       `json:"observed_at"`
+	Status     commerce.Status `json:"status"`
+	Cost       *commerce.Money `json:"cost,omitempty"`
+}
+
+// DeliveryTo is the delivery to one place over time, newest first.
+type DeliveryTo struct {
+	// Destination is the first five digits of the CEP that was asked for.
+	Destination string          `json:"destination"`
+	Points      []DeliveryPoint `json:"points"`
+}
+
 // PriceHistoryOutput lists observations, newest first. Rows are written
 // only when prices, stock or URL change, so each point is a change.
 type PriceHistoryOutput struct {
 	OfferID string       `json:"offer_id"`
 	Points  []PricePoint `json:"points"`
+	// Deliveries has the places for which the shop stated a cost. For any
+	// other the cost is unknown.
+	Deliveries []DeliveryTo `json:"deliveries"`
 }
 
-// PriceHistory returns how an offer's price and stock changed.
+// PriceHistory returns how an offer's price, stock and delivery changed.
 func (s *Service) PriceHistory(ctx context.Context, in PriceHistoryInput) (PriceHistoryOutput, error) {
 	h, ok := s.Store.(HistoryStore)
 	if !ok || s.Store == nil {
@@ -306,13 +325,42 @@ func (s *Service) PriceHistory(ctx context.Context, in PriceHistoryInput) (Price
 	if err != nil {
 		return PriceHistoryOutput{}, err
 	}
-	out := PriceHistoryOutput{OfferID: id, Points: make([]PricePoint, 0, len(offers))}
+	out := PriceHistoryOutput{OfferID: id, Points: make([]PricePoint, 0, len(offers)), Deliveries: []DeliveryTo{}}
 	now, ttl := s.now(), s.ttl()
 	for _, past := range offers {
 		o := resolve.Freshen(past.Offer, now, ttl)
 		out.Points = append(out.Points, PricePoint{Since: past.Since, ObservedAt: o.ObservedAt, ListPrice: o.ListPrice, PixPrice: o.PixPrice, Stock: o.Stock})
 	}
+	if ds, ok := s.Store.(DeliveryStore); ok {
+		past, err := ds.DeliveryHistory(ctx, id, limit)
+		if err != nil {
+			return PriceHistoryOutput{}, err
+		}
+		out.Deliveries = byDestination(past, now, ttl.Shipping)
+	}
 	return out, nil
+}
+
+// byDestination groups deliveries by place, in the order given. Costs of two
+// places are never in one list, where one would read as a change of the other.
+func byDestination(past []PastDelivery, now time.Time, ttl time.Duration) []DeliveryTo {
+	out := []DeliveryTo{}
+	for _, d := range past {
+		i := slices.IndexFunc(out, func(x DeliveryTo) bool { return x.Destination == d.Destination })
+		if i < 0 {
+			i, out = len(out), append(out, DeliveryTo{Destination: d.Destination})
+		}
+		p := DeliveryPoint{Since: d.Since, ObservedAt: d.ObservedAt, Status: commerce.StatusUnknown, Cost: d.Cost}
+		switch {
+		case d.Cost == nil:
+		case now.Sub(d.ObservedAt) > ttl:
+			p.Status = commerce.StatusStale
+		default:
+			p.Status = commerce.StatusVerified
+		}
+		out[i].Points = append(out[i].Points, p)
+	}
+	return out
 }
 
 // --- the scheduler's check ---

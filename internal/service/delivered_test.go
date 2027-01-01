@@ -585,3 +585,99 @@ func TestDeliveryThatComesAndGoesIsNotNews(t *testing.T) {
 		t.Errorf("alerts: %+v", got)
 	}
 }
+
+// The shop of the item in the first alert never answers again. Whatever the
+// other shop did in the meantime, its item within the target is told once.
+func TestASecondItemIsToldWhenTheFirstShopIsGone(t *testing.T) {
+	const gone = 1 // the first day without an answer
+	at := func(price int64) *commerce.Offer {
+		o := mouse("b.example", "Mouse Exemplo Viper M3", price)
+		return &o
+	}
+	total := func(price, delivery int64) *commerce.Offer {
+		o := ship(*at(price), "13560000", delivery, commerce.StatusVerified)
+		return &o
+	}
+	shapes := map[string]func(day int) *commerce.Offer{
+		"it was there all along": func(int) *commerce.Offer { return at(26000) },
+		"it came later": func(day int) *commerce.Offer {
+			if day < 10 {
+				return nil
+			}
+			return at(26000)
+		},
+		"it had a dearer total": func(day int) *commerce.Offer {
+			if day < 10 {
+				return total(31000, 1000)
+			}
+			return at(26000)
+		},
+		"it was dearer": func(day int) *commerce.Offer {
+			if day < 10 {
+				return at(31000)
+			}
+			return at(26000)
+		},
+		"its total comes and goes": func(day int) *commerce.Offer {
+			if day%2 == 0 {
+				return total(26000, 6000)
+			}
+			return at(26000)
+		},
+	}
+	// The shop fails, or nobody asks it any more.
+	for _, fails := range []bool{true, false} {
+		for name, second := range shapes {
+			theSecondIsTold(t, name, fails, gone, second)
+		}
+	}
+}
+
+func theSecondIsTold(t *testing.T, name string, fails bool, gone int, second func(day int) *commerce.Offer) {
+	t.Helper()
+	w := watchStores(t, WatchInput{Query: "exemplo viper m3", TargetPrice: "299.99", PriceBasis: BasisDelivered, CEP: testCEP})
+	for day := range 31 {
+		w.clock = now.Add(time.Duration(day*24) * time.Hour)
+		w.f.res = federation.Result{Partial: fails && day >= gone, Sources: []federation.SourceReport{{ProviderID: "p", Outcome: federation.OutcomeOK}}}
+		offers := []*commerce.Offer{second(day)}
+		if day < gone {
+			a := mouse("a.example", "Mouse Exemplo Viper M3", 25000)
+			offers = append(offers, &a)
+		}
+		for _, o := range offers {
+			if o != nil {
+				o.ObservedAt, o.Evidence[0].RetrievedAt = w.clock, w.clock
+				w.f.res.Offers = append(w.f.res.Offers, *o)
+			}
+		}
+		if _, err := w.sched.Tick(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		if n := len(w.st.Alerts()); day < gone+1 && n != 1 {
+			t.Fatalf("%s: %d alerts on day %d: the shop may still come back", name, n, day)
+		}
+	}
+	var got []string
+	for _, a := range w.st.Alerts() {
+		got = append(got, string(a.Kind)+" "+a.OfferID)
+	}
+	a, b := mouse("a.example", "", 1).ID, mouse("b.example", "", 1).ID
+	if want := []string{"item_below_target " + a, "item_below_target " + b}; !slices.Equal(got, want) {
+		t.Errorf("%s, fails %v: alerts = %v, want %v", name, fails, got, want)
+	}
+}
+
+// A shop that is down for less than that is not gone: the item that it had is
+// still the one that was told.
+func TestAShortOutageDoesNotTellASecondItem(t *testing.T) {
+	w := watchStores(t, WatchInput{Query: "exemplo viper m3", TargetPrice: "299.99", PriceBasis: BasisDelivered, CEP: testCEP})
+	for day := range 30 {
+		a := int64(25000)
+		if day%2 == 1 {
+			a = 0
+		}
+		if n := w.day(day, a, 26000); n != 1 {
+			t.Fatalf("day %d: %d alerts: %+v", day, n, w.st.Alerts())
+		}
+	}
+}

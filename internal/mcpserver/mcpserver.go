@@ -35,6 +35,12 @@ func New(svc *service.Service, version string) *mcp.Server {
 		no, yes := false, true
 		return &mcp.ToolAnnotations{Title: title, ReadOnlyHint: true, IdempotentHint: true, DestructiveHint: &no, OpenWorldHint: &yes}
 	}
+	// These read what the gateway kept, and contact nobody.
+	kept := func(title string) *mcp.ToolAnnotations {
+		a, no := ro(title), false
+		a.OpenWorldHint = &no
+		return a
+	}
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "search_products",
 		Description: "Search Brazilian offers across configured providers. Returns offers with field-level evidence, one outcome per provider, and, when max_price, in_stock or gtin are given, a verdict per offer (match or unverified; ruled-out offers are only counted).",
@@ -66,14 +72,14 @@ func New(svc *service.Service, version string) *mcp.Server {
 		mcp.AddTool(s, &mcp.Tool{
 			Name:        "get_offer",
 			Description: "Return the latest stored observation of an offer seen in an earlier result, by id. It does not contact the source: fields past their freshness window come back stale; use verify_offer to re-read the page.",
-			Annotations: ro("Get offer"),
+			Annotations: kept("Get offer"),
 		}, adapt(svc.GetOffer))
 	}
 	if _, ok := svc.Store.(service.HistoryStore); ok {
 		mcp.AddTool(s, &mcp.Tool{
 			Name:        "price_history",
-			Description: "How an offer's price and stock changed over time, newest first. Each point is one set of values, seen from 'since' to 'observed_at'; old points come back stale.",
-			Annotations: ro("Price history"),
+			Description: "How an offer's price and stock changed over time, newest first. Each point is one set of values, seen from 'since' to 'observed_at'; old points come back stale. 'deliveries' has the delivery costs that the shop stated, for each region asked for; for any other the cost is unknown.",
+			Annotations: kept("Price history"),
 		}, adapt(svc.PriceHistory))
 	}
 	if svc.Monitor != nil {
@@ -88,7 +94,7 @@ func New(svc *service.Service, version string) *mcp.Server {
 		mcp.AddTool(s, &mcp.Tool{
 			Name:        "list_watches",
 			Description: "List active watches with their last confirmed price, schedule, failures and whether they are stale (nothing confirmed lately, even if checks succeed).",
-			Annotations: ro("List watches"),
+			Annotations: kept("List watches"),
 		}, adapt(svc.ListWatches))
 		mcp.AddTool(s, &mcp.Tool{
 			Name:        "unwatch",
@@ -98,7 +104,7 @@ func New(svc *service.Service, version string) *mcp.Server {
 		mcp.AddTool(s, &mcp.Tool{
 			Name:        "list_alerts",
 			Description: "List alerts raised by watches (price_drop, below_target, item_below_target, back_in_stock), oldest first. Pass the returned next as after to get only new ones.",
-			Annotations: ro("List alerts"),
+			Annotations: kept("List alerts"),
 		}, adapt(svc.ListAlerts))
 	}
 	if svc.Quoter != nil {
