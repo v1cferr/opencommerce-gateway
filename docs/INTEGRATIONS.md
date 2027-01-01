@@ -13,6 +13,7 @@ The gateway offers the same read-only operations over three transports:
 | Best options for a product | `recommend_products`      | `GET /v1/recommend`                          | Always (empty without providers)                       |
 | Search                     | `search_products`         | `GET /v1/search`                             | Always (empty without providers)                       |
 | Compare one GTIN           | `compare_offers`          | `GET /v1/compare`                            | Always                                                 |
+| Plan a shopping list       | `plan_basket`             | `POST /v1/baskets/plan`                      | Always (empty without providers)                       |
 | Re-read a page             | `verify_offer`            | `POST /v1/offers/verify`                     | `OCG_EGRESS_ALLOWED_DOMAINS` is set                    |
 | Offer by id                | `get_offer`               | `GET /v1/offers?id=`                         | The gateway runs with its database (not `gateway mcp`) |
 | Price history              | `price_history`           | `GET /v1/offers/history?id=`                 | The gateway runs with its database                     |
@@ -48,6 +49,11 @@ the source; fields past their freshness window come back `stale`.
   that the total is not confirmed. Never add an estimate up as a price.
 - Give `mpn` when the person wants one exact model. A title often leaves out
   what matters, such as "wired".
+- With `plan_basket`, show `best`, or else `markets` with the `problems` that
+  leave them without a total. `items` is not what the person pays. Ask about
+  everything under `to_approve`, and set `approved` only for what the person
+  accepted. Say what is `missing`, and what is `incomplete`: nobody may have
+  looked for it yet.
 - `target_price` is inclusive. For "less than R$ 300" give `299.99`.
 - `below_target` in a delivered watch means that the total is confirmed.
   `item_below_target` means that only the item is within the target.
@@ -115,10 +121,43 @@ official Go SDK:
 go run ./examples/mcp-client -gateway bin/gateway -q "thinkpad t480" -max-price 2500.00
 ```
 
+### A shopping list
+
+The same client plans the list in
+[`basket.json`](../examples/mcp-client/basket.json), for a passion fruit mousse:
+
+```sh
+go run ./examples/mcp-client -gateway bin/gateway -basket examples/mcp-client/basket.json
+```
+
+With a market that has everything, but cream only in a carton, it prints:
+
+```text
+WITHOUT A TOTAL
+  mercado.example
+    1 x Leite Condensado Aurora 395g at R$ 7,90 each
+    1 x Suco Concentrado de Maracujá Vale 500ml at R$ 12,90 each
+    the items alone: R$ 20,80
+  no total: the delivery fee is not known
+  no total: the service fee is not known
+  missing: creme de leite
+
+ask   creme de leite: would this do? it comes in a carton and not in a can, without whey to drain
+```
+
+If the person agrees, the agent calls again with `"approved": true` in that
+substitute. No market tells the gateway its fees yet, so real answers have no
+total. A list has up to 14 things and 25 seconds. What was not searched for by
+then is under `incomplete`, and the same list asked again within ten minutes
+gets further. The reasons are in
+[ADR 0025](adr/0025-plan-basket-for-agents.md).
+
 ## REST
 
 ```sh
 curl -s 'http://127.0.0.1:8080/v1/recommend?q=thinkpad+t480&max_price=2500.00&alternatives=5'
+curl -s -X POST http://127.0.0.1:8080/v1/baskets/plan -H 'Content-Type: application/json' \
+  -d @examples/mcp-client/basket.json
 curl -s -X POST http://127.0.0.1:8080/v1/watches -H 'Content-Type: application/json' \
   -d '{"query":"thinkpad t480","target_price":"1800.00"}'
 curl -s 'http://127.0.0.1:8080/v1/alerts?after=0'
@@ -141,7 +180,8 @@ Errors are `{"error": "..."}` with fixed messages:
   proxy passes the original `Host` on;
 - 404: not found;
 - 415: the body is not declared as `application/json`;
-- 422: refused by the allowlist, robots.txt or the carrier;
+- 422: refused by the allowlist, robots.txt or the carrier, or a list that
+  takes too long to plan;
 - 429: provider rate limit;
 - 501: capability not configured;
 - 502: provider unavailable.
