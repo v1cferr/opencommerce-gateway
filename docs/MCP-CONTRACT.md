@@ -196,8 +196,7 @@ The least that a gateway needs to be used through a proxy, in `.env` for Compose
 OCG_VERSION=<the commit that you run>
 OCG_API_TOKEN_FILE=./secrets/api_token
 # Read the terms of each store first.
-OCG_EGRESS_ALLOWED_DOMAINS=<stores>
-OCG_DISCOVERY_STORES=<hosts of these stores>
+OCG_STORES=<names from `gateway stores`>
 ```
 
 The rest is set by `compose.yaml`: PostgreSQL, the port on loopback only, a
