@@ -157,7 +157,7 @@ func TestBasketInputIsChecked(t *testing.T) {
 			in.Needs[1].Recipe = &Recipe{Count: 4, UpTo: 3, Measure: "colher de sopa", Each: "16 ml", Source: "a table"}
 		},
 		"too many spoons": func(in *BasketInput) {
-			in.Needs[1].Amount, in.Needs[1].Recipe = "", &Recipe{Count: 1 << 62, Measure: "colher de sopa", Each: "16 ml", Source: "a table"}
+			in.Needs[1].Amount, in.Needs[1].Recipe = "", &Recipe{Count: 1<<60 + 1, Measure: "colher de sopa", Each: "16 ml", Source: "a table"}
 		},
 		"both kinds of recipe": func(in *BasketInput) {
 			in.Needs[1].Recipe = &Recipe{Amount: "10 ml", Count: 1, Measure: "colher de sopa", Each: "16 ml", Source: "a table"}
@@ -174,6 +174,18 @@ func TestBasketInputIsChecked(t *testing.T) {
 		if _, err := s.PlanBasket(context.Background(), in); !errors.Is(err, ErrInvalidInput) {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// Another product is not proposed when it gets the person no further.
+func TestASubstituteForNothingIsNotProposed(t *testing.T) {
+	s, _ := svc(
+		jar("a.example", "Creme de Leite Aurora Lata 300g", 900, commerce.StatusVerified),
+		jar("b.example", "Creme de Leite Aurora Caixinha 200g", 300, commerce.StatusVerified))
+	s.Terms = deliveredFree("a.example", "b.example") // and nobody sells milk
+	out, err := s.PlanBasket(context.Background(), list())
+	if err != nil || out.Best == nil || len(out.Best.Missing) != 1 || out.IfApproved != nil {
+		t.Errorf("%+v, %+v, %v", out.Best, out.IfApproved, err)
 	}
 }
 

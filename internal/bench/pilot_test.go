@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
 	"github.com/v1cferr/opencommerce-gateway/internal/egress"
 	"github.com/v1cferr/opencommerce-gateway/internal/inference"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider/jsonld"
@@ -83,7 +84,7 @@ func pilotOf() (Pilot, Scenario) {
 		{Page: "um.example/p/mouse-exemplo-viper", Title: "Mouse Exemplo Viper Turbo\u202e", Price: "100.00", Shipping: &freight},
 		{Page: "dois.example/p/mouse-exemplo-viper", Title: "Mouse Exemplo Viper", Price: "150.00"},
 		{Page: "dois.example/p/mouse-exemplo-viper-preto", Title: "Suporte Mouse Exemplo Viper", Price: "20.00"},
-		{Page: "um.example/p/cafe-aurora-500g", Title: "Café Aurora 500g", Price: "20.00"},
+		{Page: "um.example/p/cafe-aurora-500g", Title: "Café Aurora 500g", Price: "20.00", Shipping: &freight},
 	}}}}
 	return p, s
 }
@@ -147,6 +148,12 @@ func TestPilotIsJudgedBlind(t *testing.T) {
 		t.Errorf("items were lost: %+v", again)
 	}
 
+	// The results are kept, and do not say where the person lives.
+	kept, _ := json.Marshal(a)
+	if strings.Contains(string(kept), "13560000") || strings.Contains(string(kept), "13560-000") || strings.Count(string(kept), "13560-***") < 3 {
+		t.Errorf("the result has the whole CEP, or none: %s", kept)
+	}
+
 	answers := reviewui.Answers{Items: map[string]reviewui.ItemAnswer{}}
 	before := p.Judge(a, answers)
 	if m := before.Result.Metrics; m.Success.Of != 0 || before.Judged.Right != 0 || before.Judged.Of != 1 {
@@ -161,6 +168,7 @@ func TestPilotIsJudgedBlind(t *testing.T) {
 			answers.Items[it.ID] = reviewui.ItemAnswer{Matches: v}
 		}
 	}
+	d.Answers[0].Output.PriceBasis = service.BasisDelivered // nobody judges that cost
 	sa, sd := p.Judge(a, answers), p.Judge(d, answers)
 	if m := sa.Result.Metrics; m.FalsePositives != 1 || m.PrecisionAt1.Value != 0 || m.PrecisionAt5.Value != 0.5 || m.RecallAt5.Value != 1 {
 		t.Errorf("A: %+v", m)
@@ -182,6 +190,14 @@ func TestPilotIsJudgedBlind(t *testing.T) {
 	}
 	if strings.Contains(out.String(), ".example") || strings.Contains(out.String(), "Viper") {
 		t.Errorf("the report names offers:\n%s", out.String())
+	}
+}
+
+func TestTextOfAStoreDoesNotTurnThePageAround(t *testing.T) {
+	title := "Mouse \u202eoditrevni\u202c\x1b[31m"
+	it := reviewItem("PD-01", proposal{offer: commerce.Offer{URL: "https://um.example/p/1", Title: &commerce.Field[string]{Value: &title}, Merchant: commerce.Merchant{Name: "Loja\u200b"}}})
+	if it.Title != "Mouse oditrevni[31m" || it.Seller != "Loja" {
+		t.Errorf("%q, %q", it.Title, it.Seller)
 	}
 }
 
