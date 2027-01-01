@@ -69,15 +69,34 @@ repository (`secrets/`, see docs/DEVELOPMENT.md):
 
 | Provider         | Package                         | Capability     | Wired                                                                               | Tested against                             |
 | ---------------- | ------------------------------- | -------------- | ----------------------------------------------------------------------------------- | ------------------------------------------ |
-| Lomadee          | `internal/provider/lomadee`     | search         | `GET /v1/search` when `OCG_LOMADEE_API_KEY_FILE` is set                             | Synthetic fixture in the documented format |
+| Lomadee          | `internal/provider/lomadee`     | search         | `GET /v1/search` when `OCG_LOMADEE_API_KEY_FILE` is set                             | Invented answer; the live API, see below   |
 | JSON-LD verifier | `internal/provider/jsonld`      | offer_lookup   | `verify_offer` and watches, when `OCG_EGRESS_ALLOWED_DOMAINS` is set                | Synthetic page; robots.txt cases; 20s fuzz |
 | Store sitemaps   | `internal/provider/sitemap`     | search         | `OCG_DISCOVERY_STORES`                                                              | Invented stores; live in the ones below    |
 | Melhor Envio     | `internal/provider/melhorenvio` | shipping_quote | `quote_shipping` when `OCG_MELHORENVIO_TOKEN_FILE` is set; needs an explicit parcel | Synthetic fixture in the documented format |
 
-Not yet checked against the live APIs: Lomadee's real response for the
-`search` parameter, and whether Melhor Envio returns an `error` field for
-unavailable services (handled defensively; not in its schema). Both need
-the maintainer's accounts.
+Not yet checked against the live API: whether Melhor Envio returns an
+`error` field for unavailable services (handled defensively; not in its
+schema). It needs the maintainer's account.
+
+### Lomadee, live
+
+Four searches on 2027-01-01 with an affiliate key, 60 products in all. Too few
+for rates, and enough to show that the service is not as documented:
+
+- **Prices are in reais with decimals** (`1499.9`), and the documentation says
+  integers in cents. Read as documented, a price would be wrong by 100 times.
+  A price counts only when it or the list price has a fraction, which shows the
+  unit. Of 72, six had none: five were not real prices (0 and 1), and one was a
+  book for 27.
+- **An `id` is a string for some stores and a number for others.**
+- **Everything was old:** the newest product was updated 23 days before, and
+  the oldest eleven months. All of it is reported as stale, so none of it is a price
+  to trust before the page of the store was read.
+- **The search is loose.** A mouse brought shoes, and milk brought books with
+  "integral" in the title. The exact code of the mouse brought nothing.
+- **A test store is in the results**, with products that do not exist.
+
+So it finds stores, and does not replace reading their pages.
 
 ## Stores that the gateway may read by itself
 

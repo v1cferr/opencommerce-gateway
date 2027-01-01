@@ -24,7 +24,7 @@ func serve(t *testing.T, h http.HandlerFunc) *Client {
 	return New("test-key", WithBaseURL(srv.URL), WithClock(func() time.Time { return now }))
 }
 
-func TestSearchMapsDocumentedResponse(t *testing.T) {
+func TestSearchMapsTheAnswer(t *testing.T) {
 	body, err := os.ReadFile("testdata/products.json")
 	if err != nil {
 		t.Fatal(err)
@@ -68,7 +68,7 @@ func TestSearchMapsDocumentedResponse(t *testing.T) {
 	}
 
 	white := offers[1]
-	if white.VariantID != "lomadee:opt-2" || *white.Stock.Value != commerce.StockOutOfStock || white.Merchant.Name != "loja.example" {
+	if white.VariantID != "lomadee:42" || *white.Stock.Value != commerce.StockOutOfStock || white.Merchant.Name != "loja.example" {
 		t.Errorf("white = %q %+v %+v", white.VariantID, white.Stock, white.Merchant)
 	}
 
@@ -157,6 +157,60 @@ func TestMissingAvailabilityIsUnknown(t *testing.T) {
 		got := offers[0].Stock
 		if tc.want == "" && got.Status != commerce.StatusUnknown || tc.want != "" && (got.Value == nil || *got.Value != tc.want) {
 			t.Errorf("product %q option %q: stock = %+v, want %q", tc.product, tc.option, got, tc.want)
+		}
+	}
+}
+
+// The documentation says that prices are integers in cents. The live API sent
+// reais with decimals on 2027-01-01, such as 1499.9, and whole numbers mostly
+// for products with no real price. One without a fraction can be read both
+// ways, 100 times apart, so it is no price.
+func TestPriceUnit(t *testing.T) {
+	for pricing, want := range map[string]int64{
+		`{"price":1499.9,"listPrice":1499.9}`: 149990,
+		`{"price":422.91,"listPrice":469}`:    42291,
+		`{"price":299,"listPrice":349.9}`:     29900,
+		`{"price":27,"listPrice":60}`:         0,
+		`{"price":5098,"listPrice":5098}`:     0,
+		`{"price":5098}`:                      0,
+		`{"price":0,"listPrice":5.5}`:         0,
+		`{"price":-10.5,"listPrice":5.5}`:     0,
+		`{"price":10.555,"listPrice":11.5}`:   0,
+		`{"price":1.5e3,"listPrice":11.5}`:    0,
+		`{"price":null,"listPrice":11.5}`:     0,
+		`{"listPrice":11.5}`:                  0,
+		`{"price":99999999999999999999999.5}`: 0,
+	} {
+		c := serve(t, func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = fmt.Fprintf(w, `{"data":[{"id":"p","name":"Fone","url":"https://loja.example/p","updatedAt":"2026-12-17T11:00:00Z","options":[{"id":7,"pricing":[%s]}]}]}`, pricing)
+		})
+		offers, err := c.Search(context.Background(), provider.SearchQuery{Text: "x"})
+		if err != nil || len(offers) != 1 {
+			t.Errorf("%s: %d offers, %v", pricing, len(offers), err)
+			continue
+		}
+		got := offers[0].ListPrice
+		if want == 0 && got.Status != commerce.StatusUnknown || want != 0 && (got.Value == nil || got.Value.AmountMinor != want) {
+			t.Errorf("%s: %+v, want %d", pricing, got, want)
+		}
+		if offers[0].ID != "lomadee:p:7" {
+			t.Errorf("ID = %q", offers[0].ID)
+		}
+	}
+}
+
+// One product that cannot be read does not hide the others, and is not hidden.
+func TestAProductThatCannotBeRead(t *testing.T) {
+	const good = `{"id":"p","name":"Fone","url":"https://loja.example/p","updatedAt":"2026-12-17T11:00:00Z","options":[{"id":"o","pricing":[{"price":99.9}]}]}`
+	for data, want := range map[string]int{
+		good + `,{"id":{}}`:              1,
+		`{"id":"q","options":7},` + good: 1,
+		`{"id":true}`:                    0,
+	} {
+		c := serve(t, func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprintf(w, `{"data":[%s]}`, data) })
+		offers, err := c.Search(context.Background(), provider.SearchQuery{Text: "x"})
+		if len(offers) != want || err == nil || errors.Is(err, provider.ErrNotFound) || errors.Is(err, provider.ErrPartial) != (want > 0) {
+			t.Errorf("%s: %d offers, %v", data, len(offers), err)
 		}
 	}
 }

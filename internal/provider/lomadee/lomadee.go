@@ -72,14 +72,26 @@ func (c *Client) Info() provider.Info {
 	}
 }
 
-// --- wire types, as documented for GET /affiliate/products ---
+// --- wire types of GET /affiliate/products, as it answered on 2027-01-01 ---
 
 type productsResponse struct {
-	Data []product `json:"data"`
+	Data []json.RawMessage `json:"data"` // each a product
+}
+
+// id is a string for some stores, and a number for others.
+type id string
+
+func (i *id) UnmarshalJSON(b []byte) error {
+	var n json.Number
+	if err := json.Unmarshal(b, &n); err == nil {
+		*i = id(n)
+		return nil
+	}
+	return json.Unmarshal(b, (*string)(i))
 }
 
 type product struct {
-	ID        string    `json:"id"`
+	ID        id        `json:"id"`
 	Available *bool     `json:"available"`
 	UpdatedAt time.Time `json:"updatedAt"`
 	Name      string    `json:"name"`
@@ -88,7 +100,7 @@ type product struct {
 }
 
 type option struct {
-	ID        string    `json:"id"`
+	ID        id        `json:"id"`
 	EAN       string    `json:"ean"`
 	Name      string    `json:"name"`
 	Available *bool     `json:"available"`
@@ -97,8 +109,20 @@ type option struct {
 }
 
 type pricing struct {
-	ListPrice *int64 `json:"listPrice"` // "from" price; not mapped
-	Price     *int64 `json:"price"`     // current price, in cents
+	ListPrice json.Number `json:"listPrice"` // "from" price; not mapped
+	Price     json.Number `json:"price"`
+}
+
+// amount is the price. The documentation says integers in cents, and the API
+// sends reais, with decimals when there are any. So a fraction in either
+// number shows the unit, and without one the price is not known: it could be
+// wrong by 100 times.
+func (p pricing) amount() (commerce.Money, bool) {
+	if !strings.Contains(string(p.Price)+string(p.ListPrice), ".") {
+		return commerce.Money{}, false
+	}
+	m, err := commerce.Parse(string(p.Price), commerce.BRL)
+	return m, err == nil && m.AmountMinor > 0
 }
 
 // Search runs GET /affiliate/products?search=...
@@ -131,12 +155,25 @@ func (c *Client) Search(ctx context.Context, q provider.SearchQuery) ([]commerce
 		return nil, fmt.Errorf("lomadee: unexpected response: %w", err)
 	}
 	retrievedAt := c.now().UTC()
-	var offers []commerce.Offer
-	for _, p := range pr.Data {
+	var (
+		offers []commerce.Offer
+		unread error
+	)
+	for _, raw := range pr.Data {
+		var p product
+		if err := json.Unmarshal(raw, &p); err != nil {
+			unread = fmt.Errorf("lomadee: unexpected product: %w", err)
+			continue
+		}
 		offers = append(offers, c.toOffers(p, req.URL.Redacted(), retrievedAt)...)
 	}
-	if len(offers) == 0 {
+	switch {
+	case len(offers) == 0 && unread != nil:
+		return nil, unread
+	case len(offers) == 0:
 		return nil, provider.ErrNotFound
+	case unread != nil:
+		return offers, fmt.Errorf("%w: %w", provider.ErrPartial, unread)
 	}
 	return offers, nil
 }
@@ -172,11 +209,11 @@ func (c *Client) toOffers(p product, apiURL string, retrievedAt time.Time) []com
 
 	var out []commerce.Offer
 	for _, opt := range p.Options {
-		evID := "ev-lomadee-" + p.ID
+		evID := "ev-lomadee-" + string(p.ID)
 		o := commerce.Offer{
 			SchemaVersion: commerce.SchemaVersion,
-			ID:            "lomadee:" + p.ID + ":" + opt.ID,
-			VariantID:     "lomadee:" + opt.ID,
+			ID:            "lomadee:" + string(p.ID) + ":" + string(opt.ID),
+			VariantID:     "lomadee:" + string(opt.ID),
 			Merchant:      commerce.Merchant{ID: domain, Name: firstNonEmpty(opt.Seller, domain), Domain: domain},
 			URL:           page.String(),
 			ObservedAt:    p.UpdatedAt.UTC(),
@@ -220,11 +257,8 @@ func availability(product, option *bool) (commerce.StockState, bool) {
 func priceField(ps []pricing, status commerce.Status, evID string) commerce.Field[commerce.Money] {
 	var distinct []commerce.Money
 	for _, p := range ps {
-		if p.Price == nil || *p.Price <= 0 {
-			continue
-		}
-		m, err := commerce.New(*p.Price, commerce.BRL)
-		if err != nil {
+		m, ok := p.amount()
+		if !ok {
 			continue
 		}
 		dup := false
