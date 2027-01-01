@@ -8,7 +8,7 @@ buildGoModule {
     fileset = lib.fileset.unions [ ../go.mod ../go.sum ../api ../benchmarks ../cmd ../internal ];
   };
   # Changes with go.sum: `nix build` says the new one.
-  vendorHash = "sha256-cRLvsfedbXbOdI3BdOMIiEbzz1IARCy19xVe/tzAimU=";
+  vendorHash = "sha256-qIhjTZ4pZg0Fp17O9BSpc6pYZ+VEgEOurLCGJ8whUcE=";
   subPackages = [ "cmd/gateway" ];
   env.CGO_ENABLED = 0;
   ldflags = [ "-s" "-w" "-X main.version=${version}" ];
