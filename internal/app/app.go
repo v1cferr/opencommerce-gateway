@@ -5,6 +5,7 @@ package app
 
 import (
 	"cmp"
+	"errors"
 	"log/slog"
 	"math"
 	"net/url"
@@ -17,6 +18,7 @@ import (
 	"github.com/v1cferr/opencommerce-gateway/internal/provider/jsonld"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider/lomadee"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider/melhorenvio"
+	"github.com/v1cferr/opencommerce-gateway/internal/provider/nuvemshop"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider/sitemap"
 	"github.com/v1cferr/opencommerce-gateway/internal/resolve"
 	"github.com/v1cferr/opencommerce-gateway/internal/service"
@@ -74,6 +76,13 @@ var pagePolicy = federation.Policy{
 	Answers: []error{egress.ErrBlocked, jsonld.ErrDisallowed, jsonld.ErrRedirectedAway, jsonld.ErrAmbiguous},
 }
 
+// nuvemshopPolicy takes at most a quarter of the calls that the store has for
+// all of its clients together. The burst is a shopping list.
+var nuvemshopPolicy = federation.Policy{
+	Timeout: 8 * time.Second, RatePerSecond: 0.5, Burst: nuvemshop.PerMinute/4 - 30, FailureThreshold: 3, Cooldown: 30 * time.Second,
+	Answers: []error{jsonld.ErrDisallowed},
+}
+
 // quotePolicy stays under the limit of the carriers in any 60 seconds, a burst
 // included. It is never loosened: nothing but the real API answers quotes.
 var quotePolicy = federation.Policy{
@@ -124,6 +133,20 @@ func newSearchRouter(cfg config.Config, logger *slog.Logger, o Options) (*federa
 		pol.Timeout = cmp.Or(o.SearchTimeout, discoveryTimeout)
 		pol.RatePerSecond, pol.Burst = 20, 200
 		opts = append(opts, federation.WithPolicy(st.Info().ID, o.loosen(pol)))
+	}
+	if len(cfg.NuvemshopStores) > 0 {
+		pages, _ := clients(cfg.EgressAllowedDomains, o)
+		post, ok := o.fetcher(egress.Config{AllowedDomains: cfg.EgressAllowedDomains}).(nuvemshop.Poster)
+		if !ok {
+			return nil, nil, errors.New("app: this fetcher cannot ask the stores that answer searches")
+		}
+		for _, h := range cfg.NuvemshopStores {
+			st := nuvemshop.New(h, post, pages)
+			if err := reg.Register(st); err != nil {
+				return nil, nil, err
+			}
+			opts = append(opts, federation.WithPolicy(st.Info().ID, nuvemshopPolicy))
+		}
 	}
 	var ids []string
 	for _, p := range reg.Searchers() {

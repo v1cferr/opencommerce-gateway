@@ -35,5 +35,6 @@ supersedes it.
 | [0026](0026-sql-without-a-generator.md)        | SQL is written by hand, without a generator             | Accepted |
 | [0027](0027-mcp-contract.md)                   | The MCP tools are a versioned contract                  | Accepted |
 | [0028](0028-remote-profile.md)                 | Agents elsewhere get a server of their own              | Accepted |
+| [0029](0029-search-of-the-store.md)            | Ask the store, when it answers agents                   | Proposed |
 
 Template: Context, Decision, Alternatives considered, Consequences.

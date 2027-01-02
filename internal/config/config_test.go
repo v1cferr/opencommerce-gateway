@@ -251,6 +251,11 @@ func TestStoresByName(t *testing.T) {
 	if err != nil || strings.Join(cfg.DiscoveryStores, " ") != "www.loja.com.br www.kabum.com.br patoloco.com.br" || strings.Join(cfg.EgressAllowedDomains, " ") != "kabum.com.br loja.com.br patoloco.com.br" {
 		t.Fatalf("%q, %q, %v", cfg.DiscoveryStores, cfg.EgressAllowedDomains, err)
 	}
+	// A store that answers searches needs no sitemap, and no folder for one.
+	cfg, err = Load(env(map[string]string{"OCG_DATABASE_URL": testDSN, "OCG_STORES": "guerra-digital,guerra-digital"}))
+	if err != nil || len(cfg.DiscoveryStores) != 0 || strings.Join(cfg.NuvemshopStores, " ") != "www.guerradigital.com.br" || strings.Join(cfg.EgressAllowedDomains, " ") != "guerradigital.com.br" {
+		t.Fatalf("%+v, %v", cfg, err)
+	}
 	for _, bad := range []string{"kabun", "pichau"} {
 		kv["OCG_STORES"] = bad
 		if _, err := Load(env(kv)); err == nil || !strings.Contains(err.Error(), "OCG_STORES") {

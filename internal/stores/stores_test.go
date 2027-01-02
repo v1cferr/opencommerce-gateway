@@ -31,6 +31,7 @@ func TestWhatACatalogMayNotSay(t *testing.T) {
 		"not live, and no reason":         {`"live"`, `"blocked"`},
 		"no day":                          {`2027-01-01`, `yesterday`},
 		"a field nobody knows":            {`"name"`, `"nome"`},
+		"a search nobody made":            {`"terms":`, `"search":"magic","terms":`},
 		"a host with a path":              {`www.loja.example","sells`, `www.loja.example/x","sells`},
 	} {
 		bad := strings.Replace(good, change[0], change[1], 1)
