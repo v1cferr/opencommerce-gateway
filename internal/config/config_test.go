@@ -238,6 +238,27 @@ func TestMonitoringSettings(t *testing.T) {
 	}
 }
 
+// Naming a store of the catalog allows its domain and searches it.
+func TestStoresByName(t *testing.T) {
+	kv := map[string]string{"OCG_DATABASE_URL": testDSN, "OCG_STORES": " kabum, patoloco,kabum", "OCG_DISCOVERY_DIR": "/tmp/x"}
+	cfg, err := Load(env(kv))
+	if err != nil || strings.Join(cfg.DiscoveryStores, " ") != "www.kabum.com.br patoloco.com.br" || strings.Join(cfg.EgressAllowedDomains, " ") != "kabum.com.br patoloco.com.br" {
+		t.Fatalf("%q, %q, %v", cfg.DiscoveryStores, cfg.EgressAllowedDomains, err)
+	}
+	// With the older settings, for stores that are not in the catalog.
+	kv["OCG_EGRESS_ALLOWED_DOMAINS"], kv["OCG_DISCOVERY_STORES"] = "kabum.com.br,loja.com.br", "www.loja.com.br,www.kabum.com.br"
+	cfg, err = Load(env(kv))
+	if err != nil || strings.Join(cfg.DiscoveryStores, " ") != "www.loja.com.br www.kabum.com.br patoloco.com.br" || strings.Join(cfg.EgressAllowedDomains, " ") != "kabum.com.br loja.com.br patoloco.com.br" {
+		t.Fatalf("%q, %q, %v", cfg.DiscoveryStores, cfg.EgressAllowedDomains, err)
+	}
+	for _, bad := range []string{"kabun", "pichau"} {
+		kv["OCG_STORES"] = bad
+		if _, err := Load(env(kv)); err == nil || !strings.Contains(err.Error(), "OCG_STORES") {
+			t.Errorf("%s: %v", bad, err)
+		}
+	}
+}
+
 func TestDiscoveryStores(t *testing.T) {
 	ok := map[string]string{
 		"OCG_DATABASE_URL": testDSN, "OCG_EGRESS_ALLOWED_DOMAINS": "loja.com.br,outra.com.br",

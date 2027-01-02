@@ -99,8 +99,8 @@ Watches need the database, so use the running gateway. In `.env`:
 
 ```sh
 # Read each store's terms first. The gateway checks robots.txt, not terms.
-OCG_EGRESS_ALLOWED_DOMAINS=kabum.com.br,patoloco.com.br
-OCG_DISCOVERY_STORES=www.kabum.com.br,patoloco.com.br
+# `gateway stores` lists the names: docs/STORES.md.
+OCG_STORES=kabum,patoloco
 ```
 
 ```sh

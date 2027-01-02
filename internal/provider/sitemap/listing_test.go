@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/provider"
+	"github.com/v1cferr/opencommerce-gateway/internal/provider/jsonld"
 )
 
 const category = base + "/hardware/ssd"
@@ -179,5 +180,28 @@ func TestKeepsThePaceOfTheStore(t *testing.T) {
 	st.cfg.Gap = 10 * time.Second
 	if g := st.gap(); g != 10*time.Second {
 		t.Errorf("gap = %v", g)
+	}
+}
+
+// A check of a store reads a few products from all over its list.
+func TestSampleIsSpreadOverTheList(t *testing.T) {
+	s, st := openShelf(t, 30, "")
+	s.status[base+"/produto/00/ssd-exemplo-1tb"] = 404
+	got, read, err := st.Sample(context.Background(), 3, 10)
+	if err != nil || len(got) != 3 || read != 4 {
+		t.Fatalf("%d offers of %d pages, %v", len(got), read, err)
+	}
+	if got[0].URL == got[1].URL || !strings.HasSuffix(got[2].URL, "/produto/09/ssd-exemplo-1tb") {
+		t.Errorf("%s, %s, %s", got[0].URL, got[1].URL, got[2].URL)
+	}
+	for _, u := range []string{category, base + "/hardware"} {
+		if s.times(u) != 0 {
+			t.Errorf("%s is no product", u)
+		}
+	}
+	s.status[base+"/produto/03/ssd-exemplo-1tb"] = 403
+	st = open(t, s, st.cfg.Dir)
+	if got, read, err := st.Sample(context.Background(), 3, 10); !errors.Is(err, jsonld.ErrDisallowed) || read != 2 {
+		t.Errorf("went on after a refusal: %d offers of %d pages, %v", len(got), read, err)
 	}
 }

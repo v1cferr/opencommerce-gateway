@@ -56,6 +56,7 @@ nix develop -c go run ./cmd/gateway
 | `OCG_MIGRATE_ON_START`       | `true`           | Applies embedded migrations at startup                                                                 |
 | `OCG_LOMADEE_API_KEY_FILE`   | unset            | File with a Lomadee affiliate API key; enables the Lomadee provider                                    |
 | `OCG_EGRESS_ALLOWED_DOMAINS` | unset            | Comma-separated domains `verify_offer` may read (subdomains included); unset disables it               |
+| `OCG_STORES`                 | unset            | Stores of the [catalog](STORES.md) to search, by name; each adds its domain and its host to these two  |
 | `OCG_DISCOVERY_STORES`       | unset            | Hosts whose sitemap is read to find products; each must be in the allowed domains                      |
 | `OCG_DISCOVERY_DIR`          | unset            | Folder for the lists of pages; required with the stores                                                |
 | `OCG_MELHORENVIO_TOKEN_FILE` | unset            | File with a Melhor Envio token; enables `quote_shipping`                                               |
@@ -76,7 +77,7 @@ nix develop -c go run ./cmd/gateway
 `gateway remote` has settings of its own: see [Agents on other machines](REMOTE-MCP.md#start-it).
 
 Compose keeps the lists in its `discovery` volume. Anywhere else,
-`OCG_DISCOVERY_DIR` is required with `OCG_DISCOVERY_STORES`. The first list of a large store takes
+`OCG_DISCOVERY_DIR` is required with `OCG_STORES` or `OCG_DISCOVERY_STORES`. The first list of a large store takes
 minutes; until then that store answers `error`.
 
 ## Tests and checks
