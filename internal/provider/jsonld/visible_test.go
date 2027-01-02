@@ -202,3 +202,28 @@ func TestDearPlansOfSomethingElse(t *testing.T) {
 		}
 	}
 }
+
+// Some shops tell machines a price that they do not show to a visitor before
+// knowing where they live. It is the price of some region, and not theirs.
+func TestAPriceThatIsNotShownYetIsNotKnown(t *testing.T) {
+	for body, want := range map[string]int64{
+		`<span><b>Informe seu CEP</b> para visualizar o preço</span><p>Os preços podem sofrer alteração`:       0,
+		`Digite o seu CEP para ver os preços da sua região`:                                                    0,
+		`Insira seu CEP e consulte o preço`:                                                                    0,
+		`Para ver os preços da sua região, faça login e selecione a loja`:                                      0,
+		`Faça login para ver o preço`:                                                                          0,
+		`Informe seu CEP para visualizar o preço <i>Total: R$ 0,00</i>`:                                        0,
+		`<b>R$ 100,00</b> Informe seu CEP para ver os preços da sua região`:                                    10000, // it is shown
+		`Informe seu CEP para calcular o frete`:                                                                10000,
+		`Informe seu CEP. Entregamos em todo o Brasil. Cadastre-se e receba ofertas com preço baixo no e-mail`: 10000,
+		`Mouse Exemplo`: 10000,
+	} {
+		o := read(t, shopPage("100.00", "", body))
+		if got := amount(o.ListPrice); got != want || (want == 0) != (o.ListPrice.Status == commerce.StatusUnknown) {
+			t.Errorf("%s: %+v", body, o.ListPrice)
+		}
+		if o.Stock.Value == nil || o.Title == nil {
+			t.Errorf("%s: the rest is still stated", body)
+		}
+	}
+}

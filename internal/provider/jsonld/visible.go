@@ -38,8 +38,13 @@ var (
 	told      = regexp.MustCompile(`(?i)\b(?:paguei|pagou|pagamos|comprei|comprou|custou|consegui)\b[^$]{0,30}$`)
 	cardLabel = regexp.MustCompile(`(?i)^\s*(?:ou\s+)?(?:em\s+(?:até\s+)?\d+\s*x|\d+\s*x|no\s+cart[aã]o)`)
 	// Up to the next price, so another product's plan is not read.
-	plan         = regexp.MustCompile(`(?i)^[^$]{0,80}?\b(\d{1,2})\s*x\s*(?:de\s*)?R\$\s*([\d.]+,\d{2})\s*(?:s/|sem)\s*juros`)
-	sellerLabel  = regexp.MustCompile(`(?i)^vendido(?: e entregue)? por:?\s*(.*)$`)
+	plan        = regexp.MustCompile(`(?i)^[^$]{0,80}?\b(\d{1,2})\s*x\s*(?:de\s*)?R\$\s*([\d.]+,\d{2})\s*(?:s/|sem)\s*juros`)
+	sellerLabel = regexp.MustCompile(`(?i)^vendido(?: e entregue)? por:?\s*(.*)$`)
+	// hidden asks the visitor for a postal code, or to sign in, before it shows
+	// what things cost.
+	hidden = regexp.MustCompile(`(?i)\b(?:informe|digite|insira|coloque|preencha)\s+(?:o\s+)?(?:seu\s+)?cep\s+(?:para|e)\s+(?:ver|veja|visualizar|visualize|conferir|confira|consultar|consulte|saber)\s+(?:os?\s+)?(?:seus?\s+)?pre[cç]os?\b|` +
+		`\b(?:fa[cç]a|efetue)\s+(?:o\s+|seu\s+)?login\s+(?:para|e)\s+(?:ver|veja|visualizar|visualize|conferir|confira|consultar|consulte)\s+(?:os?\s+)?pre[cç]os?\b|` +
+		`\bpara\s+(?:ver|visualizar|consultar|conferir)\s+(?:os?\s+)?pre[cç]os?\b[^.!?$]{0,40},\s*(?:fa[cç]a\s+(?:o\s+|seu\s+)?login|(?:informe|digite|insira)\s+(?:o\s+)?(?:seu\s+)?cep)\b`)
 	warrantyText = regexp.MustCompile(`(?i)\bgarantia\s*(?::|de)?\s*(\d{1,3})\s*(dias|m[eê]s|meses|anos?)\b`)
 )
 
@@ -48,7 +53,9 @@ const maxSeller = 80
 
 // addVisible completes o with what the page shows next to the price that its
 // structured data states: whether that is the Pix price, an interest-free
-// plan, who sells, and the warranty. It never takes a price from the text.
+// plan, who sells, and the warranty. It never takes a price from the text. A
+// price that the page does not show until it knows the region of the visitor is
+// left out: for whom it is, nobody said.
 func addVisible(o *commerce.Offer, page []byte, sellerKnown bool) {
 	texts := visibleText(page)
 	all := strings.Join(texts, " ")
@@ -56,7 +63,11 @@ func addVisible(o *commerce.Offer, page []byte, sellerKnown bool) {
 	if o.ListPrice.Status == commerce.StatusVerified && o.ListPrice.Value != nil {
 		price := *o.ListPrice.Value
 		pix, card := false, false
-		for _, m := range mentions(all, price) {
+		shown := mentions(all, price)
+		if len(shown) == 0 && hidden.MatchString(all) {
+			o.ListPrice = commerce.Unknown[commerce.Money]()
+		}
+		for _, m := range shown {
 			pix = pix || labelledPix(m.after, price) || pixBefore.MatchString(m.before)
 			card = card || cardLabel.MatchString(m.after)
 			// A plan that adds up to less than the price, or to much more, is
