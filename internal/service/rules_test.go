@@ -149,5 +149,7 @@ func TestWatchesLeaveOutWhatMayNotBeKept(t *testing.T) {
 	s.Verifier = &shop{price: 1, at: now, stock: commerce.StockInStock}
 	if r, err := s.CheckWatch(context.Background(), monitor.Watch{Kind: monitor.KindPage, Target: "https://loja.example/p/t480"}); !errors.Is(err, ErrMayNotKeep) {
 		t.Errorf("page watch = %+v, %v", r, err)
+	} else if _, said := Describe(err); said != ErrMayNotKeep.Error() {
+		t.Errorf("the watch says %q", said)
 	}
 }
