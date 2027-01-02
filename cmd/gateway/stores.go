@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -28,9 +29,11 @@ const storesUsage = `usage:
   gateway stores check -query TEXT [-by PLATFORM] STORE...
                                              search stores whose platform answers agents. The catalog says which
                                              platform, and -by does for a store that is not in it
+  gateway stores policy HOST_OR_URL...       if an automated request may go there, and why. It reads robots.txt, and
+                                             nothing else. Exit code 0 is allowed, 3 is stop, 4 is ask a person
 
-Read the terms of use of a store before you check it: this command asks the
-store. The lists of pages are kept in -dir, or in OCG_DISCOVERY_DIR`
+Ask for the policy and read the terms of use of a store before you check it:
+check asks the store. The lists of pages are kept in -dir, or in OCG_DISCOVERY_DIR`
 
 // checked is what one look at a store found.
 type checked struct {
@@ -52,6 +55,9 @@ type checked struct {
 func runStores(ctx context.Context, args []string, getenv func(string) string, out, stderr io.Writer, o app.Options) error {
 	if len(args) == 0 {
 		return listStores(out, getenv)
+	}
+	if args[0] == "policy" {
+		return storesPolicy(ctx, args[1:], out, o)
 	}
 	f := flag.NewFlagSet("check", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
@@ -76,14 +82,17 @@ func runStores(ctx context.Context, args []string, getenv func(string) string, o
 	for _, a := range f.Args() {
 		i := slices.IndexFunc(all, func(s stores.Store) bool { return s.ID == a || s.Host == a || s.Domain() == a })
 		switch {
-		case i >= 0 && all[i].Terms == stores.Forbidden:
-			return fmt.Errorf("%s: %s", a, all[i].Note)
 		case i >= 0:
 			todo = append(todo, all[i])
 		case strings.Contains(a, "."):
 			todo = append(todo, stores.Store{ID: a, Host: a})
 		default:
 			return fmt.Errorf("%q is not in the catalog: give its host", a)
+		}
+	}
+	for _, s := range todo {
+		if v, why, err := stores.Known(&url.URL{Host: s.Host}, time.Now()); err != nil || v == stores.Stop {
+			return errors.Join(fmt.Errorf("%s: %s", s.ID, why), err)
 		}
 	}
 	for i := range todo {

@@ -123,9 +123,27 @@ Two were read before, and are not ready:
 - `sams-club` found milk, condensed milk and cream with price and stock, and then answered 429 in the middle of a list of eight things. The gateway stopped, and said that the list is incomplete.
 - `savegnago` states price and stock on its pages. Its terms are on a host that does not let robots in, so [a person has to read them first](research/STORE-TERMS.md#savegnago).
 
+## Before you ask a store
+
+This is for every request that a program makes, and not only for the gateway: `curl`, a script, a tool of an agent.
+
+```sh
+gateway stores policy www.store.example https://www.other.example/product/1
+```
+
+| Answer         | Exit code | Meaning                                                                                                      |
+| -------------- | --------- | ------------------------------------------------------------------------------------------------------------ |
+| `allowed`      | 0         | Its terms were read, or it was reviewed, and its robots.txt leaves this path open                            |
+| `stop`         | 3         | Ask it for nothing: it is known to refuse, its robots.txt closes this path, or that file could not be read   |
+| `ask a person` | 4         | Nobody said that it may be read. For a host that is not known: read its terms, and no other page before that |
+
+With several addresses the code is that of the worst one. `go run` turns every code but 0 into 1. It asks a host for its robots.txt once, and for nothing else. A host that is known to refuse is not asked at all.
+
+What it knows is the catalog and the [list of refusals](../internal/stores/refusals.json), which has the hosts that are not stores to turn on. The order, what to do after a mistake, and the hook that reminds Claude Code of it, are in [Policy before collection](research/POLICY-FIRST.md).
+
 ## Look at a store
 
-Read its terms of use first. Then:
+Ask for its policy and read its terms of use first. Then:
 
 ```sh
 gateway stores check -dir data/discovery kabum          # one of the catalog

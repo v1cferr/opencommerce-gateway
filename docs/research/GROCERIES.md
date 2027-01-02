@@ -91,7 +91,7 @@ No supermarket platform was found with a public API or MCP for buyers' agents.
 
 ## The shops
 
-95 addresses were asked for their robots.txt, and 67 of them gave a home page. Not all are supermarkets, and some do not exist any more. These are the ones that say something. The platform is a guess from marks in the page. "Open in part" means that robots.txt has rules, and nobody checked what they say of product pages. "Silent" means that the terms were read, and say nothing of robots or of the use of content.
+95 addresses were asked for their robots.txt, and 67 of them gave a home page. Not all are supermarkets, and some do not exist any more. These are the ones that say something. The platform is a guess from marks in the page. "Open in part" means that robots.txt has rules, and nobody checked what they say of product pages. Tauste and Mercadinhos São Luiz are two of the 67, though their robots.txt closes everything: their home pages should not have been read, and [the order changed](POLICY-FIRST.md). "Silent" means that the terms were read, and say nothing of robots or of the use of content.
 
 | Shop                                                                                                                    | Where                  | Platform    | robots.txt      | Terms                      | Price without a CEP or login | Result                |
 | ----------------------------------------------------------------------------------------------------------------------- | ---------------------- | ----------- | --------------- | -------------------------- | ---------------------------- | --------------------- |

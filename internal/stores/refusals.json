@@ -1,0 +1,21 @@
+{
+  "platforms": ["vteximg.com.br", "vtexassets.com", "vtexcommercestable.com.br", "myvtex.com", "myshopify.com"],
+  "refusals": [
+    {"hosts": ["*"], "paths": ["/api/catalog_system/", "/api/intelligent-search/", "/api/io/_v/api/intelligent-search/", "/_v/api/intelligent-search/"], "day": "2027-01-01", "why": "It is the search of a store on VTEX, which needs a yes from VTEX or from the store: 11 of the 18 that were asked answered 429, with the reason bot.", "written": "docs/adr/0032-what-a-vtex-page-says.md"},
+    {"hosts": ["vtexcommercestable.com.br"], "day": "2027-01-01", "why": "robots.txt closes everything in the accounts of VTEX that answered here.", "written": "docs/research/PLATFORM-AUDIT.md"},
+    {"hosts": ["br-store.acer.com", "cadence", "compracerta", "copafer", "drogariavenancio", "friopecas", "fujioka", "lojasmm", "multilaser", "telhanorte", "webcontinental"], "day": "2027-01-01", "again": "2027-02-01", "why": "It answered 429 to its first search, with the reason bot.", "written": "docs/research/VTEX-STORES.md"},
+    {"hosts": ["epocacosmeticos"], "day": "2027-01-01", "again": "2027-02-01", "why": "It answered 429 to the request for its terms.", "written": "docs/research/VTEX-STORES.md"},
+    {"hosts": ["rihappy"], "day": "2027-01-01", "again": "2027-02-01", "why": "It answered 429 to the request for its robots.txt.", "written": "docs/research/VTEX-STORES.md"},
+    {"hosts": ["pbkids"], "day": "2027-01-01", "why": "Its robots.txt closes everything.", "written": "docs/research/VTEX-STORES.md"},
+    {"hosts": ["samsclub"], "day": "2027-01-01", "again": "2027-02-01", "why": "It answered 429 in the middle of a list of eight things.", "written": "docs/STORES.md"},
+    {"hosts": ["decathlon"], "day": "2027-01-01", "again": "2027-02-01", "why": "It answered 429 to the request for its robots.txt.", "written": "docs/research/POLICY-FIRST.md"},
+    {"hosts": ["mercadinhossaoluiz", "tauste"], "day": "2027-01-01", "why": "Its robots.txt closes everything.", "written": "docs/research/GROCERIES.md"},
+    {"hosts": ["davo", "rossi", "superprix", "verdemaratevoce"], "day": "2027-01-01", "why": "Its robots.txt closes the pages of products, and its home page answered 403.", "written": "docs/research/GROCERIES.md"},
+    {"hosts": ["assai", "casasantaluzia", "trimais"], "day": "2027-01-01", "again": "2027-02-01", "why": "It answered 403.", "written": "docs/research/GROCERIES.md"},
+    {"hosts": ["amigao", "zaffari"], "day": "2027-01-01", "again": "2027-02-01", "why": "It answered 429.", "written": "docs/research/GROCERIES.md"},
+    {"hosts": ["bondfaro", "casasbahia", "eletrosom", "extra", "inpower", "kalunga", "magazineluiza", "pontofrio"], "day": "2026-12-31", "again": "2027-02-01", "why": "Its robots.txt answered 401 or 403, or closed everything, in December 2026.", "written": "docs/research/PROVIDER-AUDIT.md"},
+    {"hosts": ["efacil", "fallenstore", "infoparts", "megamamute", "nestle", "tgt"], "day": "2027-01-01", "again": "2027-02-01", "why": "It is on the list of hosts to leave alone after the research of that day. What it answered was not written down.", "written": "docs/research/POLICY-FIRST.md"},
+    {"hosts": ["privacy-central.securiti.ai"], "day": "2027-01-01", "why": "Its robots.txt closes everything. It has the terms of Savegnago, which a person has to read.", "written": "docs/research/STORE-TERMS.md"},
+    {"hosts": ["storeleads.app"], "day": "2027-01-01", "why": "Its terms do not allow its numbers to be published.", "written": "docs/research/SOURCES-AND-REACH.md"}
+  ]
+}
