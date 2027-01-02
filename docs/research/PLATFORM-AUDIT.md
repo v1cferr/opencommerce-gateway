@@ -229,7 +229,7 @@ These are prices of **past sales**, not offers. Nobody has to sell at them. In t
 - **[Preço da Hora Bahia](https://precodahora.ba.gov.br/termos/termosecondicoes.pdf).** Not viable. The terms allow personal use only, and forbid copying.
 - **Preço da Hora Paraíba.** Not viable. It shows a CAPTCHA to programs.
 - **[Menor Preço, Paraná](https://menorpreco.notaparana.pr.gov.br/) and Menor Preço Brasil.** No documented API and no file to download were found.
-- **São Paulo.** No public source of prices by product was found. [Its receipt services](https://portal.fazenda.sp.gov.br/servicos/nfce) were seen only in search results, and serve the company that issues the receipt.
+- **São Paulo.** No public source of prices by product was found. [Its receipt services](https://portal.fazenda.sp.gov.br/servicos/nfce) serve whoever has the receipt, and the company that issued it. Looked at again on 2027-01-02: [groceries](GROCERIES.md#receipts).
 
 ### Open Food Facts and Open Prices
 
