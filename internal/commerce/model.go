@@ -143,7 +143,11 @@ type Offer struct {
 	Title *Field[string] `json:"title,omitempty"`
 	// MPN is the manufacturer's part number, Condition whether the item is
 	// new, WarrantyMonths the warranty. Absent when the source is silent.
-	MPN            *Field[string]    `json:"mpn,omitempty"`
+	MPN *Field[string] `json:"mpn,omitempty"`
+	// Brand is who makes the item, and SKU the store's own code for it: it
+	// means nothing in another store.
+	Brand          *Field[string]    `json:"brand,omitempty"`
+	SKU            *Field[string]    `json:"sku,omitempty"`
 	Condition      *Field[Condition] `json:"condition,omitempty"`
 	WarrantyMonths *Field[int]       `json:"warranty_months,omitempty"`
 
@@ -153,7 +157,37 @@ type Offer struct {
 	Installments Field[InstallmentPlan] `json:"installments"`
 	Stock        Field[StockState]      `json:"stock"`
 	Shipping     []ShippingQuote        `json:"shipping,omitempty"`
-	Evidence     []Evidence             `json:"evidence"`
+	// Overruled has what another source states of a field and a clearly newer
+	// observation does not confirm. Absent when no source disagrees.
+	Overruled *Overruled `json:"overruled,omitempty"`
+	Evidence  []Evidence `json:"evidence"`
+}
+
+// Overruled are the older values of sources that disagree with an offer.
+type Overruled struct {
+	ListPrice    []Older[Money]           `json:"list_price,omitempty"`
+	PixPrice     []Older[Money]           `json:"pix_price,omitempty"`
+	Installments []Older[InstallmentPlan] `json:"installments,omitempty"`
+	Stock        []Older[StockState]      `json:"stock,omitempty"`
+}
+
+// Older is a value and when it was seen.
+type Older[T any] struct {
+	Value      T         `json:"value"`
+	ObservedAt time.Time `json:"observed_at"`
+	Evidence   []string  `json:"evidence"`
+}
+
+func validateOlder[T any](name string, older []Older[T], idx evidenceIndex, check func(T) error) error {
+	var errs []error
+	for _, x := range older {
+		f := Known(StatusVerified, x.Value, x.Evidence...)
+		if x.ObservedAt.IsZero() {
+			errs = append(errs, fmt.Errorf("overruled.%s: observed_at is required", name))
+		}
+		errs = append(errs, validateField("overruled."+name, f, idx, check))
+	}
+	return errors.Join(errs...)
 }
 
 // Validate checks the invariants JSON Schema cannot express: evidence
@@ -174,16 +208,14 @@ func (o Offer) Validate() error {
 	errs = append(errs, err)
 
 	money := func(m Money) error { return m.Validate() }
-	if o.Title != nil {
-		errs = append(errs, validateField("title", *o.Title, idx, func(s string) error {
-			if strings.TrimSpace(s) == "" {
-				return errors.New("empty")
-			}
-			return nil
-		}))
-	}
-	if o.MPN != nil {
-		errs = append(errs, validateField("mpn", *o.MPN, idx, func(s string) error {
+	for _, t := range []struct {
+		name string
+		f    *Field[string]
+	}{{"title", o.Title}, {"mpn", o.MPN}, {"brand", o.Brand}, {"sku", o.SKU}} {
+		if t.f == nil {
+			continue
+		}
+		errs = append(errs, validateField(t.name, *t.f, idx, func(s string) error {
 			if strings.TrimSpace(s) == "" {
 				return errors.New("empty")
 			}
@@ -207,6 +239,14 @@ func (o Offer) Validate() error {
 		validateField("installments", o.Installments, idx, InstallmentPlan.validate),
 		validateField("stock", o.Stock, idx, StockState.validate),
 	)
+	if x := o.Overruled; x != nil {
+		errs = append(errs,
+			validateOlder("list_price", x.ListPrice, idx, money),
+			validateOlder("pix_price", x.PixPrice, idx, money),
+			validateOlder("installments", x.Installments, idx, InstallmentPlan.validate),
+			validateOlder("stock", x.Stock, idx, StockState.validate),
+		)
+	}
 	for i, s := range o.Shipping {
 		name := fmt.Sprintf("shipping[%d]", i)
 		if err := s.DestinationCEP.Validate(); err != nil {

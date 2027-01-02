@@ -13,6 +13,9 @@ let
   admin = pkgs.writeShellScriptBin name ''
     OCG_REMOTE_CLIENTS_FILE=${clients} exec ${lib.getExe cfg.package} remote "$@"
   '';
+  # The same file that the gateway has inside, so a name that it does not know,
+  # or a store that cannot be read, is an error when the system is built.
+  catalog = lib.filter (s: s.status == "live") (lib.importJSON ../internal/stores/catalog.json);
   # systemd reads % in a unit as the start of a name.
   escape = lib.replaceStrings [ "%" ] [ "%%" ];
 in
@@ -32,13 +35,23 @@ in
       type = lib.types.listOf lib.types.str;
       default = [ ];
       example = [ "www.store.example" ];
-      description = "The only domains that pages may be read from.";
+      description = "Domains that pages may be read from, besides those of catalogStores.";
+    };
+    catalogStores = lib.mkOption {
+      type = lib.types.listOf (lib.types.enum (map (s: s.id) catalog));
+      default = [ ];
+      example = [ "kabum" "patoloco" ];
+      description = ''
+        Stores of the gateway's catalog to search, by name. Each adds its domain
+        to those that may be read. `gateway stores` lists them, with what their
+        terms of use say.
+      '';
     };
     stores = lib.mkOption {
       type = lib.types.listOf lib.types.str;
       default = [ ];
       example = [ "www.store.example" ];
-      description = "Stores whose sitemap is searched. They have to be in allowedDomains too.";
+      description = "Hosts that are not in the catalog, whose sitemap is searched. They have to be in allowedDomains too.";
     };
     databaseUrl = lib.mkOption {
       type = lib.types.nullOr lib.types.str;
@@ -90,6 +103,7 @@ in
         OCG_REMOTE_CLIENTS_FILE = clients;
         OCG_EGRESS_ALLOWED_DOMAINS = lib.concatStringsSep "," cfg.allowedDomains;
         OCG_DISCOVERY_STORES = lib.concatStringsSep "," cfg.stores;
+        OCG_STORES = lib.concatStringsSep "," cfg.catalogStores;
         OCG_DISCOVERY_DIR = "${state}/discovery";
       } // lib.optionalAttrs (cfg.databaseUrl != null) {
         OCG_DATABASE_URL = escape cfg.databaseUrl;

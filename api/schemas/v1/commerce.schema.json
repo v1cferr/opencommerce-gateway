@@ -578,6 +578,14 @@
           "$ref": "#/$defs/stringField",
           "description": "Manufacturer's part number. Absent when the source gives none."
         },
+        "brand": {
+          "$ref": "#/$defs/stringField",
+          "description": "Who makes the item, as the source states it. Absent when the source gives none."
+        },
+        "sku": {
+          "$ref": "#/$defs/stringField",
+          "description": "The store's own code for the item. It means nothing in another store. Absent when the source gives none."
+        },
         "condition": {
           "$ref": "#/$defs/conditionField"
         },
@@ -604,6 +612,69 @@
           "items": {
             "$ref": "#/$defs/shippingQuote"
           }
+        },
+        "overruled": {
+          "type": "object",
+          "description": "What another source states of a field and a clearly newer observation does not confirm. Absent when no source disagrees.",
+          "properties": {
+            "list_price": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": ["value", "observed_at", "evidence"],
+                "properties": {
+                  "value": { "$ref": "#/$defs/money" },
+                  "observed_at": { "$ref": "#/$defs/dateTime" },
+                  "evidence": { "$ref": "#/$defs/evidenceRefs", "minItems": 1 }
+                },
+                "additionalProperties": false
+              }
+            },
+            "pix_price": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": ["value", "observed_at", "evidence"],
+                "properties": {
+                  "value": { "$ref": "#/$defs/money" },
+                  "observed_at": { "$ref": "#/$defs/dateTime" },
+                  "evidence": { "$ref": "#/$defs/evidenceRefs", "minItems": 1 }
+                },
+                "additionalProperties": false
+              }
+            },
+            "installments": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": ["value", "observed_at", "evidence"],
+                "properties": {
+                  "value": { "$ref": "#/$defs/installmentPlan" },
+                  "observed_at": { "$ref": "#/$defs/dateTime" },
+                  "evidence": { "$ref": "#/$defs/evidenceRefs", "minItems": 1 }
+                },
+                "additionalProperties": false
+              }
+            },
+            "stock": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": ["value", "observed_at", "evidence"],
+                "properties": {
+                  "value": { "$ref": "#/$defs/stockState" },
+                  "observed_at": { "$ref": "#/$defs/dateTime" },
+                  "evidence": { "$ref": "#/$defs/evidenceRefs", "minItems": 1 }
+                },
+                "additionalProperties": false
+              }
+            }
+          },
+          "additionalProperties": false
         },
         "evidence": {
           "type": "array",
