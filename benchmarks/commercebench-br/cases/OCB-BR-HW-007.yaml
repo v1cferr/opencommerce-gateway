@@ -7,7 +7,7 @@ domain: goods
 category: components
 # Written before the gateway was run on it. Do not change the gateway to make
 # a scenario here pass: write a development scenario with the same mistake.
-split: validation
+split: development  # validation until 2027-01-01: see docs/research/COMMERCEBENCH-BR.md
 title: Kingston NV3 NVMe SSD, 2 TB, new, for up to R$ 900
 request: Quero um SSD NVMe de 2 TB, o Kingston NV3, novo, por até R$ 900 com frete.
 
