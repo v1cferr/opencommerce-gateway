@@ -39,7 +39,7 @@ On 2027-01-01 an agent that was changing how titles are matched (#79) printed th
 - **What it changed:** nothing that can be measured. The case passes all of its 6 scenarios with the gateway before that change (`3951181`) and after it.
 - **What it did not touch:** the pilot. Its requests, its answers and the pages for the blind review are other files, which were written before and not read.
 - **What was decided:** a case that the author of a change has read no longer shows that the change holds for other data. So it is a `development` case from that day on, where it still guards against going back. Results of it from before #79 stay valid as validation; later ones are not.
-- **What replaces it:** a case for another kind of product, written by somebody who saw neither this one nor the code that matches titles.
+- **What replaces it:** OCB-BR-HW-011, for another kind of product, written by an assistant that saw neither this case nor the code that matches titles.
 
 If it happens again: say it, compare the results before and after, move the case to `development`, and have a new one written in the same way.
 
