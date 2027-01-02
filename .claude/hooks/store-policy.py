@@ -44,10 +44,12 @@ ASKS = re.compile(
     r"|(?:^|[;|&(\n])\s*https?\s"
     r"|(?<![\w.])stores\s+check(?=\s)"
 )
-# Programs that may ask: then only an address counts, or any host when the
-# command names a library that asks.
+# Programs that may ask: then only an address counts, and not one in code that is
+# written in the command, such as an edit of a document. When the command names a
+# library that asks, any host counts.
 MAY_ASK = re.compile(r"(?<![\w.-])(?:python[\d.]*|node|deno|bun|ruby|perl|php|go)(?=\s)")
-LIBRARY = re.compile(r"urllib|urlopen|requests|aiohttp|http\.client|HTTPSConnection|net/http|LWP|fetch\(")
+LIBRARY = re.compile(r"urllib|urlopen|requests|aiohttp|http\.client|HTTPSConnection|net/http|LWP|fetch\(|https?\.(?:get|request)\(|\bsocket\b|playwright|selenium|['\"](?:curl|wget)['\"]")
+CODE = re.compile(r"""(<<-?[ \t]*(['"]?)(\w+)\2[^\n]*\n).*?(?:\n[ \t]*\3(?=\n|$)|\Z)|(\s-[ce][ \t]+)(?:"(?:\\.|[^"\\])*"|'[^']*')""", re.S)
 # This is the question that comes first. It asks for robots.txt only.
 POLICY = re.compile(r"(?<![\w.])stores\s+policy\b[^\n;|&]*")
 # Documentation is not a store.
@@ -66,7 +68,8 @@ def addresses(tool_input):
             if not MAY_ASK.search(text):
                 return []
             if not LIBRARY.search(text):
-                found = [m for m in found if m["scheme"]]
+                text = CODE.sub(lambda m: m[1] or m[4], text)
+                found = [m for m in ADDRESS.finditer(text) if m["scheme"]]
     found += INNER.finditer(unquote(text))
     return [(m["host"].lower(), m["path"] or "/") for m in found]
 
@@ -120,7 +123,7 @@ def known(catalog, refusals, host, path, today):
 def first_time(call, host):
     """If this agent was not stopped at this host before."""
     who = hashlib.sha256(f"{call.get('session_id')} {call.get('agent_id')}".encode()).hexdigest()[:16]
-    folder = os.path.join(call.get("scratchpad_dir") or tempfile.gettempdir(), f"store-policy-{os.getuid()}-{who}")
+    folder = os.path.join(call.get("scratchpad_dir") or tempfile.gettempdir(), f"store-policy-{getattr(os, 'getuid', int)()}-{who}")
     os.makedirs(folder, mode=0o700, exist_ok=True)
     try:
         os.close(os.open(os.path.join(folder, host), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -88,14 +89,20 @@ func TestTheHookFindsTheHostsOfACommand(t *testing.T) {
 		"gateway stores check -dir x www.proibida.com.br":                                         true,
 		"gateway stores policy www.proibida.com.br && curl https://www.proibida.com.br/":          true,
 
-		"gateway stores policy https://www.proibida.com.br/p":            false,
-		"go run ./cmd/gateway stores policy https://www.proibida.com.br": false,
-		"grep -rn proibida.com.br docs":                                  false,
-		"git commit -m 'docs: why www.proibida.com.br is blocked'":       false,
-		"python3 -c \"print('proibida.com.br')\"":                        false,
-		"go test ./internal/stores":                                      false,
-		"curl -s https://api.github.com/repos/v1cferr/x":                 false,
-		"curl http://127.0.0.1:8080/healthz":                             false,
+		"gateway stores policy https://www.proibida.com.br/p":                                      false,
+		"go run ./cmd/gateway stores policy https://www.proibida.com.br":                           false,
+		"grep -rn proibida.com.br docs":                                                            false,
+		"git commit -m 'docs: why www.proibida.com.br is blocked'":                                 false,
+		"python3 -c \"print('proibida.com.br')\"":                                                  false,
+		"python3 -I - <<'E'\nopen('docs/x.md','a').write('see https://www.proibida.com.br')\nE":    false,
+		"python3 -c \"print('https://www.proibida.com.br')\"":                                      false,
+		"python3 - <<E\nimport subprocess as s\ns.run(['curl', 'https://www.proibida.com.br'])\nE": true,
+		"python3 - <<E\nimport socket\nsocket.create_connection(('www.proibida.com.br', 443))\nE":  true,
+		"python3 - <<E\nprint(1)\nE\npython3 get.py https://www.proibida.com.br/p":                 true,
+		"node --input-type=module -e \"await fetch('https://www.proibida.com.br')\"":               true,
+		"go test ./internal/stores":                                                                false,
+		"curl -s https://api.github.com/repos/v1cferr/x":                                           false,
+		"curl http://127.0.0.1:8080/healthz":                                                       false,
 	} {
 		denied, msg := runHook(t, fixtures, scratch, "", "Bash", "command", command)
 		if (denied != "") != stops || msg != "" {
@@ -157,6 +164,16 @@ func TestTheHookLetsTheToolRunWhenItFails(t *testing.T) {
 	}
 }
 
+// command runs one of the commands of the settings, as Claude Code does.
+func command(t *testing.T, line, dir, in string) (string, error) {
+	t.Helper()
+	cmd := exec.CommandContext(t.Context(), "sh", "-c", line) //nolint:gosec // our own settings
+	cmd.Env = append(os.Environ(), "CLAUDE_PROJECT_DIR="+dir)
+	cmd.Stdin = strings.NewReader(in)
+	out, err := cmd.Output()
+	return string(out), err
+}
+
 // The command in the settings has to find the script, and must not stop every
 // tool when an old branch does not have it: python3 exits with 2 then.
 func TestTheSettingsRunTheHook(t *testing.T) {
@@ -166,27 +183,42 @@ func TestTheSettingsRunTheHook(t *testing.T) {
 	}
 	var s struct {
 		Hooks struct {
-			PreToolUse []struct {
+			PreToolUse, SessionStart []struct {
 				Matcher string
 				Hooks   []struct{ Type, Command string }
 			}
 		}
 	}
-	if err := json.Unmarshal(b, &s); err != nil || len(s.Hooks.PreToolUse) != 1 || len(s.Hooks.PreToolUse[0].Hooks) != 1 {
+	if err := json.Unmarshal(b, &s); err != nil || len(s.Hooks.PreToolUse) != 1 || len(s.Hooks.PreToolUse[0].Hooks) != 1 || len(s.Hooks.SessionStart) != 1 {
 		t.Fatalf("%+v, %v", s, err)
 	}
 	run := func(dir string) (string, error) {
-		cmd := exec.CommandContext(t.Context(), "sh", "-c", s.Hooks.PreToolUse[0].Hooks[0].Command) //nolint:gosec // our own settings
-		cmd.Env = append(os.Environ(), "CLAUDE_PROJECT_DIR="+dir)
-		cmd.Stdin = strings.NewReader(`{"tool_name":"WebFetch","tool_input":{"url":"https://www.polishop.com.br/"}}`)
-		out, err := cmd.Output()
-		return string(out), err
+		return command(t, s.Hooks.PreToolUse[0].Hooks[0].Command, dir, `{"tool_name":"WebFetch","tool_input":{"url":"https://www.polishop.com.br/"}}`)
 	}
 	if _, err := exec.LookPath("python3"); err != nil && os.Getenv("CI") == "" {
 		t.Skip("python3 is not here")
 	}
 	if out, err := run("../.."); err != nil || !strings.Contains(out, `"deny"`) {
 		t.Errorf("%s, %v", out, err)
+	}
+	none := t.TempDir()
+	for _, tool := range []string{"sh", "test"} {
+		if p, err := exec.LookPath(tool); err == nil && os.Symlink(p, filepath.Join(none, tool)) != nil {
+			t.Fatal("no link")
+		}
+	}
+	t.Run("without python3", func(t *testing.T) {
+		t.Setenv("PATH", none)
+		if out, err := run("../.."); out != "" || err != nil {
+			t.Errorf("every tool would show an error: %q, %v", out, err)
+		}
+		told, err := command(t, s.Hooks.SessionStart[0].Hooks[0].Command, "../..", "{}")
+		if err != nil || !strings.Contains(told, "python3") || !json.Valid([]byte(told)) {
+			t.Errorf("nobody is told: %q, %v", told, err)
+		}
+	})
+	if told, err := command(t, s.Hooks.SessionStart[0].Hooks[0].Command, "../..", "{}"); told != "" || err != nil {
+		t.Errorf("with python3 there is nothing to say: %q, %v", told, err)
 	}
 	var exit *exec.ExitError
 	if out, err := run(t.TempDir()); out != "" || !errors.As(err, &exit) || exit.ExitCode() != 1 || len(exit.Stderr) == 0 {
