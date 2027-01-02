@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/v1cferr/opencommerce-gateway/internal/stores"
 )
 
 const testDSN = "postgres://ocg:hunter2-secret@127.0.0.1:5432/opencommerce"
@@ -252,8 +254,8 @@ func TestStoresByName(t *testing.T) {
 		t.Fatalf("%q, %q, %v", cfg.DiscoveryStores, cfg.EgressAllowedDomains, err)
 	}
 	// A store that answers searches needs no sitemap, and no folder for one.
-	cfg, err = Load(env(map[string]string{"OCG_DATABASE_URL": testDSN, "OCG_STORES": "guerra-digital,guerra-digital"}))
-	if err != nil || len(cfg.DiscoveryStores) != 0 || strings.Join(cfg.NuvemshopStores, " ") != "www.guerradigital.com.br" || strings.Join(cfg.EgressAllowedDomains, " ") != "guerradigital.com.br" {
+	cfg, err = Load(env(map[string]string{"OCG_DATABASE_URL": testDSN, "OCG_STORES": "guerra-digital,ciapc,guerra-digital"}))
+	if err != nil || len(cfg.DiscoveryStores) != 0 || strings.Join(cfg.AgentStores[stores.Nuvemshop], " ") != "www.guerradigital.com.br" || strings.Join(cfg.AgentStores[stores.Tray], " ") != "www.ciapc.com.br" || strings.Join(cfg.EgressAllowedDomains, " ") != "guerradigital.com.br ciapc.com.br" {
 		t.Fatalf("%+v, %v", cfg, err)
 	}
 	for _, bad := range []string{"kabun", "pichau"} {

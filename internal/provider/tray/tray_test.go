@@ -344,3 +344,25 @@ func TestTheStoresShareOneLimit(t *testing.T) {
 		t.Errorf("%d calls a minute later", len(s.asked))
 	}
 }
+
+// Confirming a product is worth less than another search.
+func TestConfirmingLeavesCallsForSearches(t *testing.T) {
+	s := &shop{search: found(item("1", "Mouse", "10.00", "")), details: map[string]string{"1": about("1", "10.00", "1", "", "")}}
+	st := New(s, s, fits).Store("www.loja.example")
+	ctx, stop := context.WithTimeout(context.Background(), time.Second)
+	defer stop()
+	for range burst {
+		if got, err := st.Search(ctx, mouse); err != nil && !errors.Is(err, provider.ErrRateLimited) {
+			t.Fatalf("%d offers, %v", len(got), err)
+		}
+	}
+	last := 0
+	for i, a := range s.asked {
+		if a.Params.Name == "products" {
+			last = i
+		}
+	}
+	if after := len(s.asked) - 1 - last; after < reserve-1 {
+		t.Errorf("%d of %d calls were left for searches", after, len(s.asked))
+	}
+}

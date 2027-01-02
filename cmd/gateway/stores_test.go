@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -69,5 +70,50 @@ func TestCheckReadsARealStoreOnlyAsAsked(t *testing.T) {
 	}
 	if market.Requests() != before {
 		t.Error("a store was asked by a command that is wrong")
+	}
+}
+
+// answering is a store whose platform answers searches.
+type answering struct{ posts []string }
+
+func (a *answering) Get(_ context.Context, raw string, _ egress.RedirectCheck) (egress.Response, error) {
+	u, err := url.Parse(raw)
+	return egress.Response{URL: u, StatusCode: 200, FetchedAt: time.Now()}, err
+}
+
+func (a *answering) Post(_ context.Context, to string, _ []byte) (egress.Response, error) {
+	a.posts = append(a.posts, to)
+	text, _ := json.Marshal(`{"products":[{"product_id":"1","name":"Teclado","url":"teclado","price":{"value":"10.00","currency":"BRL"}}]}`)
+	return egress.Response{StatusCode: 200, FetchedAt: time.Now(), Body: []byte(`{"result":{"content":[{"type":"text","text":` + string(text) + `}]}}`)}, nil
+}
+
+func TestCheckSearchesAStoreThatAnswersAgents(t *testing.T) {
+	shop := &answering{}
+	o := app.Options{Fetcher: func(egress.Config) jsonld.Fetcher { return shop }}
+	none := func(string) string { return "" }
+	var out bytes.Buffer
+	for _, args := range [][]string{{"check", "-query", "mouse", "-by", "tray", "www.loja.example"}, {"check", "-query", "mouse", "ciapc"}} {
+		out.Reset()
+		if err := runStores(context.Background(), args, none, &out, &out, o); err != nil {
+			t.Fatal(err)
+		}
+		var r checked
+		if err := json.Unmarshal(out.Bytes(), &r); err != nil || r.Problem != "" || r.Query != "mouse" || r.Shows.Offers != 1 || r.Shows.Price != 1 || r.Shows.Stock != 0 {
+			t.Errorf("%v: %s, %v", args, out.String(), err)
+		}
+	}
+	if len(shop.posts) != 2 || shop.posts[1] != "https://www.ciapc.com.br/mcp-app/storefront" {
+		t.Errorf("asked %v", shop.posts)
+	}
+	for _, args := range [][]string{{"check", "-query", "mouse", "www.loja.example"}, {"check", "-by", "tray", "-dir", "x", "www.loja.example"}, {"check", "-query", "mouse", "kabum"}} {
+		if err := runStores(context.Background(), args, none, &out, &out, o); err == nil {
+			t.Errorf("%v: accepted", args)
+		}
+	}
+	if err := runStores(context.Background(), []string{"check", "-query", "x", "-by", "magic", "www.loja.example"}, none, &out, &out, o); err != nil || !strings.Contains(out.String(), "nobody knows") {
+		t.Errorf("a platform nobody made: %v, %s", err, out.String())
+	}
+	if len(shop.posts) != 2 {
+		t.Errorf("asked %v", shop.posts)
 	}
 }

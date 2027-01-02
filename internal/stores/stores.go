@@ -58,8 +58,11 @@ const (
 // Search names a way to ask a store that is better than reading its sitemap.
 type Search string
 
-// Nuvemshop is the endpoint for agents of that platform.
-const Nuvemshop Search = "nuvemshop"
+// The endpoints for agents of platforms of stores.
+const (
+	Nuvemshop Search = "nuvemshop"
+	Tray      Search = "tray"
+)
 
 // Store is one entry of the catalog.
 type Store struct {
@@ -146,7 +149,7 @@ func parse(b []byte) ([]Store, error) {
 		if s.Advice != "" && s.Advice != Activate && s.Why == "" {
 			bad("advice %q needs a why", s.Advice)
 		}
-		if s.Search != "" && s.Search != Nuvemshop {
+		if s.Search != "" && s.Search != Nuvemshop && s.Search != Tray {
 			bad("search %q is not known", s.Search)
 		}
 		switch s.Status {
