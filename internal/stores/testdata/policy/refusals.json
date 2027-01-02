@@ -1,0 +1,9 @@
+{
+  "platforms": ["imagens.example"],
+  "refusals": [
+    {"hosts": ["recusou", "www.outra.example"], "day": "2027-01-01", "again": "9999-01-01", "why": "It answered 429.", "written": "docs/STORES.md"},
+    {"hosts": ["passou", "proibida"], "day": "2000-01-01", "again": "2000-02-01", "why": "It answered 429.", "written": "docs/STORES.md"},
+    {"hosts": ["fechada"], "day": "2027-01-01", "why": "Its robots.txt closes everything.", "written": "docs/STORES.md"},
+    {"hosts": ["*"], "paths": ["/api/busca/"], "day": "2027-01-01", "why": "The search of this platform needs a yes.", "written": "docs/STORES.md"}
+  ]
+}

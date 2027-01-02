@@ -1,0 +1,10 @@
+[
+  {"id": "aberta", "name": "Aberta", "host": "www.aberta.com.br", "sells": [], "status": "candidate", "terms": "silent", "terms_url": "https://www.aberta.com.br/termos", "checked": "2027-01-01", "note": "Nothing against it."},
+  {"id": "aconselhada", "name": "Aconselhada", "host": "aconselhada.com.br", "sells": [], "status": "candidate", "terms": "not-found", "checked": "2027-01-01", "advice": "limits", "why": "Product pages only.", "note": "Reviewed."},
+  {"id": "bloqueada", "name": "Bloqueada", "host": "loja.bloqueada.com.br", "sells": [], "status": "blocked", "terms": "unread", "checked": "2027-01-01", "note": "It refuses automated visitors."},
+  {"id": "nao-aconselhada", "name": "Não aconselhada", "host": "www.naoaconselhada.com.br", "sells": [], "status": "candidate", "terms": "unread", "checked": "2027-01-01", "advice": "no", "why": "A person has to read its terms.", "note": "Not read."},
+  {"id": "pergunte", "name": "Pergunte", "host": "www.pergunte.com.br", "sells": [], "status": "candidate", "terms": "silent", "terms_url": "https://www.pergunte.com.br/termos", "checked": "2027-01-01", "advice": "ask", "why": "It refuses others by name.", "note": "Ask it."},
+  {"id": "pessoal", "name": "Pessoal", "host": "www.pessoal.com.br", "sells": [], "status": "candidate", "terms": "personal-use", "terms_url": "https://www.pessoal.com.br/termos", "checked": "2027-01-01", "note": "Personal use only."},
+  {"id": "proibida", "name": "Proibida", "host": "www.proibida.com.br", "sells": [], "status": "blocked", "terms": "forbidden", "terms_url": "https://www.proibida.com.br/termos", "checked": "2027-01-01", "note": "Its terms do not allow robots."},
+  {"id": "sem-termos", "name": "Sem termos", "host": "www.semtermos.com.br", "sells": [], "status": "candidate", "terms": "not-found", "checked": "2027-01-01", "note": "Nobody reviewed it."}
+]

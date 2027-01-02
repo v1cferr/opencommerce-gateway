@@ -3,6 +3,7 @@
 //	gateway              HTTP server: REST under /v1 and MCP at /mcp
 //	gateway mcp          MCP over stdio, for local agents (no database, no port)
 //	gateway remote       a few tools that only read, for agents elsewhere
+//	gateway stores       the stores it knows, and the policy of a host
 //	gateway healthcheck  probe used by the container healthcheck
 package main
 
@@ -58,6 +59,10 @@ func main() {
 	}
 	if len(os.Args) > 1 && os.Args[1] == "stores" {
 		if err := runStores(ctx, os.Args[2:], os.Getenv, os.Stdout, os.Stderr, world); err != nil {
+			var code exitCode
+			if errors.As(err, &code) {
+				os.Exit(int(code))
+			}
 			fmt.Fprintln(os.Stderr, "gateway stores:", err)
 			os.Exit(1)
 		}

@@ -61,9 +61,9 @@ Which Brazilian stores on VTEX could this gateway read, in which way, and how ma
 
 1. Its file closes `/api/` in a group for one other robot, and the parser reads it as open. What it means is clear, so it counts as closed.
 2. It has no robots.txt.
-3. The first look at their terms missed the clause. Their pages were not read again, and both are blocked in the catalog.
+3. The first look at their terms missed the clause. The lists of their pages were deleted, their pages were not read again, and both are blocked in the catalog. See [Policy before collection](POLICY-FIRST.md).
 
-"The search said 429" is the answer to the first call, with the reason `bot`. Nobody asked those stores again that day, so their pages were not tried either.
+"The search said 429" is the answer to the first call, with the reason `bot`. Nobody asked those stores again that day, so their pages were not tried either. The 18 calls were made before it was decided that this search needs a yes first. It is not asked any more.
 
 ## What the gateway can reach
 
