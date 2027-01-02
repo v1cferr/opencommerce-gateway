@@ -54,6 +54,9 @@ func Questions(r io.Reader) ([]Question, error) {
 type StoreSet struct {
 	Name   string
 	Config config.Config
+	// Everyone asks all of the stores every question, instead of those that seem
+	// to have what it is about.
+	Everyone bool
 }
 
 // CoverageInput says what to compare.
@@ -63,6 +66,10 @@ type CoverageInput struct {
 	Options   app.Options
 	// MaxRequests bounds the requests to stores; 0 is no bound.
 	MaxRequests int
+	// Keep, when set, gets every answer of the stores, which Replay then gives
+	// again without asking them. Its content is theirs, and stays private.
+	Keep   io.Writer
+	Replay io.Reader
 }
 
 // CoverageReport says what each set of stores gave.
@@ -85,9 +92,19 @@ type SetCoverage struct {
 	// Confirmed sums, for each question, the offers that fit it with a price
 	// and a stock that are confirmed.
 	Confirmed int `json:"confirmed"`
+	// Serving sums the offers of each question that its words, its price and its
+	// stock speak for, and Known those of all sets together.
+	Serving int `json:"serving"`
+	Known   int `json:"known"`
+	// NotAsked sums the stores that each question left out.
+	NotAsked int                       `json:"not_asked"`
+	Why      map[federation.Reason]int `json:"why_not_asked,omitempty"`
 	// Compared counts the questions where two or more merchants have such offers.
-	Compared    int                `json:"compared"`
-	Requests    int                `json:"requests"`
+	Compared int `json:"compared"`
+	Requests int `json:"requests"`
+	// Again are the requests when each question comes a second time at once, as
+	// from an agent that looks closer.
+	Again       int                `json:"requests_again"`
 	MedianMilli float64            `json:"median_ms"`
 	WorstMilli  float64            `json:"worst_ms"`
 	Questions   []QuestionCoverage `json:"questions"`
@@ -103,7 +120,10 @@ type QuestionCoverage struct {
 	Unread    int    `json:"unread"` // pages that fit, and were not read
 	// Confirmed counts offers that could be recommended, and Sellers their
 	// merchants.
-	Confirmed  int             `json:"confirmed"`
+	Confirmed int `json:"confirmed"`
+	// Serving are the offers of SetCoverage.Serving.
+	Serving    []string        `json:"serving,omitempty"`
+	NotAsked   int             `json:"not_asked,omitempty"`
 	Sellers    int             `json:"sellers"`
 	ToCheck    int             `json:"to_check"`
 	OverBudget bool            `json:"over_budget,omitempty"`
@@ -112,6 +132,7 @@ type QuestionCoverage struct {
 	Title      string          `json:"title,omitempty"`
 	Partial    bool            `json:"partial"`
 	Requests   int             `json:"requests"`
+	Again      int             `json:"requests_again"`
 	Millis     float64         `json:"ms"`
 	Error      string          `json:"error,omitempty"`
 }
@@ -142,7 +163,15 @@ func Coverage(ctx context.Context, in CoverageInput, logger *slog.Logger) (Cover
 		return remembering{mem, in.Options.Fetcher(c)}
 	}
 	rep := CoverageReport{At: time.Now().UTC()}
+	if in.Replay != nil {
+		last, err := mem.load(in.Replay)
+		if err != nil {
+			return rep, err
+		}
+		o.Now = func() time.Time { return last }
+	}
 	for _, set := range in.Sets {
+		o.Everyone = set.Everyone
 		svc, stores, err := app.NewService(set.Config, logger, o)
 		if err != nil {
 			return rep, err
@@ -159,13 +188,14 @@ func Coverage(ctx context.Context, in CoverageInput, logger *slog.Logger) (Cover
 			}
 		}
 		wg.Wait()
-		sc := SetCoverage{Name: set.Name}
+		sc := SetCoverage{Name: set.Name, Why: map[federation.Reason]int{}}
 		merchants, scores := map[string]bool{}, map[string]*StoreScore{}
 		var took []float64
 		for _, q := range in.Questions {
-			x := askCoverage(ctx, svc, q, mem, merchants, scores)
+			x := askCoverage(ctx, svc, q, mem, merchants, scores, sc.Why)
 			sc.Questions = append(sc.Questions, x)
 			sc.Raw, sc.Unique, sc.Confirmed, sc.Requests = sc.Raw+x.Raw, sc.Unique+x.Unique, sc.Confirmed+x.Confirmed, sc.Requests+x.Requests
+			sc.Serving, sc.NotAsked, sc.Again = sc.Serving+len(x.Serving), sc.NotAsked+x.NotAsked, sc.Again+x.Again
 			if x.Pick != nil {
 				sc.Answered++
 			}
@@ -181,14 +211,35 @@ func Coverage(ctx context.Context, in CoverageInput, logger *slog.Logger) (Cover
 		slices.SortFunc(sc.Stores, func(a, b StoreScore) int { return cmp.Compare(a.Store, b.Store) })
 		rep.Sets = append(rep.Sets, sc)
 	}
+	known := 0
+	for i := range in.Questions {
+		all := map[string]bool{}
+		for _, s := range rep.Sets {
+			for _, id := range s.Questions[i].Serving {
+				all[id] = true
+			}
+		}
+		known += len(all)
+	}
+	for i := range rep.Sets {
+		rep.Sets[i].Known = known
+	}
 	rep.Requests = mem.real
+	if in.Keep != nil {
+		if err := mem.save(in.Keep); err != nil {
+			return rep, err
+		}
+	}
+	if mem.closed && mem.refused > 0 {
+		return rep, fmt.Errorf("%w: %d of them, so the numbers are too low", errNotKept, mem.refused)
+	}
 	if mem.refused > 0 {
 		return rep, fmt.Errorf("bench: %d requests were not made, over the limit of %d: the numbers are too low", mem.refused, in.MaxRequests)
 	}
 	return rep, ctx.Err()
 }
 
-func askCoverage(ctx context.Context, svc *service.Service, q Question, mem *memory, merchants map[string]bool, scores map[string]*StoreScore) QuestionCoverage {
+func askCoverage(ctx context.Context, svc *service.Service, q Question, mem *memory, merchants map[string]bool, scores map[string]*StoreScore, why map[federation.Reason]int) QuestionCoverage {
 	x := QuestionCoverage{Question: q.Text}
 	if q.Max != "" {
 		x.Question += ", at most " + q.Max
@@ -202,10 +253,25 @@ func askCoverage(ctx context.Context, svc *service.Service, q Question, mem *mem
 	}
 	// What pages said is kept for some minutes, so this asks for little more. It
 	// has what a store could not answer in time or under its limit before.
-	all, err := svc.SearchProducts(ctx, service.SearchInput{Query: q.Text, Limit: service.MaxResults})
+	before = mem.count()
+	again := service.SearchInput{Query: q.Text, Limit: service.MaxResults}
+	all, err := svc.SearchProducts(ctx, again)
 	if err != nil {
 		x.Error = err.Error()
 		return x
+	}
+	x.Again = mem.count() - before
+	again.MaxPrice = q.Max
+	if serves, err := again.Serves(); err == nil {
+		for _, o := range all.Offers {
+			if serves(o) {
+				x.Serving = append(x.Serving, o.ID)
+			}
+		}
+	}
+	x.NotAsked = len(rec.NotAsked)
+	for _, n := range rec.NotAsked {
+		why[n.Reason]++
 	}
 	for _, s := range all.Sources {
 		x.Raw += s.Offers
@@ -264,7 +330,8 @@ func from(o commerce.Offer, source string) bool {
 // memory answers again what a store already answered, after the time that it
 // took, so that sets of stores see the same pages and no store is asked twice.
 type memory struct {
-	most int // requests that stores may get; 0 is no bound
+	most   int  // requests that stores may get; 0 is no bound
+	closed bool // no store may get any
 
 	mu      sync.Mutex
 	kept    map[string]*remembered
@@ -291,6 +358,11 @@ func (m *memory) ask(ctx context.Context, key string, do func(hop func()) (egres
 	m.mu.Lock()
 	k, was := m.kept[key]
 	if !was {
+		if m.closed {
+			m.refused++
+			m.mu.Unlock()
+			return egress.Response{}, errNotKept
+		}
 		if m.most > 0 && m.real >= m.most {
 			m.refused++
 			m.mu.Unlock()
@@ -360,6 +432,13 @@ func (r remembering) Post(ctx context.Context, raw string, body []byte) (egress.
 	return r.m.ask(ctx, raw+" "+string(body), func(func()) (egress.Response, error) { return p.Post(ctx, raw, body) })
 }
 
+func share(n, of int) string {
+	if of == 0 {
+		return "-"
+	}
+	return fmt.Sprintf("%.0f%%", 100*float64(n)/float64(of))
+}
+
 // Write shows the report as Markdown.
 func (r CoverageReport) Write(w io.Writer) error {
 	var b strings.Builder
@@ -379,8 +458,12 @@ func (r CoverageReport) Write(w io.Writer) error {
 		{"Offers read, raw", func(s SetCoverage) string { return fmt.Sprint(s.Raw) }},
 		{"Offers, unique", func(s SetCoverage) string { return fmt.Sprint(s.Unique) }},
 		{"Offers that fit, with price and stock confirmed", func(s SetCoverage) string { return fmt.Sprint(s.Confirmed) }},
+		{"Of those that any set found, by words, price and stock", func(s SetCoverage) string { return fmt.Sprintf("%d of %d", s.Serving, s.Known) }},
+		{"Unique offers that are such", func(s SetCoverage) string { return share(s.Serving, s.Unique) }},
+		{"Stores left out, over all questions", func(s SetCoverage) string { return fmt.Sprint(s.NotAsked) }},
 		{"Merchants with any offer", func(s SetCoverage) string { return fmt.Sprint(s.Merchants) }},
 		{"Requests to stores", func(s SetCoverage) string { return fmt.Sprint(s.Requests) }},
+		{"Requests when each is asked again at once", func(s SetCoverage) string { return fmt.Sprint(s.Again) }},
 		{"Time of an answer, median and worst", func(s SetCoverage) string { return fmt.Sprintf("%.1f s, %.1f s", s.MedianMilli/1e3, s.WorstMilli/1e3) }},
 	} {
 		p("| %s |", l.name)
