@@ -111,6 +111,7 @@ type SearchInput struct {
 	GTIN     string `json:"gtin,omitempty" jsonschema:"optional exact item (GTIN-8, 12, 13 or 14)"`
 	MPN      string `json:"mpn,omitempty" jsonschema:"optional manufacturer part number, e.g. AB01-04640100"`
 	NewOnly  bool   `json:"new_only,omitempty" jsonschema:"leave out offers stated as used or refurbished"`
+	Strategy string `json:"strategy,omitempty" jsonschema:"how far to search. balanced (default) asks until five shops have something to recommend, or all were asked; fast stops at two, and takes at most 6 seconds; comprehensive asks every shop that the limits allow, in up to 27 seconds"`
 
 	// See provider.SearchQuery.
 	brief  bool
@@ -136,7 +137,7 @@ type SearchOutput struct {
 }
 
 func (in SearchInput) parse() (provider.SearchQuery, resolve.Constraints, error) {
-	q := provider.SearchQuery{Text: strings.TrimSpace(in.Query), Limit: in.Limit, Brief: in.brief, Prefer: in.prefer}
+	q := provider.SearchQuery{Text: strings.TrimSpace(in.Query), Limit: in.Limit, Brief: in.brief, Prefer: in.prefer, Strategy: provider.Strategy(in.Strategy)}
 	if n := utf8.RuneCountInString(q.Text); n == 0 || n > MaxQueryRunes {
 		return q, resolve.Constraints{}, invalid("query must have 1 to %d characters", MaxQueryRunes)
 	}
@@ -144,6 +145,11 @@ func (in SearchInput) parse() (provider.SearchQuery, resolve.Constraints, error)
 		return q, resolve.Constraints{}, invalid("limit must be 1 to %d", MaxResults)
 	}
 	q.Limit = cmp.Or(q.Limit, usualResults)
+	switch q.Strategy {
+	case "", provider.Fast, provider.Balanced, provider.Comprehensive:
+	default:
+		return q, resolve.Constraints{}, invalid("strategy must be fast, balanced or comprehensive")
+	}
 	if in.CEP != "" {
 		cep, err := commerce.ParseCEP(in.CEP)
 		if err != nil {
@@ -232,9 +238,10 @@ func (s *Service) SearchProducts(ctx context.Context, in SearchInput) (SearchOut
 
 // CompareInput compares merchants selling one exact item.
 type CompareInput struct {
-	Query string `json:"query" jsonschema:"search text that finds the item, e.g. its model name"`
-	GTIN  string `json:"gtin" jsonschema:"the exact item to compare (GTIN-8, 12, 13 or 14)"`
-	CEP   string `json:"cep,omitempty" jsonschema:"optional Brazilian postal code (8 digits)"`
+	Query    string `json:"query" jsonschema:"search text that finds the item, e.g. its model name"`
+	GTIN     string `json:"gtin" jsonschema:"the exact item to compare (GTIN-8, 12, 13 or 14)"`
+	CEP      string `json:"cep,omitempty" jsonschema:"optional Brazilian postal code (8 digits)"`
+	Strategy string `json:"strategy,omitempty" jsonschema:"how far to search. balanced (default) asks until five shops have something to recommend, or all were asked; fast stops at two, and takes at most 6 seconds; comprehensive asks every shop that the limits allow, in up to 27 seconds"`
 }
 
 // CompareOutput lists offers for one item, cheapest trusted price first.
@@ -257,7 +264,7 @@ func (s *Service) CompareOffers(ctx context.Context, in CompareInput) (CompareOu
 	if strings.TrimSpace(in.GTIN) == "" {
 		return CompareOutput{}, invalid("gtin is required")
 	}
-	res, err := s.SearchProducts(ctx, SearchInput{Query: in.Query, CEP: in.CEP, GTIN: in.GTIN, Limit: MaxResults})
+	res, err := s.SearchProducts(ctx, SearchInput{Query: in.Query, CEP: in.CEP, GTIN: in.GTIN, Limit: MaxResults, Strategy: in.Strategy})
 	if err != nil {
 		return CompareOutput{}, err
 	}

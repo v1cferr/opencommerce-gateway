@@ -181,7 +181,7 @@ func TestTheSameQuestionAsksFewer(t *testing.T) {
 			{Text: "furadeira"}, {Text: "furadeira impacto"}, {Text: "furadeira de impacto 220v"}, {Text: "cortador de grama"}, {Text: "cortador de grama elétrico"},
 			{Text: "ração"}, {Text: "ração para cães", Max: "60.00"}, {Text: "bota"}, {Text: "bota de couro"}, {Text: "coleira de couro"},
 		},
-		Sets:    []StoreSet{{Name: "everyone", Config: cfg, Everyone: true}, {Name: "chosen", Config: cfg}},
+		Sets:    []StoreSet{{Name: "everyone", Config: cfg, Everyone: true}, {Name: "chosen", Config: cfg, Strategy: "fast"}},
 		Options: app.Options{Gap: -1, Fetcher: func(egress.Config) jsonld.Fetcher { return market }},
 	}, slog.New(slog.DiscardHandler))
 	if err != nil {

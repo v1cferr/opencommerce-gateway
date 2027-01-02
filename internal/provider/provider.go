@@ -100,11 +100,25 @@ type SearchQuery struct {
 	// Known are pages of products that the gateway read before, of any store. A
 	// source that reads pages reads its own again, if they fit and there is room.
 	Known []Listing
+	// Strategy says how far the search goes, and is Balanced when empty.
+	Strategy Strategy
 	// Aim, when set, says what the search is for. Then not every source has to
 	// be asked: those that seem to have nothing are left out while others bring
 	// enough.
 	Aim *Aim
 }
+
+// Strategy is what matters most to who searches.
+type Strategy string
+
+const (
+	// Fast: an answer soon, for few requests.
+	Fast Strategy = "fast"
+	// Balanced: enough merchants to compare, in the usual time.
+	Balanced Strategy = "balanced"
+	// Comprehensive: all that the limits allow.
+	Comprehensive Strategy = "comprehensive"
+)
 
 // Aim tells the offers that are good for a search from the others.
 type Aim struct {

@@ -37,13 +37,14 @@ func sold(id, providerID string) commerce.Offer {
 	return o
 }
 
-func serving(o commerce.Offer) bool { return strings.HasPrefix(o.ID, "ok") }
+func serves(o commerce.Offer) bool { return strings.HasPrefix(o.ID, "ok") }
 
 // named says if the title of an offer has the words, here in its id.
 func named(o commerce.Offer) bool { return !strings.HasPrefix(o.ID, "no") }
 
+// about is a fast question, which two merchants are enough for.
 func about(words ...string) provider.SearchQuery {
-	return provider.SearchQuery{Text: strings.Join(words, " "), Aim: &provider.Aim{Question: strings.Join(words, " "), Has: named, Serves: serving}}
+	return provider.SearchQuery{Strategy: provider.Fast, Text: strings.Join(words, " "), Aim: &provider.Aim{Question: strings.Join(words, " "), Has: named, Serves: serves}}
 }
 
 var asked = about("q")
@@ -125,6 +126,104 @@ func TestTheOthersAreAskedWhenTheFirstBringTooLittle(t *testing.T) {
 			if got := fs[3].calls.Load() == 1; got != x.all || len(res.NotAsked) == 1 == x.all || len(res.Sources) == 4 != x.all {
 				t.Errorf("zz asked: %v, %+v", got, res)
 			}
+		})
+	}
+}
+
+// Two merchants end no search by themselves. Until there are as many as the
+// strategy wants, those that may have it are asked. Those that seem to have
+// nothing are asked when there is little else, or when everything is wanted.
+func TestHowFarEachStrategyGoes(t *testing.T) {
+	// The first five are always asked, and one of the three that share a limit.
+	names := []string{"aa", "bb", "cc", "dd", "ee", "no-s1", "no-s2", "no-s3", "no-y", "no-z"}
+	for name, x := range map[string]struct {
+		strategy provider.Strategy
+		serve    int // merchants in the first round
+		asked    int
+	}{
+		"fast, one":                {provider.Fast, 1, 10},
+		"fast, two":                {provider.Fast, 2, 6},
+		"balanced, one":            {provider.Balanced, 1, 10},
+		"balanced, two":            {provider.Balanced, 2, 8},
+		"balanced, four":           {provider.Balanced, 4, 8},
+		"balanced, five":           {provider.Balanced, 5, 6},
+		"nothing said, two":        {"", 2, 8},
+		"comprehensive, all":       {provider.Comprehensive, 5, 10},
+		"comprehensive, not a one": {provider.Comprehensive, 0, 10},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fs, reg := town(names...), provider.NewRegistry()
+			for i, f := range fs {
+				if i >= x.serve && i < 5 {
+					f.fn = returns(sold("no-"+f.id, f.id))
+				}
+				var p provider.Provider = f
+				if i >= 5 && i < 8 {
+					p = sharing{f, 1}
+				}
+				if err := reg.Register(p); err != nil {
+					t.Fatal(err)
+				}
+			}
+			q := asked
+			q.Strategy = x.strategy
+			res := search(t, NewRouter(reg, br, discard, append(costly(names...), WithList("no-y", &list{sight: nothing}), WithList("no-z", &list{sight: nothing}))...), q)
+			if len(res.Sources) != x.asked || len(res.NotAsked) != len(names)-x.asked {
+				t.Errorf("asked %d: %+v", len(res.Sources), res.NotAsked)
+			}
+		})
+	}
+}
+
+// Who wants everything also wants who just said no.
+func TestComprehensiveAsksAgain(t *testing.T) {
+	names := []string{"aa", "bb", "cc", "dd"}
+	fs := town(names...)
+	fs[3].fn = returns()
+	r := router(t, costly(names...), fs...)
+	q := asked
+	for i, x := range []struct {
+		strategy provider.Strategy
+		calls    int32
+	}{{provider.Fast, 1}, {provider.Balanced, 1}, {provider.Comprehensive, 2}} {
+		q.Strategy = x.strategy
+		search(t, r, q)
+		if got := fs[3].calls.Load(); int32(got) != x.calls {
+			t.Errorf("%d: asked %d times, want %d", i, got, x.calls)
+		}
+	}
+}
+
+// A fast search is over soon, with what came until then, and it is not the fault
+// of a store that needs longer.
+func TestAFastSearchIsOverSoon(t *testing.T) {
+	for _, x := range []struct {
+		strategy provider.Strategy
+		took     time.Duration
+		outcome  Outcome
+	}{{provider.Fast, 6 * time.Second, OutcomeTimeout}, {provider.Balanced, 15 * time.Second, OutcomeOK}} {
+		t.Run(string(x.strategy), func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				fs := town("aa", "bb", "zz")
+				fs[2].fn = func(ctx context.Context, _ provider.SearchQuery) ([]commerce.Offer, error) {
+					select {
+					case <-time.After(15 * time.Second):
+						return nil, nil
+					case <-ctx.Done():
+						return nil, ctx.Err()
+					}
+				}
+				r := router(t, []Option{WithPolicy("zz", Policy{Timeout: time.Minute, RatePerSecond: 1, Burst: 9, FailureThreshold: 1, Cooldown: time.Hour, Asks: true})}, fs...)
+				q := asked
+				q.Strategy = x.strategy
+				for range 2 {
+					start := time.Now()
+					res := search(t, r, q)
+					if d := time.Since(start); d != x.took || report(t, res, "zz").Outcome != x.outcome || len(res.Offers) != 2 {
+						t.Errorf("took %s: %+v", d, res.Sources)
+					}
+				}
+			})
 		})
 	}
 }
@@ -251,12 +350,12 @@ func TestTheSecondRoundHasLittleTime(t *testing.T) {
 				t.Errorf("%+v", res.Sources)
 			}
 		}
-		if d := time.Since(start); d != 3*againTime {
+		if d := time.Since(start); d != 3*plans[provider.Fast].again {
 			t.Errorf("took %s", d)
 		}
 	})
 	fs, r := build()
-	r.total = time.Millisecond // it is over before the second round
+	r.plans = map[provider.Strategy]plan{provider.Fast: {merchants: 2, total: time.Second, again: time.Second}} // it is over before the second round
 	res := search(t, r, asked)
 	if fs[3].calls.Load() != 0 || len(res.NotAsked) != 1 || res.NotAsked[0].Reason != ReasonNothingListed {
 		t.Errorf("%+v", res)
@@ -327,7 +426,7 @@ func TestAStoreThatServedDidNotHaveNothing(t *testing.T) {
 	names := []string{"aa", "bb", "cc", "zz"}
 	r := router(t, costly(names...), town(names...)...)
 	q := asked
-	q.Aim = &provider.Aim{Question: "q", Serves: serving, Has: func(commerce.Offer) bool { return false }}
+	q.Aim = &provider.Aim{Question: "q", Serves: serves, Has: func(commerce.Offer) bool { return false }}
 	for range 2 {
 		if got := search(t, r, q).NotAsked; len(got) != 0 {
 			t.Errorf("%+v", got)

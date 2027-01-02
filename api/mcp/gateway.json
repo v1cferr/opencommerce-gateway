@@ -1,5 +1,5 @@
 {
-  "version": "1.3",
+  "version": "1.4",
   "tools": {
     "compare_offers": {
       "readOnlyHint": true,
@@ -9,7 +9,8 @@
       "input": {
         "cep": "string",
         "gtin": "string required",
-        "query": "string required"
+        "query": "string required",
+        "strategy": "string"
       },
       "output": {
         "cheapest": "string",
@@ -1342,7 +1343,8 @@
         "mpn": "string",
         "new_only": "boolean",
         "price_basis": "string",
-        "query": "string required"
+        "query": "string required",
+        "strategy": "string"
       },
       "output": {
         "alternatives": "array|null required",
@@ -2363,7 +2365,8 @@
         "max_price": "string",
         "mpn": "string",
         "new_only": "boolean",
-        "query": "string required"
+        "query": "string required",
+        "strategy": "string"
       },
       "output": {
         "assessments": "object",

@@ -29,19 +29,20 @@ func runCoverage(ctx context.Context, args []string, stdout, stderr io.Writer, o
 	set := func(everyone bool) func(string) error {
 		return func(s string) error {
 			name, ids, ok := strings.Cut(s, "=")
+			name, strategy, _ := strings.Cut(name, ":")
 			if !ok {
-				return errors.New("say it as name=store,store")
+				return errors.New("say it as name=store,store or name:strategy=store,store")
 			}
 			env := map[string]string{"OCG_STORES": ids, "OCG_DISCOVERY_DIR": filepath.Join(*dir, "lists")}
 			cfg, err := config.LoadTools(func(k string) string { return env[k] })
 			if err != nil {
 				return err
 			}
-			sets = append(sets, bench.StoreSet{Name: name, Config: cfg, Everyone: everyone})
+			sets = append(sets, bench.StoreSet{Name: name, Config: cfg, Everyone: everyone, Strategy: strategy})
 			return nil
 		}
 	}
-	f.Func("stores", "ids of the catalog, separated by commas; give it once for each set, such as first=kabum,patoloco", set(false))
+	f.Func("stores", "ids of the catalog, separated by commas; give it once for each set, such as first=kabum,patoloco or quick:fast=kabum,patoloco", set(false))
 	f.Func("everyone", "as -stores, and each question goes to all of them", set(true))
 	if err := f.Parse(args); err != nil {
 		return err

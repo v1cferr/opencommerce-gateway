@@ -5,6 +5,7 @@
 package federation
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -89,9 +90,10 @@ type Router struct {
 	region  provider.Region
 	sources []*guarded
 
-	everyone                   bool
-	now                        func() time.Time
-	total, again, least, scout time.Duration // see searchTime
+	everyone bool
+	now      func() time.Time
+	plans    map[provider.Strategy]plan
+	scout    time.Duration // see scoutTime
 }
 
 // Option customizes a Router.
@@ -119,7 +121,7 @@ func NewRouter(reg *provider.Registry, region provider.Region, logger *slog.Logg
 	for _, opt := range opts {
 		opt(&o)
 	}
-	r := &Router{logger: logger, region: region, everyone: o.everyone, now: o.now, total: searchTime, again: againTime, least: leastTime, scout: scoutTime}
+	r := &Router{logger: logger, region: region, everyone: o.everyone, now: o.now, plans: plans, scout: scoutTime}
 	for _, s := range reg.Searchers() {
 		pol, ok := o.policies[s.Info().ID]
 		if !ok {
@@ -165,10 +167,19 @@ func (r *Router) Search(ctx context.Context, q provider.SearchQuery) (Result, er
 		})
 	}
 	first, later := r.choose(ctx, sources, q)
-	answers := r.askAll(ctx, first, q)
-	if len(later) > 0 && !enough(answers, q) {
+	p, ok := r.plans[cmp.Or(q.Strategy, provider.Balanced)]
+	if !ok {
+		return Result{}, fmt.Errorf("federation: no such strategy: %q", q.Strategy)
+	}
+	soon, cancel := ctx, context.CancelFunc(func() {})
+	if p.hurry {
+		soon, cancel = context.WithDeadline(ctx, start.Add(p.total))
+	}
+	defer cancel()
+	answers := r.askAll(soon, first, q)
+	if len(later) > 0 {
 		var more []answer
-		more, later = r.askAgain(ctx, start, later, q)
+		more, later = r.askAgain(ctx, p, start, serving(answers, q), later, q)
 		answers = append(answers, more...)
 	}
 	for _, l := range later {

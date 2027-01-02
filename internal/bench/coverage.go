@@ -54,6 +54,8 @@ func Questions(r io.Reader) ([]Question, error) {
 type StoreSet struct {
 	Name   string
 	Config config.Config
+	// Strategy is that of its questions: service.SearchInput.
+	Strategy string
 	// Everyone asks all of the stores every question, instead of those that seem
 	// to have what it is about.
 	Everyone bool
@@ -192,7 +194,7 @@ func Coverage(ctx context.Context, in CoverageInput, logger *slog.Logger) (Cover
 		merchants, scores := map[string]bool{}, map[string]*StoreScore{}
 		var took []float64
 		for _, q := range in.Questions {
-			x := askCoverage(ctx, svc, q, mem, merchants, scores, sc.Why)
+			x := askCoverage(ctx, svc, set.Strategy, q, mem, merchants, scores, sc.Why)
 			sc.Questions = append(sc.Questions, x)
 			sc.Raw, sc.Unique, sc.Confirmed, sc.Requests = sc.Raw+x.Raw, sc.Unique+x.Unique, sc.Confirmed+x.Confirmed, sc.Requests+x.Requests
 			sc.Serving, sc.NotAsked, sc.Again = sc.Serving+len(x.Serving), sc.NotAsked+x.NotAsked, sc.Again+x.Again
@@ -239,13 +241,13 @@ func Coverage(ctx context.Context, in CoverageInput, logger *slog.Logger) (Cover
 	return rep, ctx.Err()
 }
 
-func askCoverage(ctx context.Context, svc *service.Service, q Question, mem *memory, merchants map[string]bool, scores map[string]*StoreScore, why map[federation.Reason]int) QuestionCoverage {
+func askCoverage(ctx context.Context, svc *service.Service, strategy string, q Question, mem *memory, merchants map[string]bool, scores map[string]*StoreScore, why map[federation.Reason]int) QuestionCoverage {
 	x := QuestionCoverage{Question: q.Text}
 	if q.Max != "" {
 		x.Question += ", at most " + q.Max
 	}
 	before, start := mem.count(), time.Now()
-	rec, err := svc.RecommendProducts(ctx, service.RecommendInput{Query: q.Text, MaxPrice: q.Max, Alternatives: service.MaxAlternatives})
+	rec, err := svc.RecommendProducts(ctx, service.RecommendInput{Query: q.Text, MaxPrice: q.Max, Alternatives: service.MaxAlternatives, Strategy: strategy})
 	x.Millis, x.Requests = float64(time.Since(start).Milliseconds()), mem.count()-before
 	if err != nil {
 		x.Error = err.Error()
@@ -254,7 +256,7 @@ func askCoverage(ctx context.Context, svc *service.Service, q Question, mem *mem
 	// What pages said is kept for some minutes, so this asks for little more. It
 	// has what a store could not answer in time or under its limit before.
 	before = mem.count()
-	again := service.SearchInput{Query: q.Text, Limit: service.MaxResults}
+	again := service.SearchInput{Query: q.Text, Limit: service.MaxResults, Strategy: strategy}
 	all, err := svc.SearchProducts(ctx, again)
 	if err != nil {
 		x.Error = err.Error()
