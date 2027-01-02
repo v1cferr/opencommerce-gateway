@@ -1,6 +1,6 @@
 # Sources and reach: where one adapter brings the most merchants
 
-Read on 2027-01-01, for V1C-139. It extends the [integration matrix](INTEGRATION-MATRIX.md) and the [platform audit](PLATFORM-AUDIT.md), and does not repeat what they prove. How long data may be kept is in [ADR 0033](../adr/0033-a-rule-for-each-source.md). It is not legal advice.
+Read on 2027-01-01, for V1C-139. The parts on sold-out products, on catalogs and on questions are of 2027-01-02. It extends the [integration matrix](INTEGRATION-MATRIX.md) and the [platform audit](PLATFORM-AUDIT.md), and does not repeat what they prove. How long data may be kept is in [ADR 0033](../adr/0033-a-rule-for-each-source.md). It is not legal advice.
 
 **Everything here is research.** No account was made, no terms were accepted and no endpoint for agents was called. An estimate says where it comes from. "Unknown" means that we found no basis for a number.
 
@@ -180,6 +180,40 @@ What the maintainer would have to do, and what it gives. The sources are in the 
 - **Forbids:** a standing database, systematic collection, redistribution and benchmarks. So no history, no watches, no CommerceBench.
 - **Recommendation:** yes to a trial of five products by hand. The [rule for each source](../adr/0033-a-rule-for-each-source.md) is ready for it.
 
+## Sold-out products
+
+Read on 2027-01-02. A search that leaves out what is sold out, and a search that finds nothing, give the same answer. So the gateway has to know which sources leave it out.
+
+| Source                    | Does a search return sold-out products?                                                                                                                                                                               | Another way to see them                                                                                                                                        | Status                            |
+| ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
+| Lists of pages (sitemap)  | The standard does not say. Each platform and store decides                                                                                                                                                            | The page itself, when its address is known                                                                                                                     | -                                 |
+| Nuvemshop, MCP            | Not stated. [The merchant chooses](https://atendimento.nuvemshop.com.br/pt_BR/12347-ordem-dos-produtos/como-alterar-a-ordem-de-visualizacao-dos-produtos-sem-estoque) to show them, to put them last, or to hide them | None known. A hidden product leaves the store                                                                                                                  | Partly                            |
+| Nuvemshop, Storefront API | Not stated for the search                                                                                                                                                                                             | [`max_stock=0`](https://storefront-api.tiendanube.com/openapi.json) in the list of products. Products without stock control are left out of that filter        | Confirmed, not tried              |
+| Tray, MCP                 | Yes, as it seems: no filter by stock, and [the guide](https://developers.tray.com.br/ia/mcp-storefront) says to check `availability` in each result                                                                   | `products` has a filter `available`, 0 or 1                                                                                                                    | Confirmed, not tried              |
+| VTEX, search              | By a setting: [`hideUnavailableItems`](https://github.com/vtex/openapi-schemas) is false unless asked, and VTEX recommends true                                                                                       | A store may also [show them in its lists](https://help.vtex.com/en/faq/why-is-the-product-not-visible-on-the-website). What its sitemap does is not documented | Confirmed. Needs permission       |
+| Magalu, MCP               | **No.** [`search_catalog`](https://developers.magalu.com/docs/mcp/commerce/tools/) searches what is available                                                                                                         | `get_product` states availability, for a product whose id is known                                                                                             | Confirmed, not tried              |
+| Mercado Livre, listings   | No: [active listings only](https://developers.mercadolivre.com.br/pt_br/itens-e-buscas). One without stock is paused, and only its seller can list it                                                                 | Not found                                                                                                                                                      | Partly: excerpts                  |
+| Mercado Livre, catalogue  | [`/products/search`](https://developers.mercadolivre.com.br/pt_br/buscador-de-produtos) finds the **product**, active or not, also when nobody sells it                                                               | An empty `buy_box_winner` means that nobody competes for it now                                                                                                | Partly: excerpts                  |
+| Awin, feeds               | The store decides what its file has. [The format](https://help.awin.com/apidocs/retail-publisher-productapidocumentation-1) has in stock, out of stock, preorder and backorder                                        | -                                                                                                                                                              | Confirmed. No Brazilian file seen |
+
+What follows:
+
+- **An empty answer of a search never proves that a store does not list a product.** For Magalu, Mercado Livre and part of Nuvemshop, it proves only that nothing was on sale.
+- **The address of a page that was read once is worth keeping**, because the page still answers when the lists no longer have it. This holds for stores whose rule allows storing.
+- **Existence is another question than an offer.** It needs another kind of source, below.
+
+## Catalogs that say that a product exists
+
+| Source                                                          | What it says                                                                                                                                                                                                                      | Terms                                                                                                                                                                                       | For this project                                                         |
+| --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| The page of the maker                                           | That the model exists, and its specification. ASRock has [one for each B580 model](https://www.asrock.com/Graphics-Card/Intel/Intel%20Arc%20B580%20Steel%20Legend%2012GB%20OC/). By excerpts, and the part number was not in them | Of each maker, not read                                                                                                                                                                     | A link for the person. Nothing to store                                  |
+| Mercado Livre, catalogue                                        | Product, brand, model, and GTIN when it has one                                                                                                                                                                                   | An account, 24 hours at most, no storing to compete                                                                                                                                         | The best by words, if the test of three calls passes                     |
+| [GS1 Brasil](https://www.gs1br.org/consultar-dados-de-produtos) | Name, brand, description, category and image, by GTIN. Not by MPN, and no search by words                                                                                                                                         | Free by hand, some 30 a day by excerpts of [its questions](https://verifiedbygs1.gs1br.org/faq), for internal use. Programs need a contract                                                 | To check one GTIN by hand. Ask for the price of the API                  |
+| [Open Icecat](https://iceclog.com/open-icecat-fair-use-policy/) | Sheets of products, with GTIN and MPN, of the brands that sponsor it                                                                                                                                                              | A free account, fair use, and no training of AI without a license                                                                                                                           | Worth a look only if ASRock or others like it are sponsors: not verified |
+| SEFAZ, consultation of GTIN                                     | If a GTIN is registered, and its description                                                                                                                                                                                      | Needs a digital certificate of a company that issues receipts ([technical note 2022.001](https://inventti.com.br/wp-content/uploads/2022/05/NT2022.001_v1.00-WS-Consulta-GTIN.pdf), a copy) | No                                                                       |
+
+No open catalog was found that answers by MPN for Brazil, without an account.
+
 ## Freight and availability by region
 
 What can say, for a CEP, what the buyer pays or whether the product is delivered there. Unknown stays unknown: an estimate of a carrier is never shown as the price of the store ([ADR 0016](../adr/0016-delivered-price.md)).
@@ -202,6 +236,33 @@ What can say, for a CEP, what the buyer pays or whether the product is delivered
 - **The shortest way to a real delivered price is Magalu,** because it is one decision and covers a marketplace.
 - **The second is one or two Nuvemshop stores that agree** to have the Storefront API enabled. It also gives GTIN, MPN, stock and Pix price.
 - **For groceries the price itself may depend on the region.** No source here states that without the permission of the store.
+
+## Questions to send
+
+Read on 2027-01-02. Only what the documents leave open. Nothing was sent. The order is the order in which to act.
+
+1. **Shopper**, after a person tried its app ([groceries](GROCERIES.md#shopper-the-one-to-try-first)).
+   - May an open source MCP client, used by one customer with that customer's login, connect to the same server as ChatGPT and Claude, to read only?
+   - May it keep price, stock and fee, and for how long? May it show them next to those of other shops?
+   - Which postal codes are served? Can the fixed amount of the region be read before the checkout?
+2. **Magalu.** No approval is asked, so the sign-in comes first and the questions after.
+   - May the answers be kept, and for how long? May they be compared with other shops?
+   - May a program ask without the person present, to watch a price?
+   - Does `get_product` still answer for a product that is sold out? What is the limit for each account?
+3. **Mercado Livre.** The app and its three calls come first. If they answer 403:
+   - Which permission gives a new app `/products/search` and `/products/{id}/items`, and by what rule?
+   - Is a personal tool that compares shops, and keeps nothing for more than 24 hours, a competitor by clause 7.4?
+   - Is there any way to see a listing that is paused for lack of stock?
+4. **Nuvemshop.** One answer serves thousands of stores.
+   - May a third party that is not the buyer's assistant call the MCP of stores, and show price and stock next to other stores?
+   - For how long may results be kept?
+   - Does `search_products` leave out what is sold out, when the merchant hides it, and can the answer say so?
+   - Can the Storefront API be enabled for a store that asks for it, to read only?
+5. **Tray.** The same first two questions, and whether `product-search` returns products without stock.
+6. **Awin**, before the sign-up. Which Brazilian stores publish a file of products? May an assistant show it, and may it be indexed on one machine?
+7. **VTEX.** Nothing for the platform: each store decides. To each store: may the public search be read, at which pace, and may unavailable items be included?
+8. **Melhor Envio.** Only when a store agrees to share the size of its parcels. May a quote be shown to somebody who is not the sender, as an estimate? The API is free, at [250 requests a minute](https://docs.melhorenvio.com.br/reference/faq) for each user, and there is an [MCP server](https://docs.melhorenvio.com.br/docs/mcp-server-melhor-envio) for it. Its terms of use were not read.
+9. **GS1 Brasil.** What does the API cost for a project without revenue, and may the name and brand of a product be shown to others?
 
 ## Limits of this reading
 
