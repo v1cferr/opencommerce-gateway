@@ -5,7 +5,7 @@
 package jsonld
 
 import (
-	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -14,12 +14,12 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/temoto/robotstxt"
-	"golang.org/x/net/html"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
 	"github.com/v1cferr/opencommerce-gateway/internal/egress"
@@ -234,40 +234,8 @@ type ldOffer struct {
 
 func extractProducts(page []byte) ([]ldProduct, error) {
 	var out []ldProduct
-	z := html.NewTokenizer(bytes.NewReader(page))
-	inLD := false
-	for {
-		switch z.Next() {
-		case html.ErrorToken:
-			return out, nil
-		case html.StartTagToken:
-			name, hasAttr := z.TagName()
-			inLD = false
-			if string(name) == "script" && hasAttr {
-				for {
-					k, val, more := z.TagAttr()
-					if string(k) == "type" && strings.EqualFold(strings.TrimSpace(string(val)), "application/ld+json") {
-						inLD = true
-					}
-					if !more {
-						break
-					}
-				}
-			}
-		case html.TextToken:
-			if !inLD {
-				continue
-			}
-			inLD = false
-			dec := json.NewDecoder(bytes.NewReader(z.Text()))
-			dec.UseNumber() // keep "1234.56" exact: never a float
-			var doc any
-			if err := dec.Decode(&doc); err != nil {
-				continue // one broken block must not hide the others
-			}
-			walk(doc, &out)
-		}
-	}
+	blocks(page, func(doc any) { walk(doc, &out) })
+	return out, nil
 }
 
 func walk(n any, out *[]ldProduct) {
@@ -350,19 +318,64 @@ func product(m map[string]any) ldProduct {
 		if !ok {
 			continue
 		}
-		of := ldOffer{
-			price: m2num(om["price"]), currency: str(om["priceCurrency"]),
-			availability: str(om["availability"]), seller: str(om["seller"]),
-			url: str(om["url"]), condition: str(om["itemCondition"]),
-			shipping: shippingDetails(om["shippingDetails"]), until: str(om["priceValidUntil"]),
-		}
+		of := offerOf(om)
 		if hasType(om, "AggregateOffer") {
+			if in := offersIn(om, of); in != nil {
+				p.offers = append(p.offers, in...)
+				continue
+			}
 			p.offers = append(p.offers, priceRange(of, m2num(om["lowPrice"]), m2num(om["highPrice"]))...)
 			continue
 		}
 		p.offers = append(p.offers, of)
 	}
 	return p
+}
+
+func offerOf(om map[string]any) ldOffer {
+	return ldOffer{
+		price: m2num(om["price"]), currency: str(om["priceCurrency"]),
+		availability: str(om["availability"]), seller: str(om["seller"]),
+		url: str(om["url"]), condition: str(om["itemCondition"]),
+		shipping: shippingDetails(om["shippingDetails"]), until: str(om["priceValidUntil"]),
+	}
+}
+
+// offersIn returns the offers that an AggregateOffer has inside, when they are
+// all of them: as many as it counts, and the cheapest at its lowest price. They
+// say more than its range, which may span what is not for sale. Otherwise it
+// is nil, and the range is all that is known.
+func offersIn(aggregate map[string]any, of ldOffer) (in []ldOffer) {
+	list, ok := aggregate["offers"].([]any)
+	if !ok {
+		list = []any{aggregate["offers"]}
+	}
+	if n := m2num(aggregate["offerCount"]); n != "" && string(n) != strconv.Itoa(len(list)) {
+		return nil
+	}
+	var lowest commerce.Money
+	for i, x := range list {
+		om, ok := x.(map[string]any)
+		if !ok {
+			return nil
+		}
+		o := offerOf(om)
+		o.currency = cmp.Or(o.currency, of.currency)
+		m, err := commerce.Parse(string(o.price), commerce.BRL)
+		if err != nil {
+			return nil
+		}
+		if i == 0 || m.AmountMinor < lowest.AmountMinor {
+			lowest = m
+		}
+		in = append(in, o)
+	}
+	if low := m2num(aggregate["lowPrice"]); low != "" {
+		if m, err := commerce.Parse(string(low), commerce.BRL); err != nil || m != lowest {
+			return nil
+		}
+	}
+	return in
 }
 
 // priceRange turns an AggregateOffer into one offer per end of its range, so

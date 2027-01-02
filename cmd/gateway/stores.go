@@ -1,0 +1,127 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"slices"
+	"strings"
+	"sync"
+	"text/tabwriter"
+	"time"
+
+	"github.com/v1cferr/opencommerce-gateway/internal/app"
+	"github.com/v1cferr/opencommerce-gateway/internal/stores"
+)
+
+const storesUsage = `usage:
+  gateway stores                             the stores that the gateway knows, and why some are left out
+  gateway stores check [-pages N] [-dir D] STORE...
+                                             read a few real pages of each, by its id or its host
+
+Read the terms of use of a store before you check it: this command asks the
+store. The lists of pages are kept in -dir, or in OCG_DISCOVERY_DIR`
+
+// checked is what one look at a store found.
+type checked struct {
+	Store string `json:"store"`
+	Host  string `json:"host"`
+	At    string `json:"at"`
+	// Problem is why the look ended early.
+	Problem string `json:"problem,omitempty"`
+	Listed  int    `json:"listed"` // pages in its sitemap
+	Read    int    `json:"read"`   // pages asked for
+	// Pace is the time between two requests that it asks for, in seconds.
+	Pace  float64         `json:"pace_s,omitempty"`
+	Shows stores.Coverage `json:"shows"`
+	Took  string          `json:"took"`
+}
+
+func runStores(ctx context.Context, args []string, getenv func(string) string, out, stderr io.Writer, o app.Options) error {
+	if len(args) == 0 {
+		return listStores(out)
+	}
+	f := flag.NewFlagSet("check", flag.ContinueOnError)
+	f.SetOutput(io.Discard)
+	pages := f.Int("pages", 10, "")
+	dir := f.String("dir", getenv("OCG_DISCOVERY_DIR"), "")
+	if args[0] != "check" || f.Parse(args[1:]) != nil || f.NArg() == 0 || *pages < 1 || *pages > 50 {
+		return errors.New(storesUsage)
+	}
+	if *dir == "" {
+		return errors.New("say where the lists of pages are kept, with -dir or OCG_DISCOVERY_DIR")
+	}
+	all, err := stores.Catalog()
+	if err != nil {
+		return err
+	}
+	var todo []stores.Store
+	for _, a := range f.Args() {
+		i := slices.IndexFunc(all, func(s stores.Store) bool { return s.ID == a || s.Host == a || s.Domain() == a })
+		switch {
+		case i >= 0 && all[i].Terms == stores.Forbidden:
+			return fmt.Errorf("%s: %s", a, all[i].Note)
+		case i >= 0:
+			todo = append(todo, all[i])
+		case strings.Contains(a, "."):
+			todo = append(todo, stores.Store{ID: a, Host: a})
+		default:
+			return fmt.Errorf("%q is not in the catalog: give its host", a)
+		}
+	}
+	logger := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelWarn}))
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	enc := json.NewEncoder(out)
+	var failed error
+	for _, s := range todo {
+		wg.Go(func() {
+			r := checkStore(ctx, s, *dir, *pages, logger, o)
+			mu.Lock()
+			defer mu.Unlock()
+			failed = errors.Join(failed, enc.Encode(r))
+		})
+	}
+	wg.Wait()
+	return failed
+}
+
+func checkStore(ctx context.Context, s stores.Store, dir string, pages int, logger *slog.Logger, o app.Options) checked {
+	start := time.Now()
+	r := checked{Store: s.ID, Host: s.Host, At: start.UTC().Format(time.DateOnly)}
+	end := func(err error) checked {
+		if err != nil {
+			r.Problem = err.Error()
+		}
+		r.Took = time.Since(start).Round(time.Second).String()
+		return r
+	}
+	st, err := app.Store(s.Host, []string{s.Domain()}, dir, logger, o)
+	if err != nil {
+		return end(err)
+	}
+	if err := st.Refresh(ctx); err != nil {
+		return end(err)
+	}
+	r.Listed, r.Pace = st.Listed(), st.Asks().Seconds()
+	offers, read, err := st.Sample(ctx, pages, pages*2)
+	r.Read, r.Shows = read, stores.Cover(offers)
+	return end(err)
+}
+
+func listStores(out io.Writer) error {
+	all, err := stores.Catalog()
+	if err != nil {
+		return err
+	}
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
+	_, _ = fmt.Fprintln(w, "ID\tSTATUS\tTERMS\tCHECKED\tSELLS\tNOTE")
+	for _, s := range all {
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", s.ID, s.Status, s.Terms, s.Checked, strings.Join(s.Sells, ","), s.Note)
+	}
+	return w.Flush()
+}

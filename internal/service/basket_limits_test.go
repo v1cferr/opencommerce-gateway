@@ -228,3 +228,21 @@ func TestTheMarketsInAnAnswerAreLimited(t *testing.T) {
 		}
 	}
 }
+
+// A list is many searches at the same stores: each of them has to be short.
+func TestTheSearchesOfAListAreBrief(t *testing.T) {
+	var brief []bool
+	s := &Service{Searcher: searcher(func(_ context.Context, q provider.SearchQuery) federation.Result {
+		brief = append(brief, q.Brief)
+		return sells(q)
+	}), Terms: deliveredFree("a.example")}
+	if _, err := s.PlanBasket(context.Background(), things(2)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SearchProducts(context.Background(), SearchInput{Query: "itema"}); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(brief, []bool{true, true, false}) {
+		t.Errorf("brief = %v", brief)
+	}
+}
