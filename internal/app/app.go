@@ -20,6 +20,7 @@ import (
 	"github.com/v1cferr/opencommerce-gateway/internal/provider/melhorenvio"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider/nuvemshop"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider/sitemap"
+	"github.com/v1cferr/opencommerce-gateway/internal/provider/storefront"
 	"github.com/v1cferr/opencommerce-gateway/internal/resolve"
 	"github.com/v1cferr/opencommerce-gateway/internal/service"
 )
@@ -136,7 +137,7 @@ func newSearchRouter(cfg config.Config, logger *slog.Logger, o Options) (*federa
 	}
 	if len(cfg.NuvemshopStores) > 0 {
 		pages, _ := clients(cfg.EgressAllowedDomains, o)
-		post, ok := o.fetcher(egress.Config{AllowedDomains: cfg.EgressAllowedDomains}).(nuvemshop.Poster)
+		post, ok := o.fetcher(egress.Config{AllowedDomains: cfg.EgressAllowedDomains}).(storefront.Poster)
 		if !ok {
 			return nil, nil, errors.New("app: this fetcher cannot ask the stores that answer searches")
 		}

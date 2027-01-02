@@ -4,20 +4,18 @@
 package nuvemshop
 
 import (
-	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
-	"github.com/v1cferr/opencommerce-gateway/internal/egress"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider"
+	"github.com/v1cferr/opencommerce-gateway/internal/provider/storefront"
 )
 
 // PerMinute is how many calls a store takes, from all of its clients together.
@@ -26,46 +24,15 @@ const PerMinute = 200
 // most is the largest answer. It costs the same call as a small one.
 const most = 20
 
-// Poster sends a request to the store.
-type Poster interface {
-	Post(ctx context.Context, rawURL string, body []byte) (egress.Response, error)
-}
-
-// Robots says if the store lets programs use an address.
-type Robots interface {
-	Allowed(ctx context.Context, u *url.URL) error
-}
-
 // Store implements provider.Searcher.
-type Store struct {
-	host, domain string
-	post         Poster
-	robots       Robots
-}
+type Store struct{ storefront.Endpoint }
 
 // New returns the store at host.
-func New(host string, post Poster, robots Robots) *Store {
-	return &Store{host: host, domain: strings.TrimPrefix(host, "www."), post: post, robots: robots}
-}
-
-// Info describes the provider.
-func (s *Store) Info() provider.Info {
-	return provider.Info{
-		ID: "store-" + strings.ReplaceAll(s.domain, ".", "-"), Name: s.domain, Kind: provider.KindMCP,
+func New(host string, post storefront.Poster, robots storefront.Robots) *Store {
+	return &Store{storefront.Endpoint{
+		Platform: "nuvemshop", Host: host, Path: "/api/mcp", Post: post, Robots: robots,
 		TermsURL: "https://nuvemshop.dev/en-US/ai-agents/storefront-mcp",
-	}
-}
-
-type call struct {
-	Version string `json:"jsonrpc"`
-	ID      int    `json:"id"`
-	Method  string `json:"method"`
-	Params  params `json:"params"`
-}
-
-type params struct {
-	Name      string    `json:"name"`
-	Arguments arguments `json:"arguments"`
+	}}
 }
 
 type arguments struct {
@@ -76,12 +43,7 @@ type arguments struct {
 // answer has what is used of it. Its "instructions" tell a model how to talk to
 // people, and its "near_matches" do not fit what was asked.
 type answer struct {
-	Result *struct {
-		IsError bool `json:"isError"`
-		Content struct {
-			Products []json.RawMessage `json:"products"`
-		} `json:"structuredContent"`
-	} `json:"result"`
+	Products []json.RawMessage `json:"products"`
 }
 
 type product struct {
@@ -105,63 +67,27 @@ type money struct {
 	Currency string          `json:"currency"`
 }
 
-// Search asks the store once. The name of the tool is fixed: others of the same
-// endpoint change a cart.
+// Search asks the store once.
 func (s *Store) Search(ctx context.Context, q provider.SearchQuery) ([]commerce.Offer, error) {
-	to := &url.URL{Scheme: "https", Host: s.host, Path: "/api/mcp"}
-	if err := s.robots.Allowed(ctx, to); err != nil {
-		return nil, err
-	}
-	body, err := json.Marshal(call{"2.0", 1, "tools/call", params{"search_products", arguments{q.Text, most}}})
+	r, err := s.Call(ctx, "search_products", arguments{q.Text, most})
 	if err != nil {
 		return nil, err
 	}
-	resp, err := s.post.Post(ctx, to.String(), body)
-	switch {
-	case err != nil:
-		return nil, fmt.Errorf("%w: %w", provider.ErrUnavailable, err)
-	case resp.StatusCode == http.StatusTooManyRequests:
-		return nil, provider.ErrRateLimited
-	case resp.StatusCode != http.StatusOK:
-		return nil, fmt.Errorf("%w: HTTP %d", provider.ErrUnavailable, resp.StatusCode)
-	}
 	var a answer
-	if err := json.Unmarshal(message(resp.Body), &a); err != nil || a.Result == nil || a.Result.IsError || a.Result.Content.Products == nil {
-		return nil, fmt.Errorf("%w: the store did not answer the search", provider.ErrUnavailable)
+	if err := json.Unmarshal(r.Structured, &a); err != nil || a.Products == nil {
+		return nil, storefront.NoAnswer()
 	}
 	var offers []commerce.Offer
 	var bad error
-	for _, raw := range a.Result.Content.Products {
-		of, err := s.offers(raw, resp)
+	for _, raw := range a.Products {
+		of, err := s.offers(raw, r.At)
 		offers = append(offers, of...)
 		bad = cmp.Or(bad, err)
 	}
-	switch {
-	case bad != nil && len(offers) == 0:
-		return nil, bad
-	case bad != nil:
-		return offers, fmt.Errorf("%w: %w", provider.ErrPartial, bad)
-	case len(offers) == 0:
-		return nil, provider.ErrNotFound
-	}
-	return offers, nil
+	return storefront.Outcome(offers, bad)
 }
 
-// message is the JSON of an answer that may come as an event, in lines of data.
-func message(body []byte) []byte {
-	if b := bytes.TrimSpace(body); bytes.HasPrefix(b, []byte("{")) {
-		return b
-	}
-	var out []byte
-	for l := range bytes.Lines(body) {
-		if d, ok := bytes.CutPrefix(l, []byte("data:")); ok {
-			out = append(out, d...)
-		}
-	}
-	return out
-}
-
-func (s *Store) offers(raw json.RawMessage, resp egress.Response) ([]commerce.Offer, error) {
+func (s *Store) offers(raw json.RawMessage, at time.Time) ([]commerce.Offer, error) {
 	var p product
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, fmt.Errorf("nuvemshop: unexpected product: %w", err)
@@ -169,36 +95,21 @@ func (s *Store) offers(raw json.RawMessage, resp egress.Response) ([]commerce.Of
 	if p.Published != nil && !*p.Published {
 		return nil, nil
 	}
-	page, err := url.Parse(p.URL)
-	if err != nil || page.Scheme != "https" || page.User != nil || strings.TrimPrefix(strings.ToLower(page.Host), "www.") != s.domain {
-		return nil, errors.New("nuvemshop: a product has no page in the store")
+	page, err := s.Page(p.URL)
+	if err != nil {
+		return nil, err
 	}
 	name := strings.TrimSpace(p.Name)
 	if p.ID == "" || name == "" || len(p.Variants) == 0 {
 		return nil, errors.New("nuvemshop: a product has no id, name or variant")
 	}
-	id, at := s.Info().ID, resp.FetchedAt.UTC()
 	var out []commerce.Offer
 	for _, v := range p.Variants {
 		if v.ID == "" {
 			return out, errors.New("nuvemshop: a variant has no id")
 		}
-		ev := "ev-" + v.ID
-		known := commerce.Known(commerce.StatusVerified, title(name, v.Properties), ev)
-		o := commerce.Offer{
-			SchemaVersion: commerce.SchemaVersion,
-			ID:            "nuvemshop:" + s.domain + ":" + p.ID + ":" + v.ID,
-			VariantID:     "nuvemshop:" + s.domain + ":" + v.ID,
-			Merchant:      commerce.Merchant{ID: s.domain, Name: s.domain, Domain: s.domain},
-			URL:           page.String(),
-			Title:         &known,
-			ObservedAt:    at,
-			ListPrice:     commerce.Unknown[commerce.Money](),
-			PixPrice:      commerce.Unknown[commerce.Money](),
-			Installments:  commerce.Unknown[commerce.InstallmentPlan](),
-			Stock:         commerce.Unknown[commerce.StockState](),
-			Evidence:      []commerce.Evidence{{ID: ev, ProviderID: id, SourceURL: page.String(), RetrievedAt: at, Method: commerce.MethodOfficialAPI}},
-		}
+		o, ev := s.Offer(page, title(name, v.Properties), at, p.ID, v.ID)
+		o.VariantID = "nuvemshop:" + s.Domain() + ":" + v.ID
 		if m, ok := v.charged(); ok {
 			o.ListPrice = commerce.Known(commerce.StatusVerified, m, ev)
 		}
@@ -213,7 +124,6 @@ func (s *Store) offers(raw json.RawMessage, resp egress.Response) ([]commerce.Of
 	return out, nil
 }
 
-// title says which variant it is, as a person has to choose it on the page.
 func title(name string, properties map[string]string) string {
 	var of []string
 	for k, v := range properties {
@@ -221,31 +131,23 @@ func title(name string, properties map[string]string) string {
 			of = append(of, strings.TrimPrefix(k+": "+v, ": "))
 		}
 	}
-	if len(of) == 0 {
-		return name
-	}
 	slices.Sort(of)
-	return name + " (" + strings.Join(of, ", ") + ")"
+	return storefront.Title(name, of...)
 }
 
-// charged is the price now. A store without a sale may say that its price on
-// sale is 0.00. One that is above the normal price contradicts it: not ok.
+// charged is not ok when a price cannot be read.
 func (v variant) charged() (commerce.Money, bool) {
 	price, ok := v.Price.read()
-	if !ok || price.AmountMinor <= 0 {
+	if !ok {
 		return commerce.Money{}, false
 	}
-	if v.Sale == nil {
-		return price, true
+	var sale commerce.Money
+	if v.Sale != nil {
+		if sale, ok = v.Sale.read(); !ok {
+			return commerce.Money{}, false
+		}
 	}
-	sale, ok := v.Sale.read()
-	switch {
-	case !ok || sale.AmountMinor < 0 || sale.AmountMinor > price.AmountMinor:
-		return commerce.Money{}, false
-	case sale.AmountMinor == 0:
-		return price, true
-	}
-	return sale, true
+	return storefront.Charged(price, sale)
 }
 
 func (m *money) read() (commerce.Money, bool) {
