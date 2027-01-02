@@ -50,7 +50,13 @@ Two more things, when somebody looked:
 - `"lists": "for-sale"`: its sitemap leaves out what is sold out. Each answer says so, and the gateway looks for what it knew before ([ADR 0034](adr/0034-listings-that-are-known.md)).
 - `search_page`: the address of its own search, with `{words}`. Only if its robots.txt and its terms allow it. It is read when the sitemap has little of what is searched for.
 
-To teach the gateway a listing that no list has, read its page once with `verify_offer` at the local gateway. Searches find it from then on, those of remote agents too, when both use the same database.
+To teach the gateway a listing that no list has, read its page once with `verify_offer` at the local gateway. Searches find it from then on, those of remote agents too, when both use the same database. `scripts/remember.sh` does that for a few pages, and says if each was kept:
+
+```sh
+OCG_API_TOKEN_FILE=token scripts/remember.sh https://store.example/produto/123
+```
+
+A watch of the same words or part number then tells when one is in stock again.
 
 ## Live on 2027-01-02
 
