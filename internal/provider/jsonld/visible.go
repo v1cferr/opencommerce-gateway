@@ -38,8 +38,13 @@ var (
 	told      = regexp.MustCompile(`(?i)\b(?:paguei|pagou|pagamos|comprei|comprou|custou|consegui)\b[^$]{0,30}$`)
 	cardLabel = regexp.MustCompile(`(?i)^\s*(?:ou\s+)?(?:em\s+(?:até\s+)?\d+\s*x|\d+\s*x|no\s+cart[aã]o)`)
 	// Up to the next price, so another product's plan is not read.
-	plan         = regexp.MustCompile(`(?i)^[^$]{0,80}?\b(\d{1,2})\s*x\s*(?:de\s*)?R\$\s*([\d.]+,\d{2})\s*(?:s/|sem)\s*juros`)
-	sellerLabel  = regexp.MustCompile(`(?i)^vendido(?: e entregue)? por:?\s*(.*)$`)
+	plan        = regexp.MustCompile(`(?i)^[^$]{0,80}?\b(\d{1,2})\s*x\s*(?:de\s*)?R\$\s*([\d.]+,\d{2})\s*(?:s/|sem)\s*juros`)
+	sellerLabel = regexp.MustCompile(`(?i)^vendido(?: e entregue)? por:?\s*(.*)$`)
+	// hidden asks the visitor for a postal code, or to sign in, before it shows
+	// what things cost.
+	hidden = regexp.MustCompile(`(?i)\b(?:informe|digite|insira|coloque|preencha)\s+(?:o\s+)?(?:seu\s+)?cep\s+(?:para|e)\s+(?:ver|veja|visualizar|visualize|conferir|confira|consultar|consulte|saber)\s+(?:os?\s+)?(?:seus?\s+)?pre[cç]os?\b|` +
+		`\b(?:fa[cç]a|efetue)\s+(?:o\s+|seu\s+)?login\s+(?:para|e)\s+(?:ver|veja|visualizar|visualize|conferir|confira|consultar|consulte)\s+(?:os?\s+)?pre[cç]os?\b|` +
+		`\bpara\s+(?:ver|visualizar|consultar|conferir)\s+(?:os?\s+)?pre[cç]os?\b[^.!?$]{0,40},\s*(?:fa[cç]a\s+(?:o\s+|seu\s+)?login|(?:informe|digite|insira)\s+(?:o\s+)?(?:seu\s+)?cep)\b`)
 	warrantyText = regexp.MustCompile(`(?i)\bgarantia\s*(?::|de)?\s*(\d{1,3})\s*(dias|m[eê]s|meses|anos?)\b`)
 )
 
@@ -49,8 +54,7 @@ const maxSeller = 80
 // addVisible completes o with what the page shows next to the price that its
 // structured data states: whether that is the Pix price, an interest-free
 // plan, who sells, and the warranty. It never takes a price from the text.
-func addVisible(o *commerce.Offer, page []byte, sellerKnown bool) {
-	texts := visibleText(page)
+func addVisible(o *commerce.Offer, texts []string, sellerKnown bool) {
 	all := strings.Join(texts, " ")
 	used := false
 	if o.ListPrice.Status == commerce.StatusVerified && o.ListPrice.Value != nil {
@@ -89,6 +93,45 @@ func addVisible(o *commerce.Offer, page []byte, sellerKnown bool) {
 		e.ID, e.Method = textEvidenceID, commerce.MethodDeterministic
 		o.Evidence = append(o.Evidence, e)
 	}
+}
+
+// hideRegional leaves out the prices of o when the page shows none of them, and
+// asks for a postal code or a login first: for whom they are, nobody said.
+func hideRegional(o *commerce.Offer, texts []string) {
+	all := strings.Join(texts, " ")
+	for _, f := range []commerce.Field[commerce.Money]{o.ListPrice, o.PixPrice} {
+		if f.Value != nil && len(mentions(all, *f.Value)) > 0 {
+			return
+		}
+	}
+	if !asksFirst(strings.ToLower(all)) {
+		return
+	}
+	o.ListPrice, o.PixPrice = commerce.Unknown[commerce.Money](), commerce.Unknown[commerce.Money]()
+	o.Installments = commerce.Unknown[commerce.InstallmentPlan]()
+}
+
+// asksFirst reports whether the text says that prices come after a postal code
+// or a login. It looks only around the first mentions of a price, because the
+// expression is slow on a long text.
+func asksFirst(low string) bool {
+	const before, after, most = 120, 80, 200
+	for at, n := 0, 0; n < most; n++ {
+		i := strings.Index(low[at:], "pre")
+		for i >= 0 && !strings.HasPrefix(low[at+i:], "preço") && !strings.HasPrefix(low[at+i:], "preco") {
+			at += i + len("pre")
+			i = strings.Index(low[at:], "pre")
+		}
+		if i < 0 {
+			return false
+		}
+		at += i
+		if hidden.MatchString(strings.ToValidUTF8(low[max(0, at-before):min(len(low), at+after)], " ")) {
+			return true
+		}
+		at += len("preço") - 1
+	}
+	return false
 }
 
 // labelledPix reports whether the text after price says that it is the Pix

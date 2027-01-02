@@ -240,7 +240,7 @@ func TestAnUnclearVersionInAList(t *testing.T) {
 	for title, want := range map[string]resolve.Sameness{
 		"Filtro Zentro K3 Branco": resolve.Same, "Filtro Zentro K3 HyperGlide": resolve.Unclear, "Filtro Zentro K3 Pro": resolve.Different,
 	} {
-		if got, reason := w.named(title); got != want || got == resolve.Unclear && reason == "" {
+		if got, reason := w.named(title, ""); got != want || got == resolve.Unclear && reason == "" {
 			t.Errorf("%q: %s, %q", title, got, reason)
 		}
 	}

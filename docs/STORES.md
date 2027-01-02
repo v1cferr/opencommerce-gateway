@@ -56,12 +56,16 @@ What the offers of a few pages stated, from all over the list of each store. A s
 | `bringit`          | `silent`    | 10     | 9     | 0   | 0           | 9     | 0    | 0           | 9         |
 | `britania`         | `not-found` | 10     | 10    | 4   | 4           | 8     | 2    | 0           | 10        |
 | `colombo`          | `silent`    | 10     | 10    | 0   | 0           | 9     | 0    | 10          | 10        |
+| `comper`           | `silent`    | 4      | 4     | 0   | 0           | 4     | 0    | 0           | 0         |
+| `condor`           | `silent`    | 4      | 4     | 0   | 0           | 4     | 0    | 0           | 0         |
 | `dimensional`      | `silent`    | 10     | 10    | 6   | 4           | 10    | 8    | 0           | 10        |
+| `fort-atacadista`  | `silent`    | 4      | 4     | 0   | 0           | 4     | 0    | 0           | 0         |
 | `guerra-digital`   | `silent`    | 10     | 10    | 0   | 10          | 10    | 0    | 0           | 0         |
 | `havan`            | `silent`    | 10     | 8     | 0   | 8           | 8     | 0    | 0           | 0         |
 | `ibyte`            | `not-found` | 10     | 10    | 5   | 5           | 10    | 10   | 0           | 10        |
 | `kabum`            | `silent`    | 10     | 10    | 10  | 10          | 10    | 0    | 0           | 0         |
 | `loja-get`         | `not-found` | 10     | 10    | 10  | 5           | 10    | 10   | 0           | 10        |
+| `mambo`            | `silent`    | 4      | 4     | 0   | 0           | 4     | 0    | 4           | 4         |
 | `midea`            | `silent`    | 10     | 10    | 4   | 2           | 10    | 6    | 0           | 10        |
 | `oficina-dos-bits` | `not-found` | 10     | 10    | 3   | 0           | 10    | 9    | 0           | 10        |
 | `patoloco`         | `silent`    | 9      | 9     | 9   | 0           | 9     | 0    | 0           | 0         |
@@ -109,7 +113,12 @@ So 11 of the 17 that were asked or were offline gave offers with prices. If that
 
 ## Groceries
 
-No grocery is `live` yet. Two were read with success on 2027-01-01, and neither is ready:
+`comper`, `condor`, `fort-atacadista` and `mambo` are `live`: this gateway read their pages, and their terms say nothing against it. Nothing in the catalog turns them on. What a list of ten things gave at each, and the other shops that were looked at, are in [Groceries](research/GROCERIES.md). Before you name one, know that:
+
+- each price is that of one shop of the chain, and may not be that of your region. None of the four sells in the interior of São Paulo, as far as their pages said
+- none states its delivery or service fee, so a list has the price of its items and no total
+
+Two were read before, and are not ready:
 
 - `sams-club` found milk, condensed milk and cream with price and stock, and then answered 429 in the middle of a list of eight things. The gateway stopped, and said that the list is incomplete.
 - `savegnago` states price and stock on its pages. Its terms are on a host that does not let robots in, so [a person has to read them first](research/STORE-TERMS.md#savegnago).

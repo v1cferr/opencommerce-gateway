@@ -60,7 +60,7 @@ func TestWhatFillsANeed(t *testing.T) {
 		{eggs, "Ovos Brancos Granja Sol 12 unidades", resolve.Same},
 		{eggs, "Ovo de Páscoa Lume 200g", resolve.Unclear}, // not counted in pieces
 	} {
-		if got, _, reason := tc.want.fit(tc.title, ""); got != tc.fit || (got == resolve.Unclear) != (reason != "") {
+		if got, _, reason := tc.want.fit(tc.title, "", ""); got != tc.fit || (got == resolve.Unclear) != (reason != "") {
 			t.Errorf("%s for %s: %s (%s), want %s", tc.title, tc.want.Query, got, reason, tc.fit)
 		}
 	}
@@ -396,5 +396,35 @@ func TestASpoonMayHoldAFractionOfAGram(t *testing.T) {
 	a := out.Amounts[0]
 	if a.UsesFrom.String() != "188 g" || a.UsesTo.String() != "200 g" || a.ToBuy.String() != "200 g" || a.Reference != "12.5 g each: a table" {
 		t.Errorf("%+v", a)
+	}
+}
+
+// Two words of the same line name two things that are never in one pack. A
+// title with both, or with the brand before the product, is not the same case.
+func TestTitlesOfRealMarkets(t *testing.T) {
+	beans := BasketWant{Query: "feijão carioca", Amount: "1 kg"}
+	milk := BasketWant{Query: "leite integral", Amount: "1 l"}
+	sugar := BasketWant{Query: "açúcar", Amount: "1 kg"}
+	for _, tc := range []struct {
+		want         BasketWant
+		title, brand string
+		fit          resolve.Sameness
+	}{
+		{beans, "Feijão Carioca Serra 1kg", "", resolve.Same},
+		{beans, "Feijão Serra 1kg - Carioca", "", resolve.Same},
+		{beans, "Feijão Preto Caldo Carioca 1kg", "", resolve.Unclear},
+		{milk, "Leite Semidesnatado Linha Integral Vale 1L", "", resolve.Unclear},
+		{milk, "Leite Semi-Desnatado Integral Vale 1L", "", resolve.Unclear},
+		{sugar, "Açúcar Cristal Serra 1kg", "", resolve.Same}, // the list did not say which
+		{milk, "Vale Leite Integral 1L", "Vale", resolve.Same},
+		{milk, "Serra do Vale Leite Integral 1L", "SERRA DO VALE", resolve.Same},
+		{milk, "Vale Leite Integral 1L", "", resolve.Unclear},
+		{milk, "Biscoito Vale Leite Integral 1L", "Vale", resolve.Unclear},
+		{milk, "Vale Biscoito Leite Integral 1L", "Vale", resolve.Unclear},
+		{milk, "Biscoito Leite Integral 1L", "Biscoito Leite Integral 1L", resolve.Unclear}, // no brand
+	} {
+		if got, _, reason := tc.want.fit(tc.title, tc.brand, ""); got != tc.fit || (got == resolve.Unclear) != (reason != "") {
+			t.Errorf("%s (%s) for %s: %s (%s), want %s", tc.title, tc.brand, tc.want.Query, got, reason, tc.fit)
+		}
 	}
 }

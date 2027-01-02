@@ -45,7 +45,21 @@ func TestSizeOfATitle(t *testing.T) {
 		"Papel Higiênico Folha Dupla 12 rolos 30m":   "12 un",
 		"Papel Higiênico Macio 30m com 4 Rolos":      "4 un",
 		"Papel Toalha Lume 1 rolo":                   "1 un",
+		"Creme de Leite Vale Tetra Pack 200g":        "200 g", // a kind of box
+		"Leite Integral Vale 1L Tetra Pak":           "1000 ml",
+		"Arroz Agulhinha Serra 5kg Tipo 2":           "5000 g", // a grade
+		"Massa com Ovos Lume 500g Espaguete Nº 8":    "500 g",  // a shape
+		"Massa com Ovos Lume 500g Espaguete N.8":     "500 g",
+		"Massa com Ovos Lume 500g n° 12":             "500 g",
 		// It cannot be told, so nothing is said.
+		"Batata Lavada 1 Unidade Aprox 180g":       "", // the price may be of a kilo
+		"Batata Lavada Aprox. 180g":                "",
+		"Presunto Serra 800g (Aprox.)":             "",
+		"Presunto Serra aproximadamente 800 g":     "",
+		"Queijo Minas Vale Peso Médio 500g":        "",
+		"Queijo Minas Vale 500g peso variável":     "",
+		"Leite Integral 1L Tetra Pack pack 12":     "",
+		"Leite Integral 1L n 12 caixas":            "",
 		"Papel Higiênico Leve 12 Pague 11 rolos":   "",
 		"12 Leite Integral 1L":                     "",
 		"4 Iogurtes Morango 170g":                  "",

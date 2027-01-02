@@ -545,6 +545,7 @@ type candidate struct {
 	counts bool // it fits everything that addresses can tell
 	shelf  int  // its place in the category that was read, from 1; 0 is none
 	price  int64
+	serves int // see provider.SearchQuery.Prefer
 }
 
 // Search reads the pages whose addresses fit q best. When some of them could
@@ -567,7 +568,7 @@ func (s *Store) Search(parent context.Context, q provider.SearchQuery) ([]commer
 	}
 	pages, tries := maxPages, maxTries
 	if countFits(found) > maxPages {
-		if found, err = s.fromShelf(ctx, q.Text, category, found); err != nil {
+		if found, err = s.fromShelf(ctx, q, category, found); err != nil {
 			return nil, err
 		}
 		if !q.Brief && !pricesKnown(found) {
@@ -692,7 +693,7 @@ func (s *Store) ask(ctx context.Context, key string, ttl time.Duration, read fun
 // fromShelf reads the store's category, which says what is for sale now and
 // often what it costs, and puts first the products that fit and seem cheapest.
 // Their own pages still decide. Without the category the order stays.
-func (s *Store) fromShelf(ctx context.Context, query, category string, found []candidate) ([]candidate, error) {
+func (s *Store) fromShelf(ctx context.Context, q provider.SearchQuery, category string, found []candidate) ([]candidate, error) {
 	u, err := url.Parse(category)
 	if category == "" || err != nil {
 		return found, nil
@@ -719,7 +720,7 @@ func (s *Store) fromShelf(ctx context.Context, query, category string, found []c
 		if name == "" {
 			name = words(p.URL)
 		}
-		fit := s.cfg.Fits(query, name)
+		fit := s.cfg.Fits(q.Text, name)
 		if fit == Other {
 			continue
 		}
@@ -727,7 +728,7 @@ func (s *Store) fromShelf(ctx context.Context, query, category string, found []c
 		if !known {
 			j = len(found)
 			at[samePage(p.URL)] = j
-			found = append(found, candidate{url: p.URL})
+			found = append(found, candidate{url: p.URL, serves: serves(q, name)})
 		}
 		f := &found[j]
 		f.fit, f.shelf = max(f.fit, fit), i+1
@@ -746,7 +747,7 @@ func (s *Store) fromShelf(ctx context.Context, query, category string, found []c
 		return 2
 	}
 	slices.SortStableFunc(found, func(a, b candidate) int {
-		return cmp.Or(cmp.Compare(b.fit, a.fit), cmp.Compare(rank(a), rank(b)), cmp.Compare(a.price, b.price), cmp.Compare(a.shelf, b.shelf))
+		return cmp.Or(cmp.Compare(b.fit, a.fit), cmp.Compare(b.serves, a.serves), cmp.Compare(rank(a), rank(b)), cmp.Compare(a.price, b.price), cmp.Compare(a.shelf, b.shelf))
 	})
 	return found, nil
 }
@@ -756,6 +757,14 @@ func (s *Store) fromShelf(ctx context.Context, query, category string, found []c
 func samePage(raw string) string {
 	raw, _, _ = strings.Cut(raw, "?")
 	return strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(raw, "https://"), "www."), "/")
+}
+
+// serves is how well a title serves beyond the words that were asked for.
+func serves(q provider.SearchQuery, title string) int {
+	if q.Prefer == nil {
+		return 0
+	}
+	return q.Prefer(title)
 }
 
 func countFits(cs []candidate) (n int) {
@@ -807,6 +816,7 @@ func (s *Store) candidates(ctx context.Context, q provider.SearchQuery) (best []
 		title := words(line)
 		c := candidate{url: line, number: q.MPN != "" && resolve.StatesPartNumber(title, q.MPN), fit: s.cfg.Fits(q.Text, title)}
 		if c.fit != Other {
+			c.serves = serves(q, title)
 			best = append(best, c)
 		}
 	}
@@ -830,7 +840,7 @@ func (s *Store) candidates(ctx context.Context, q provider.SearchQuery) (best []
 			}
 			return 1
 		}
-		return cmp.Or(cmp.Compare(b.fit, a.fit), ownHost(a.url, b.url), cmp.Compare(len(a.url), len(b.url)), strings.Compare(a.url, b.url))
+		return cmp.Or(cmp.Compare(b.fit, a.fit), cmp.Compare(b.serves, a.serves), ownHost(a.url, b.url), cmp.Compare(len(a.url), len(b.url)), strings.Compare(a.url, b.url))
 	})
 	// Stores list a page in several files, with and without "www.".
 	seen := map[string]bool{}

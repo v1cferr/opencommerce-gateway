@@ -144,6 +144,29 @@ func TestBriefSearchReadsFewPages(t *testing.T) {
 	}
 }
 
+// Of many that fit, the few that are read are those that serve best, with and
+// without a category. None is left out for it.
+func TestReadsWhatIsPreferredFirst(t *testing.T) {
+	prefer := func(title string) int {
+		if strings.Contains(title, " 2") { // "produto 20 ssd exemplo 1tb"
+			return 1
+		}
+		return 0
+	}
+	for name, shelf := range map[string]string{"category": shelfOf(false, 3, 4, 5, 21), "no category": ""} {
+		_, st := openShelf(t, 30, shelf)
+		offers, err := st.Search(context.Background(), provider.SearchQuery{Text: "ssd exemplo 1tb", Brief: true, Prefer: prefer})
+		if len(offers) != maxPages || !errors.Is(err, provider.Unread(30-maxPages)) {
+			t.Errorf("%s: %d offers, %v", name, len(offers), err)
+		}
+		for _, o := range offers {
+			if !strings.Contains(o.URL, "/produto/2") {
+				t.Errorf("%s: read %s", name, o.URL)
+			}
+		}
+	}
+}
+
 // A category that cannot be read costs the search nothing but the better order.
 func TestSearchGoesOnWithoutTheCategory(t *testing.T) {
 	s, st := openShelf(t, 30, "")

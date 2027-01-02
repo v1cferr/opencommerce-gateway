@@ -30,15 +30,22 @@ func amount(f commerce.Field[commerce.Money]) int64 {
 	return f.Value.AmountMinor
 }
 
-// A page cannot make the reading of a price take long.
+// A page cannot make the reading of a price take long, whether it shows the
+// price or is searched for the reason why not.
 func TestLongPagesAreReadFast(t *testing.T) {
-	body := strings.Repeat("compras de ", 150_000) + strings.Repeat(" R$ 100,00 ", 25)
-	start := time.Now()
-	if o := read(t, shopPage("100.00", "", body)); amount(o.ListPrice) != 10000 {
-		t.Errorf("%+v", o.ListPrice)
-	}
-	if d := time.Since(start); d > 3*time.Second {
-		t.Errorf("it took %s", d)
+	for price, body := range map[string]string{
+		"100.00": strings.Repeat("compras de ", 150_000) + strings.Repeat(" R$ 100,00 ", 25),
+		"99.00":  strings.Repeat("informe seu cep e o preço ", 45_000),
+	} {
+		t.Run(price, func(t *testing.T) {
+			start := time.Now()
+			if o := read(t, shopPage(price, "", body)); o.ListPrice.Value == nil {
+				t.Errorf("%+v", o.ListPrice)
+			}
+			if d := time.Since(start); d > 3*time.Second {
+				t.Errorf("it took %s", d)
+			}
+		})
 	}
 }
 
@@ -199,6 +206,31 @@ func TestDearPlansOfSomethingElse(t *testing.T) {
 	} {
 		if o := read(t, shopPage(price, "", body)); o.Installments.Value != nil {
 			t.Errorf("%s: installments = %+v", price, o.Installments.Value)
+		}
+	}
+}
+
+// Some shops tell machines a price that they do not show to a visitor before
+// knowing where they live. It is the price of some region, and not theirs.
+func TestAPriceThatIsNotShownYetIsNotKnown(t *testing.T) {
+	for body, want := range map[string]int64{
+		`<span><b>Informe seu CEP</b> para visualizar o preço</span><p>Os preços podem sofrer alteração`:       0,
+		`Digite o seu CEP para ver os preços da sua região`:                                                    0,
+		`Insira seu CEP e consulte o preço`:                                                                    0,
+		`Para ver os preços da sua região, faça login e selecione a loja`:                                      0,
+		`Faça login para ver o preço`:                                                                          0,
+		`Informe seu CEP para visualizar o preço <i>Total: R$ 0,00</i>`:                                        0,
+		`<b>R$ 100,00</b> Informe seu CEP para ver os preços da sua região`:                                    10000, // it is shown
+		`Informe seu CEP para ver o frete`:                                                                     10000,
+		`Informe seu CEP. Entregamos em todo o Brasil. Cadastre-se e receba ofertas com preço baixo no e-mail`: 10000,
+		`Mouse Exemplo`: 10000,
+	} {
+		o := read(t, shopPage("100.00", "", body))
+		if got := amount(o.ListPrice); got != want || (want == 0) != (o.ListPrice.Status == commerce.StatusUnknown) {
+			t.Errorf("%s: %+v", body, o.ListPrice)
+		}
+		if o.Stock.Value == nil || o.Title == nil {
+			t.Errorf("%s: the rest is still stated", body)
 		}
 	}
 }

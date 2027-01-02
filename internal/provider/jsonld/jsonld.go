@@ -133,7 +133,8 @@ func (v *Verifier) LookupOffer(ctx context.Context, ref provider.OfferRef) (comm
 	o := toOffer(p, resp, method)
 	addShipping(&o, p, ref.CEP)
 	price := o.ListPrice
-	addVisible(&o, resp.Body, namesSeller(p))
+	texts := visibleText(resp.Body)
+	addVisible(&o, texts, namesSeller(p))
 	if isVTEX {
 		o.ListPrice = price
 		in.complete(&o)
@@ -141,6 +142,7 @@ func (v *Verifier) LookupOffer(ctx context.Context, ref provider.OfferRef) (comm
 		o.ListPrice = commerce.Known(commerce.StatusVerified, card, stateEvidenceID)
 		addStateEvidence(&o)
 	}
+	hideRegional(&o, texts)
 	return o, o.Validate()
 }
 

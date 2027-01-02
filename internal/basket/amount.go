@@ -55,16 +55,27 @@ var (
 	// be packs.
 	inOne = regexp.MustCompile(`\b\d ?em ?1\b`)
 	added = regexp.MustCompile(`# *\+`) // 1L+1L
+	// tetra is a kind of carton, and not a pack of several.
+	tetra = regexp.MustCompile(`\btetra ?pac?k\b`)
+	// named numbers tell a grade or a shape: "Arroz Tipo 2", "Espaguete nº 8".
+	named = regexp.MustCompile(`\btipo \d\b|\bn[º°] ?\d+\b`)
+	// weighed goods have only an approximate size. What is paid is known at the
+	// scale, and the price may be that of a kilo.
+	weighed = regexp.MustCompile(`\baprox\b|\baproximad|\bpeso (?:m[eé]dio|vari[aá]vel)`)
 	// loose is a number after the measure, unless it is a percentage.
 	loose = regexp.MustCompile(`^\pL?(\d+)\pL*$`)
 	whole = regexp.MustCompile(`^(?:` + number + ` ?` + measures + `|(\d+) ?un|(?:(?:\d+|uma|meia) )?d[uú]zias?)$`)
 )
 
 // SizeOf reads how much is in a pack from its title. Titles that state more
-// than one size, or a bundle without its sum, state none.
+// than one size, a bundle without its sum, or about how much there is, state
+// none.
 func SizeOf(title string) (Amount, bool) {
-	s := inOne.ReplaceAllString(strings.ToLower(title), " ")
-	if bundles.MatchString(s) {
+	s := strings.ToLower(title)
+	for _, not := range []*regexp.Regexp{inOne, tetra, named} {
+		s = not.ReplaceAllString(s, " ")
+	}
+	if bundles.MatchString(s) || weighed.MatchString(s) {
 		return Amount{}, false
 	}
 	var measured, counted []Amount

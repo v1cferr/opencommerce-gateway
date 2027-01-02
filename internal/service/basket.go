@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -232,6 +233,30 @@ var packagings = func() map[string]string {
 	return m
 }()
 
+// varieties are kinds of one food. Those on one line are never in one pack, so
+// a title with two of them may be of the one that was not asked for.
+var varieties = func() map[string]int {
+	m := map[string]int{}
+	for i, l := range []string{"carioca preto fradinho jalo rajado", "integral desnatado semidesnatado", "refinado cristal demerara mascavo"} {
+		for _, w := range strings.Fields(l) {
+			m[w] = i + 1
+		}
+	}
+	return m
+}()
+
+// otherVariety is the first word of a title that names another variety than
+// the one in the query, or "".
+func otherVariety(query, title []string) string {
+	for _, w := range title {
+		if of := varieties[w]; of > 0 && !slices.Contains(query, w) &&
+			slices.ContainsFunc(query, func(q string) bool { return varieties[q] == of }) {
+			return w
+		}
+	}
+	return ""
+}
+
 func packaging(s string) string {
 	for _, w := range words(s) {
 		if p := packagings[w]; p != "" {
@@ -276,6 +301,32 @@ func (w BasketWant) queries() []string {
 	return qs
 }
 
+// code is a number that stores put at either end of an address.
+var code = regexp.MustCompile(`^\d{3,} | \d{3,}$`)
+
+// prefers tells a source which pages to read first, from the words of their
+// addresses: packs of the size that is wanted, then those near it, and last
+// what the list does not want. What an address says decides nothing else.
+func (w BasketWant) prefers() func(title string) int {
+	want, err := basket.ParseAmount(w.Amount)
+	return func(title string) int {
+		title = code.ReplaceAllString(title, "")
+		in := words(title)
+		size, ok := basket.SizeOf(title)
+		switch {
+		case slices.ContainsFunc(w.Not, func(n string) bool { return follows(in, words(n)) }):
+			return -1
+		case err != nil || !ok || size.Unit != want.Unit:
+			return 0
+		case size == want:
+			return 2
+		case size.N >= want.N/2 && size.N <= 2*want.N:
+			return 1
+		}
+		return 0
+	}
+}
+
 // short refuses a text of the caller that is longer than it can need to be.
 func short(field, s string, most int) error {
 	if utf8.RuneCountInString(s) > most {
@@ -298,8 +349,9 @@ func (w BasketWant) text() string {
 
 // named says whether the words of a title are what is wanted, and what is
 // unclear. In Brazilian titles the name of the product comes first, before
-// its brand: what only mentions the product starts with another word.
-func (w BasketWant) named(title string) (resolve.Sameness, string) {
+// its brand: what only mentions the product starts with another word. The brand
+// is the one that the source states, or "".
+func (w BasketWant) named(title, brand string) (resolve.Sameness, string) {
 	in := words(title)
 	fits := titleRelevance(w.Query, &commerce.Field[string]{Status: commerce.StatusVerified, Value: &title})
 	if fits != relevanceMatch && fits != relevanceVersion ||
@@ -326,7 +378,15 @@ func (w BasketWant) named(title string) (resolve.Sameness, string) {
 			return resolve.Unclear, "the title does not say whether it comes in: " + w.Packaging
 		}
 	}
-	if ts, _, _ := terms(w.Query); !slices.Contains(ts, in[0]) {
+	ts, _, _ := terms(w.Query)
+	if v := otherVariety(ts, in); v != "" {
+		return resolve.Unclear, "the title also says " + v + ", which is another variety"
+	}
+	// Some shops write the brand first, and say so on the page.
+	if by := words(brand); len(by) > 0 && len(by) < len(in) && slices.Equal(in[:len(by)], by) {
+		in = in[len(by):]
+	}
+	if !slices.Contains(ts, in[0]) {
 		return resolve.Unclear, "the title starts with something else, so it may only contain the product"
 	}
 	return resolve.Same, ""
@@ -345,9 +405,9 @@ func follows(all, part []string) bool {
 // fit says whether a title is what is wanted, how much is in it, and what is
 // unclear. The opinion of a model, if there is one, goes before the words, but
 // it never says how much there is, and alone it does not hide an offer.
-func (w BasketWant) fit(title string, opinion resolve.Sameness) (resolve.Sameness, basket.Amount, string) {
+func (w BasketWant) fit(title, brand string, opinion resolve.Sameness) (resolve.Sameness, basket.Amount, string) {
 	size, sized := basket.SizeOf(title)
-	fit, reason := w.named(title)
+	fit, reason := w.named(title, brand)
 	switch opinion {
 	case resolve.Same:
 		fit = resolve.Same
@@ -483,7 +543,7 @@ func (s *Service) PlanBasket(parent context.Context, in BasketInput) (BasketOutp
 				if o.Title == nil || o.Title.Value == nil || confirmed(o.Stock.Status) && !inStock(o) {
 					continue
 				}
-				fit, size, reason := w.fit(*o.Title.Value, said[*o.Title.Value])
+				fit, size, reason := w.fit(*o.Title.Value, stated(o.Brand), said[*o.Title.Value])
 				price, kind, priced := bestConfirmedPrice(o)
 				x := basket.Option{Need: i, Market: o.Merchant.Domain, ID: o.ID, Want: want, Size: size, Price: price, PriceKind: kind, Substitute: w.Why}
 				switch {
@@ -658,7 +718,7 @@ func (s *Service) basketOffers(ctx context.Context, need string, w BasketWant, c
 		res := SearchOutput{Partial: true}
 		if ctx.Err() == nil {
 			var err error
-			if res, err = s.SearchProducts(ctx, SearchInput{Query: q, CEP: cep, Limit: MaxResults, NewOnly: true, brief: true}); err != nil {
+			if res, err = s.SearchProducts(ctx, SearchInput{Query: q, CEP: cep, Limit: MaxResults, NewOnly: true, brief: true, prefer: w.prefers()}); err != nil {
 				return nil, err
 			}
 		}
@@ -687,4 +747,12 @@ func (s *Service) basketOffers(ctx context.Context, need string, w BasketWant, c
 		}
 	}
 	return offers, nil
+}
+
+// stated is the value of a field, or "" when the source gives none.
+func stated(f *commerce.Field[string]) string {
+	if f == nil || f.Value == nil {
+		return ""
+	}
+	return *f.Value
 }
