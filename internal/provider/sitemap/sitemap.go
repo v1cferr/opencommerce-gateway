@@ -116,8 +116,13 @@ type Config struct {
 	// for, from the words of its path and those of its last part. 0 is not at
 	// all. Without it no category is read.
 	Lists func(query, path, last string) int
-	Now   func() time.Time
-	Gap   time.Duration // between two requests; 0 is one second
+	// SearchPage is the address of the store's own search, with {words} where
+	// they go. It is asked when the list has little: lists leave things out.
+	SearchPage string
+	// ForSaleOnly says that the store lists nothing that is sold out.
+	ForSaleOnly bool
+	Now         func() time.Time
+	Gap         time.Duration // between two requests; 0 is one second
 	// Patient searches wait for the end of a pause that the store asked for.
 	Patient bool
 	Logger  *slog.Logger
@@ -135,6 +140,11 @@ type Store struct {
 	next   time.Time // when the store may be asked again
 	paused time.Time // the store said it is asked too much
 	cache  map[string]cached
+	// counted is how long the lists of that time are.
+	counted struct {
+		at           time.Time
+		listed, past int
+	}
 }
 
 type cached struct {
@@ -144,7 +154,10 @@ type cached struct {
 	until time.Time
 }
 
-var _ provider.Searcher = (*Store)(nil)
+var (
+	_ provider.Searcher = (*Store)(nil)
+	_ provider.Coverer  = (*Store)(nil)
+)
 
 var hostRe = regexp.MustCompile(`^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$`)
 
@@ -300,9 +313,7 @@ func (s *Store) Refresh(ctx context.Context) error {
 	w := bufio.NewWriter(tmp)
 	files, urls, missing, err := s.crawl(ctx, w)
 	if errors.Is(err, jsonld.ErrDisallowed) {
-		if rerr := os.Remove(s.index()); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
-			err = errors.Join(err, rerr)
-		}
+		err = errors.Join(err, s.forget())
 	}
 	if err != nil {
 		return err
@@ -315,6 +326,10 @@ func (s *Store) Refresh(ctx context.Context) error {
 	}
 	if err := errors.Join(w.Flush(), tmp.Close()); err != nil {
 		return fmt.Errorf("sitemap: %w", err)
+	}
+	// Without the past listings a search still works.
+	if err := s.keep(tmp.Name()); err != nil {
+		s.cfg.Logger.WarnContext(ctx, "past listings not kept", "store", s.cfg.Host, "error", err)
 	}
 	now := s.cfg.Now()
 	if err := errors.Join(os.Chtimes(tmp.Name(), now, now), os.Rename(tmp.Name(), s.index())); err != nil {
@@ -545,7 +560,8 @@ type candidate struct {
 	counts bool // it fits everything that addresses can tell
 	shelf  int  // its place in the category that was read, from 1; 0 is none
 	price  int64
-	serves int // see provider.SearchQuery.Prefer
+	serves int  // see provider.SearchQuery.Prefer
+	past   bool // it is not on the list of the store
 }
 
 // Search reads the pages whose addresses fit q best. When some of them could
@@ -567,7 +583,12 @@ func (s *Store) Search(parent context.Context, q provider.SearchQuery) ([]commer
 		return nil, err
 	}
 	pages, tries := maxPages, maxTries
-	if countFits(found) > maxPages {
+	if n := countFits(found); n < maxPages && s.cfg.SearchPage != "" && !q.Brief {
+		page := strings.ReplaceAll(s.cfg.SearchPage, "{words}", url.PathEscape(strings.ToLower(q.Text)))
+		if found, err = s.fromShelf(ctx, q, page, found); err != nil {
+			return nil, err
+		}
+	} else if n > maxPages {
 		if found, err = s.fromShelf(ctx, q, category, found); err != nil {
 			return nil, err
 		}
@@ -732,7 +753,7 @@ func (s *Store) fromShelf(ctx context.Context, q provider.SearchQuery, category 
 		}
 		f := &found[j]
 		f.fit, f.shelf = max(f.fit, fit), i+1
-		f.counts = f.fit == Fits
+		f.counts, f.past = f.fit == Fits, false
 		if p.Price != nil {
 			f.price = p.Price.AmountMinor
 		}
@@ -747,7 +768,7 @@ func (s *Store) fromShelf(ctx context.Context, q provider.SearchQuery, category 
 		return 2
 	}
 	slices.SortStableFunc(found, func(a, b candidate) int {
-		return cmp.Or(cmp.Compare(b.fit, a.fit), cmp.Compare(b.serves, a.serves), cmp.Compare(rank(a), rank(b)), cmp.Compare(a.price, b.price), cmp.Compare(a.shelf, b.shelf))
+		return cmp.Or(cmp.Compare(b.fit, a.fit), pastLast(a, b), cmp.Compare(b.serves, a.serves), cmp.Compare(rank(a), rank(b)), cmp.Compare(a.price, b.price), cmp.Compare(a.shelf, b.shelf))
 	})
 	return found, nil
 }
@@ -765,6 +786,17 @@ func serves(q provider.SearchQuery, title string) int {
 		return 0
 	}
 	return q.Prefer(title)
+}
+
+// pastLast puts what the store lists now before what it does not.
+func pastLast(a, b candidate) int {
+	switch {
+	case a.past == b.past:
+		return 0
+	case b.past:
+		return -1
+	}
+	return 1
 }
 
 func countFits(cs []candidate) (n int) {
@@ -799,6 +831,13 @@ func (s *Store) candidates(ctx context.Context, q provider.SearchQuery) (best []
 	if s.cfg.Terms != nil {
 		must = s.cfg.Terms(q.Text)
 	}
+	judge := func(address, title string) (candidate, bool) {
+		c := candidate{url: address, number: q.MPN != "" && resolve.StatesPartNumber(title, q.MPN), fit: s.cfg.Fits(q.Text, title)}
+		if c.fit != Other {
+			c.serves = serves(q, title)
+		}
+		return c, c.fit != Other
+	}
 	most := 0
 	lines := bufio.NewScanner(f)
 	lines.Buffer(nil, 1<<20)
@@ -813,16 +852,18 @@ func (s *Store) candidates(ctx context.Context, q provider.SearchQuery) (best []
 		if !hasAll(line, must) || isSearch(line) {
 			continue
 		}
-		title := words(line)
-		c := candidate{url: line, number: q.MPN != "" && resolve.StatesPartNumber(title, q.MPN), fit: s.cfg.Fits(q.Text, title)}
-		if c.fit != Other {
-			c.serves = serves(q, title)
+		if c, ok := judge(line, words(line)); ok {
 			best = append(best, c)
 		}
 	}
 	if err := lines.Err(); err != nil {
 		return nil, "", fmt.Errorf("sitemap: %w", err)
 	}
+	earlier, err := s.earlier(q, must, judge)
+	if err != nil {
+		return nil, "", err
+	}
+	best = append(best, earlier...)
 	ownHost := func(a, b string) int { // the address the store was named by comes first
 		is := func(u string) bool { return strings.HasPrefix(u, "https://"+s.cfg.Host+"/") }
 		switch {
@@ -840,7 +881,7 @@ func (s *Store) candidates(ctx context.Context, q provider.SearchQuery) (best []
 			}
 			return 1
 		}
-		return cmp.Or(cmp.Compare(b.fit, a.fit), cmp.Compare(b.serves, a.serves), ownHost(a.url, b.url), cmp.Compare(len(a.url), len(b.url)), strings.Compare(a.url, b.url))
+		return cmp.Or(cmp.Compare(b.fit, a.fit), pastLast(a, b), cmp.Compare(b.serves, a.serves), ownHost(a.url, b.url), cmp.Compare(len(a.url), len(b.url)), strings.Compare(a.url, b.url))
 	})
 	// Stores list a page in several files, with and without "www.".
 	seen := map[string]bool{}
@@ -854,7 +895,7 @@ func (s *Store) candidates(ctx context.Context, q provider.SearchQuery) (best []
 	known := slices.ContainsFunc(best, func(c candidate) bool { return c.number })
 	for i := range best {
 		c := &best[i]
-		c.counts = c.fit == Fits && (c.number || !known)
+		c.counts = c.fit == Fits && (c.number || !known) && !c.past
 	}
 	if known {
 		category = ""
