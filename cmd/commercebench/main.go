@@ -36,6 +36,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/v1cferr/opencommerce-gateway/internal/app"
 	"github.com/v1cferr/opencommerce-gateway/internal/bench"
 	"github.com/v1cferr/opencommerce-gateway/internal/capture"
 	"github.com/v1cferr/opencommerce-gateway/internal/egress"
@@ -70,10 +71,13 @@ type options struct {
 
 func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("say list, strategies, run, compare, record, review, score, report, ledger, pilot or agent")
+		return errors.New("say list, strategies, run, compare, record, review, score, report, ledger, pilot, agent or coverage")
 	}
 	if args[0] == "pilot" {
 		return runPilot(ctx, args[1:], getenv, stdout, stderr)
+	}
+	if args[0] == "coverage" {
+		return runCoverage(ctx, args[1:], stdout, stderr, app.Options{})
 	}
 	if args[0] == "agent" {
 		return runAgent(ctx, args[1:], getenv, stdout, stderr)

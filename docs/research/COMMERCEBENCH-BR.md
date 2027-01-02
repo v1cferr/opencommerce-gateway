@@ -61,6 +61,45 @@ If it happens again: say it, compare the results before and after, move the case
 | F        | Assistants of others, asked by hand and close in time | Answers are recorded                                                                   |
 | G        | A person searching, with a clock                      | Answers are recorded                                                                   |
 
+## What more stores bring
+
+`commercebench coverage` asks the same questions to sets of stores of the [catalog](../STORES.md) and compares them: offers read and unique ones, merchants that compete for a question, recommendations, requests, time, and how often each store answered in full. Each page is asked for once, and a later set gets it from memory after the time that it took. So both see the same prices, and a store is not asked twice. It does not say whether an offer is the right one: a person does, or a case with a known answer.
+
+```sh
+bench coverage -dir "$DATA/coverage" -max-requests 400 \
+  -stores first=kabum,patoloco -stores all=kabum,patoloco,bringit
+```
+
+`-dir` comes first. The questions are in [coverage.txt](../../benchmarks/commercebench-br/coverage.txt), and the result stays in the private folder: it has prices of stores.
+
+### Measured on 2027-01-01
+
+The 12 questions of that file, asked live once, with 303 requests in all. "First" is KaBuM and Patoloco, which the remote profile has on. "Reviewed" adds Bringit, Colombo, Havan, iByte and Guerra Digital. "All" adds eight stores on VTEX and eight on Tray: every store that [the review of terms](STORE-TERMS.md) advises, except the supermarkets, which sell nothing of what was asked. No store was turned on for anybody.
+
+| What                                                   | First, 2 stores | Reviewed, 7 stores | All, 23 stores    |
+| ------------------------------------------------------ | --------------- | ------------------ | ----------------- |
+| Questions with a recommendation                        | 8 of 12         | 9 of 12            | 9 of 12           |
+| Questions where two or more merchants compete          | 3 of 12         | 6 of 12            | 7 of 12           |
+| Offers read, raw                                       | 73              | 201                | 910               |
+| Offers, unique                                         | 73              | 206                | 853               |
+| Offers that fit, with price and stock confirmed        | 62              | 83                 | 100               |
+| Merchants with any offer                               | 2               | 6                  | 18                |
+| Requests to stores                                     | 81              | 157                | 277               |
+| Time of an answer, median and worst                    | 8.4 s and 9.5 s | 8.5 s and 15.5 s   | 10.0 s and 15.4 s |
+| Recommendations whose store the first set did not have | -               | 4                  | 4                 |
+
+**More stores help, and not all of them do.**
+
+- **The five reviewed stores bring most of the gain.** Three recommendations got cheaper, by 6%, 14% and 22%, and one question got its first. They are other products, and nobody judged if they are better.
+- **The stores on VTEX help with what the first ones do not sell.** For an air fryer the offers that fit went from 1 to 5, and the merchants from 1 to 3. For hardware they added almost nothing.
+- **The stores on Tray gave no recommendation here.** They gave most of the offers that were read, and few of them fit. With eight of them on, the shared limit of the platform ended their part of several questions: they answered in full 5 to 9 times of 12. So answers say that they are partial, and the median grew by 1.5 s. Twelve questions in a row is more than a person asks.
+- **Bringit, Brastemp, Dimensional, Poloar and Andaraki had nothing for any question.** They cost nothing when their list of pages has nothing that fits, except Andaraki, which uses the limit of Tray.
+- **Seven questions did not change,** among them the one with an exact model and the one whose product nobody had.
+
+So the next step is not one more store: it is to **ask only the stores that sell what the question is about**. The catalog says what each sells, and nothing uses it yet.
+
+On that day the raw offers were counted in the first of two calls for each question, and the unique ones in the second, which also had what stores answered late or under their limit. So the raw numbers of "reviewed" and "all" are too low. The command counts both in the same call now.
+
 ## Run it
 
 ```sh
