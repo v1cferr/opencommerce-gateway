@@ -163,6 +163,7 @@ func (s *Service) SearchProducts(ctx context.Context, in SearchInput) (SearchOut
 	if err != nil {
 		return SearchOutput{}, err
 	}
+	q.Kept = in.kept
 	res, err := s.Searcher.Search(ctx, q)
 	if err != nil {
 		return SearchOutput{}, invalid("%v", err)

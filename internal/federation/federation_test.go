@@ -34,13 +34,14 @@ func offer(id, providerID string) commerce.Offer {
 
 // fake is a Searcher whose behavior each test sets.
 type fake struct {
+	rule  provider.DataRule
 	id    string
 	calls atomic.Int32
 	fn    func(ctx context.Context, q provider.SearchQuery) ([]commerce.Offer, error)
 }
 
 func (f *fake) Info() provider.Info {
-	return provider.Info{ID: f.id, Name: f.id, Kind: provider.KindOfficialAPI}
+	return provider.Info{ID: f.id, Name: f.id, Kind: provider.KindOfficialAPI, Rule: f.rule}
 }
 
 func (f *fake) Search(ctx context.Context, q provider.SearchQuery) ([]commerce.Offer, error) {
@@ -330,5 +331,22 @@ func TestSaysHowManyPagesWereNotRead(t *testing.T) {
 				t.Errorf("%s: %+v, %v", name, res, err)
 			}
 		}
+	}
+}
+
+// A watch keeps what it finds, so it asks no source that forbids that.
+func TestASourceThatMayNotBeKeptIsNotAskedForWatches(t *testing.T) {
+	asked := 0
+	secret := &fake{id: "no-copy", rule: provider.DataRule{NoStore: true}, fn: func(context.Context, provider.SearchQuery) ([]commerce.Offer, error) {
+		asked++
+		return nil, provider.ErrNotFound
+	}}
+	r := router(t, fast("no-copy", "open"), secret, &fake{id: "open", fn: returns(offer("o1", "open"))})
+	res, err := r.Search(t.Context(), provider.SearchQuery{Text: "x", Kept: true})
+	if err != nil || asked != 0 || len(res.Offers) != 1 || len(res.Sources) != 1 || res.Partial {
+		t.Errorf("for a watch: asked %d, %+v, %v", asked, res, err)
+	}
+	if res, err = r.Search(t.Context(), provider.SearchQuery{Text: "x"}); err != nil || asked != 1 || len(res.Sources) != 2 {
+		t.Errorf("for a person: asked %d, %+v, %v", asked, res, err)
 	}
 }

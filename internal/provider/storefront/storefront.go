@@ -46,7 +46,9 @@ func (e Endpoint) Domain() string { return strings.TrimPrefix(e.Host, "www.") }
 func (e Endpoint) Info() provider.Info {
 	return provider.Info{
 		ID: "store-" + strings.ReplaceAll(e.Domain(), ".", "-"), Name: e.Domain(), Kind: provider.KindMCP,
-		TermsURL: e.TermsURL,
+		// The platforms invite agents to search, and do not say if the answers may
+		// be kept. Until they do, they are not (ADR 0033).
+		TermsURL: e.TermsURL, Rule: provider.DataRule{NoStore: true},
 	}
 }
 

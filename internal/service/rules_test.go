@@ -141,6 +141,9 @@ func TestWatchesLeaveOutWhatMayNotBeKept(t *testing.T) {
 	if err != nil || r.Price == nil || r.Price.AmountMinor != 189900 {
 		t.Errorf("query watch = %+v, %v", r, err)
 	}
+	if !f.got.Kept {
+		t.Error("the router was not told that the answer is kept")
+	}
 	// A person who asks still gets the cheaper one.
 	out, err := s.RecommendProducts(context.Background(), RecommendInput{Query: "thinkpad t480"})
 	if err != nil || out.Pick == nil || out.Pick.Price.AmountMinor != 100000 {

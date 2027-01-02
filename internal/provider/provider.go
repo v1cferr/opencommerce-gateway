@@ -90,6 +90,9 @@ type SearchQuery struct {
 	// Brief is one of many searches for the same answer, such as a shopping
 	// list: it leaves time for the others.
 	Brief bool
+	// Kept is a search whose answer is kept, as for a watch. Sources that do not
+	// allow it are not asked.
+	Kept bool
 }
 
 // Searcher finds offers for free text.
