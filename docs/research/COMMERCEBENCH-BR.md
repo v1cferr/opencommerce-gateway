@@ -135,6 +135,44 @@ The run was repeated from the answers that it kept, with the two sets in the oth
 
 **Labels would have lost offers.** Of 82 pairs of a question and a store whose real list had an address for it, from 26 other questions and 14 stores, a choice by `sells` of the catalog misses 32, and asks 48 times a store that has nothing. One person wrote which labels fit which question.
 
+### What each strategy brings
+
+[How far a search goes](../adr/0035-which-stores-to-ask.md#how-far-a-search-goes) is for who asks to choose. The same 13 questions and the same 23 stores, four times, offline, from the answers that the live run of 2027-01-02 kept. No store was asked again. Where the four differ, the table has the lowest and the highest.
+
+| What                                                | First, 2 stores | `fast`          | `balanced`       | `comprehensive`   | Everyone          |
+| --------------------------------------------------- | --------------- | --------------- | ---------------- | ----------------- | ----------------- |
+| Questions with a recommendation                     | 7 of 13         | 9 of 13         | 8 to 9 of 13     | 8 to 9 of 13      | 9 of 13           |
+| Diversity: questions with two merchants or more     | 3 of 13         | 6 of 13         | 6 of 13          | 6 of 13           | 6 of 13           |
+| Diversity: questions with five merchants or more    | 0 of 13         | 2 of 13         | 2 of 13          | 1 of 13           | 1 of 13           |
+| Relative recall: of 99 to 101 offers that any found | 54% to 56%      | 70% to 76%      | 100%             | 95% to 97%        | 95% to 97%        |
+| Precision: offers read whose words and stock fit    | 85%             | 8% to 10%       | 12% to 14%       | 7% to 9%          | 7% to 8%          |
+| Availability: answers with every store in full      | 12 of 13        | 2 of 13         | 5 of 13          | 3 to 4 of 13      | 2 of 13           |
+| Requests, for a new question                        | 74              | 163 to 165      | 268 to 271       | 282 to 283        | 259 to 260        |
+| Requests, when it comes again at once               | 0               | 65 to 70        | 28 to 31         | 83 to 84          | 80 to 83          |
+| Time of a new question, median and worst            | 2.2 s and 9.0 s | 3.3 s and 6.2 s | 8.6 s and 17.3 s | 13.1 s and 20.8 s | 10.0 s and 17.2 s |
+| Time when it comes again at once, median of one run | 0.3 s           | 2.6 s           | 1.9 s            | 12.0 s            | 9.5 s             |
+
+- **`balanced` is the one to have by default.** It found everything that any other did, in less time than asking everyone. That it found more than `comprehensive` is no merit of its rules: asking all stores at once uses up the limit of Tray before the offers are confirmed.
+- **`fast` is worth its loss only to who is in a hurry.** It gives up a quarter of the offers for an answer in a third of the time, and recommended as often. It also leaves the most to ask again.
+- **`comprehensive` brought nothing here.** With the limits as they are, it waits longer for the same. It stays for a question where nobody may be left out, and it is the one to drop if that never comes.
+- **Five merchants are rarely there.** Two questions of 13 reached them, whatever the strategy. What is missing is stores that sell the thing, and not stores that are asked.
+- **The questions are few, and the answers are of one day.** The four runs show how much the timing changes the result, and nothing of how other questions would do. Each process lacked up to 15 answers that the live run had given up on, so all of these numbers are a little low. Counts and times of each run are in [2027-01-02.json](../../benchmarks/commercebench-br/coverage/2027-01-02.json), without prices, titles, sellers or addresses.
+
+**What these words mean here,** so that nobody reads more in them:
+
+| Word                             | Here                                                                                                                                                                                     |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Cold                             | The gateway just started, and has no lists of products. Reading them takes minutes, and searches say `error` for a store until then. It was not part of any time above                   |
+| Warm                             | The lists are on disk, and the pages are not. This is what was measured                                                                                                                  |
+| New question, and repeated       | The first time, and the very same one right after, when the gateway knows which stores had nothing. Pages and prices are always read again                                               |
+| Relative recall                  | Of the offers that any set found. What no set found is not in it                                                                                                                         |
+| Recall with an independent truth | Only the invented stores have one: 15 of 15 offers in the tests, and the [cases](#cases) of `commercebench run`. For real stores nobody knows all that they sell                         |
+| Precision                        | The title has the words, and price and stock are confirmed. Nobody judged if it is the right product: that is the precision of identification, which only cases with a known answer have |
+| Availability                     | Stores that answered in full                                                                                                                                                             |
+| Diversity                        | Merchants by their domain, with an offer that fits                                                                                                                                       |
+
+`OCB-BR-HW-011` is still a [known failure](../../benchmarks/commercebench-br/known-failures.yaml), and no strategy changes that.
+
 ## Run it
 
 ```sh

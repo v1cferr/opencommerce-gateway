@@ -34,11 +34,11 @@ The limits that [the review of terms](../research/STORE-TERMS.md) gave for the s
 
 Two merchants are the least that can be compared, and no reason to stop. Who asks can choose a `strategy`:
 
-| Strategy             | Merchants wanted | Time of the whole search | Second round    | For                                      |
-| -------------------- | ---------------- | ------------------------ | --------------- | ---------------------------------------- |
-| `fast`               | 2                | 6 seconds                | At most 3 s     | An answer soon, for few requests         |
-| `balanced` (default) | 5                | About 20 seconds         | At most 5 s     | Enough merchants to compare              |
-| `comprehensive`      | No end           | About 27 seconds         | 10 s, everybody | Nobody left out, if the limits allow it  |
+| Strategy             | Merchants wanted | Time of the whole search | Second round    | For                                     |
+| -------------------- | ---------------- | ------------------------ | --------------- | --------------------------------------- |
+| `fast`               | 2                | 6 seconds                | At most 3 s     | An answer soon, for few requests        |
+| `balanced` (default) | 5                | About 20 seconds         | At most 5 s     | Enough merchants to compare             |
+| `comprehensive`      | No end           | About 27 seconds         | 10 s, everybody | Nobody left out, if the limits allow it |
 
 - **Five is a goal and not a promise.** Merchants are counted by their domain, so two shops of one company are two.
 - **`fast` also ends the first round.** What a slow store has read until then counts, its answer is partial, and the store gets no pause for it.
