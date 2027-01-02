@@ -56,6 +56,7 @@ func ask[T any](ctx context.Context, g *guard, call func(context.Context) (T, er
 		return none, errLimit
 	}
 
+	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, g.timeout)
 	defer cancel()
 	type out struct {
@@ -79,7 +80,9 @@ func ask[T any](ctx context.Context, g *guard, call func(context.Context) (T, er
 	case <-ctx.Done():
 		res = out{err: ctx.Err()}
 	}
-	g.learn(res.err)
+	if res.err == nil || parent.Err() == nil { // a shorter time than its own says nothing of it
+		g.learn(res.err)
+	}
 	return res.v, res.err
 }
 

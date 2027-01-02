@@ -1,0 +1,359 @@
+package federation
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
+	"github.com/v1cferr/opencommerce-gateway/internal/provider"
+)
+
+// list is what a store's own list of products says.
+type list struct {
+	sight provider.Sight
+	err   error
+}
+
+func (l *list) Scout(context.Context, provider.SearchQuery) (provider.Sight, error) {
+	return l.sight, l.err
+}
+
+var (
+	nothing = provider.Sight{At: t0}
+	some    = provider.Sight{Fits: 3, Near: 5, At: t0}
+	unsized = provider.Sight{Near: 1, At: t0}
+)
+
+// sold is an offer of the store of a provider. Those that serve have "ok" in
+// their id.
+func sold(id, providerID string) commerce.Offer {
+	o := offer(id, providerID)
+	o.Merchant.Domain = providerID + ".example"
+	return o
+}
+
+func serving(o commerce.Offer) bool { return strings.HasPrefix(o.ID, "ok") }
+
+// named says if the title of an offer has the words, here in its id.
+func named(o commerce.Offer) bool { return !strings.HasPrefix(o.ID, "no") }
+
+func about(words ...string) provider.SearchQuery {
+	return provider.SearchQuery{Text: strings.Join(words, " "), Aim: &provider.Aim{Words: words, Has: named, Serves: serving}}
+}
+
+var asked = about("q")
+
+// costly is fast for stores that only a request can ask.
+func costly(ids ...string) []Option {
+	var o []Option
+	for _, id := range ids {
+		o = append(o, WithPolicy(id, Policy{Timeout: 50 * time.Millisecond, RatePerSecond: 1000, Burst: 1000, FailureThreshold: 2, Cooldown: time.Minute, Asks: true}))
+	}
+	return o
+}
+
+// town has some stores, each with one offer. Those whose names start with "no"
+// give one that does not serve.
+func town(names ...string) (fs []*fake) {
+	for _, n := range names {
+		id := "ok-" + n
+		if strings.HasPrefix(n, "no") {
+			id = n
+		}
+		fs = append(fs, &fake{id: n, fn: returns(sold(id, n))})
+	}
+	return fs
+}
+
+func calls(fs []*fake) (ids []string) {
+	for _, f := range fs {
+		if f.calls.Load() > 0 {
+			ids = append(ids, f.id)
+		}
+	}
+	return ids
+}
+
+func search(t *testing.T, r *Router, q provider.SearchQuery) Result {
+	t.Helper()
+	res, err := r.Search(context.Background(), q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+func TestAStoreWhoseListHasNothingIsNotAsked(t *testing.T) {
+	fs := town("aa", "bb", "cc", "dd", "ee")
+	// "cc" has no list, that of "dd" cannot be used, and that of "ee" has the
+	// product without the size that was asked for.
+	opts := append(costly("aa", "bb", "cc", "dd", "ee"), WithList("aa", &list{sight: some}), WithList("bb", &list{sight: nothing}),
+		WithList("dd", &list{err: provider.ErrUnavailable}), WithList("ee", &list{sight: unsized}))
+	res := search(t, router(t, opts, fs...), asked)
+	if got := calls(fs); !slices.Equal(got, []string{"aa", "cc", "dd", "ee"}) {
+		t.Errorf("asked %v", got)
+	}
+	if len(res.NotAsked) != 1 || res.NotAsked[0].ProviderID != "bb" || res.NotAsked[0].Reason != ReasonNothingListed || res.NotAsked[0].AsOf == nil || !res.NotAsked[0].AsOf.Equal(t0) {
+		t.Errorf("not asked: %+v", res.NotAsked)
+	}
+	if len(res.Sources) != 4 || res.Partial {
+		t.Errorf("%+v", res)
+	}
+}
+
+func TestTheOthersAreAskedWhenTheFirstBringTooLittle(t *testing.T) {
+	for name, x := range map[string]struct {
+		stores []string
+		brief  bool
+		all    bool
+	}{
+		"two merchants are enough":               {stores: []string{"aa", "bb", "no-cc", "zz"}},
+		"one is too few":                         {stores: []string{"aa", "no-bb", "no-cc", "zz"}, all: true},
+		"one is enough for one of many searches": {stores: []string{"aa", "no-bb", "no-cc", "zz"}, brief: true},
+		"what does not serve does not count":     {stores: []string{"no-aa", "no-bb", "no-cc", "zz"}, brief: true, all: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fs := town(x.stores...)
+			q := asked
+			q.Brief = x.brief
+			res := search(t, router(t, append(costly(x.stores...), WithList("zz", &list{sight: nothing})), fs...), q)
+			if got := fs[3].calls.Load() == 1; got != x.all || len(res.NotAsked) == 1 == x.all || len(res.Sources) == 4 != x.all {
+				t.Errorf("zz asked: %v, %+v", got, res)
+			}
+		})
+	}
+}
+
+// A list that left out what its store sells is not believed again, until there
+// is a new one.
+func TestAListThatWasWrongIsNotBelieved(t *testing.T) {
+	names := []string{"aa", "no-bb", "no-cc", "zz"}
+	fs := town(names...)
+	l := &list{sight: nothing}
+	r := router(t, append(append(fast(names[:3]...), costly("zz")...), WithList("zz", l)), fs...)
+	if res := search(t, r, asked); len(res.Sources) != 4 {
+		t.Fatalf("%+v", res.Sources)
+	}
+	fs[1].fn = returns(sold("ok-b", "no-bb")) // enough without zz
+	if res := search(t, r, asked); len(res.Sources) != 4 || len(res.NotAsked) != 0 {
+		t.Errorf("believed again: %+v", res.NotAsked)
+	}
+	l.sight.At = t0.Add(24 * time.Hour)
+	if res := search(t, r, asked); len(res.Sources) != 3 || len(res.NotAsked) != 1 {
+		t.Errorf("a new list: %+v", res.NotAsked)
+	}
+}
+
+// Nothing changes for a gateway with few stores, for who wants all of them, and
+// for a search that does not say what serves it.
+func TestWhenEveryStoreIsAsked(t *testing.T) {
+	for name, x := range map[string]struct {
+		n    int
+		q    provider.SearchQuery
+		opts []Option
+	}{
+		"few stores": {n: Few, q: asked},
+		"everyone":   {n: 5, q: asked, opts: []Option{Everyone()}},
+		"no measure": {n: 5, q: provider.SearchQuery{Text: "q"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			names := []string{"aa", "bb", "cc", "dd", "ee"}[:x.n]
+			fs := town(names...)
+			opts := append(costly(names...), x.opts...)
+			for _, n := range names {
+				opts = append(opts, WithList(n, &list{sight: nothing}))
+			}
+			res := search(t, router(t, opts, fs...), x.q)
+			if len(res.Sources) != x.n || len(res.NotAsked) != 0 {
+				t.Errorf("%+v", res)
+			}
+		})
+	}
+}
+
+// What no list knows is asked to all at once, and not after a wait.
+func TestAQuestionThatNoListKnowsGoesToEveryStore(t *testing.T) {
+	names := []string{"aa", "bb", "cc", "dd"}
+	fs := town(names...)
+	opts := costly(names...)
+	for _, n := range names {
+		opts = append(opts, WithList(n, &list{sight: nothing}))
+	}
+	if res := search(t, router(t, opts, fs...), asked); len(res.Sources) != 4 || len(res.NotAsked) != 0 || len(res.Offers) != 4 {
+		t.Errorf("%+v", res)
+	}
+}
+
+// sharing is a store of a platform with one limit.
+type sharing struct {
+	*fake
+	room int
+}
+
+func (s sharing) Shared(provider.SearchQuery) (string, int) { return "platform", s.room }
+
+func TestStoresThatShareALimitAreAskedTheBestFirst(t *testing.T) {
+	names := []string{"aa", "bb", "cc", "dd", "ee"}
+	fs := town(names...)
+	reg := provider.NewRegistry()
+	opts := costly(names...)
+	for i, f := range fs {
+		var p provider.Provider = f
+		if i > 0 { // "aa" shares nothing
+			p = sharing{f, 2}
+			opts = append(opts, WithList(f.id, &list{sight: provider.Sight{Fits: i, Near: 9, At: t0}}))
+		}
+		if err := reg.Register(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	res := search(t, NewRouter(reg, br, discard, opts...), asked)
+	if got := calls(fs); !slices.Equal(got, []string{"aa", "dd", "ee"}) {
+		t.Errorf("asked %v", got)
+	}
+	for _, n := range res.NotAsked {
+		if n.Reason != ReasonSharedLimit {
+			t.Errorf("%+v", n)
+		}
+	}
+	if len(res.NotAsked) != 2 {
+		t.Errorf("%+v", res.NotAsked)
+	}
+}
+
+// The second round has what is left of the time of the question, and a store
+// that is slow in it does not hold the answer.
+func TestTheSecondRoundHasLittleTime(t *testing.T) {
+	names := []string{"aa", "no-bb", "no-cc", "zz"}
+	stuck := func(fs []*fake) {
+		fs[3].fn = func(ctx context.Context, _ provider.SearchQuery) ([]commerce.Offer, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}
+	}
+	build := func() ([]*fake, *Router) {
+		fs := town(names...)
+		stuck(fs)
+		opts := append(costly(names...), WithList("zz", &list{sight: nothing}))
+		opts = append(opts, WithPolicy("zz", Policy{Timeout: time.Minute, RatePerSecond: 1, Burst: 9, FailureThreshold: 2, Cooldown: time.Minute, Asks: true}))
+		return fs, router(t, opts, fs...)
+	}
+	_, r := build()
+	r.again = 60 * time.Millisecond
+	r.least = time.Millisecond
+	start := time.Now()
+	for range 3 { // the time was ours to give, so the store gets no pause
+		if res := search(t, r, asked); report(t, res, "zz").Outcome != OutcomeTimeout {
+			t.Errorf("%+v", res.Sources)
+		}
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Errorf("took %s", d)
+	}
+	fs, r := build()
+	r.total = time.Millisecond // it is over before the second round
+	res := search(t, r, asked)
+	if fs[3].calls.Load() != 0 || len(res.NotAsked) != 1 || res.NotAsked[0].Reason != ReasonNothingListed {
+		t.Errorf("%+v", res)
+	}
+}
+
+func TestASourceThatMayNotBeKeptIsNamed(t *testing.T) {
+	open := &fake{id: "open", fn: returns(offer("o1", "open"))}
+	closed := &fake{id: "closed", rule: provider.DataRule{NoStore: true}, fn: fails(errors.New("asked"))}
+	res := search(t, router(t, fast("open", "closed"), open, closed), provider.SearchQuery{Text: "q", Kept: true})
+	if closed.calls.Load() != 0 || len(res.NotAsked) != 1 || res.NotAsked[0] != (NotAsked{ProviderID: "closed", Reason: ReasonNotKept}) {
+		t.Errorf("%+v", res.NotAsked)
+	}
+}
+
+// What a store did not have is not asked again with more words, for a day.
+func TestAStoreThatHadNothingIsNotAskedForLess(t *testing.T) {
+	names := []string{"aa", "bb", "cc", "no-zz", "on-disk"}
+	fs := town(names...)
+	fs[4].fn = fails(provider.ErrNotFound)
+	clock := t0
+	opts := append(append(costly(names[:4]...), fast("on-disk")...), withClock(func() time.Time { return clock }))
+	r := router(t, opts, fs...)
+	left := func(words ...string) []NotAsked {
+		t.Helper()
+		return search(t, r, about(words...)).NotAsked
+	}
+	if got := left("monitor", "27"); len(got) != 0 {
+		t.Fatalf("the first time: %+v", got)
+	}
+	for _, words := range [][]string{{"monitor", "27"}, {"144hz", "monitor", "27"}} {
+		// "on-disk" had nothing too, and looks it up for free.
+		if got := left(words...); len(got) != 1 || got[0].ProviderID != "no-zz" || got[0].Reason != ReasonNothingBefore || got[0].AsOf == nil || !got[0].AsOf.Equal(t0) {
+			t.Errorf("%v: %+v", words, got)
+		}
+	}
+	if got := left("monitor"); len(got) != 0 {
+		t.Errorf("fewer words may find more: %+v", got)
+	}
+	if got := left("monitor", "24"); len(got) != 1 {
+		t.Errorf("it had nothing for %q: %+v", "monitor", got)
+	}
+	clock = clock.Add(forgetAfter)
+	if got := left("monitor", "27"); len(got) != 0 {
+		t.Errorf("a day later: %+v", got)
+	}
+}
+
+// When there is too little, a store that had nothing an hour ago is asked again,
+// and not one that just said so.
+func TestAStoreThatJustSaidNoIsNotAskedTwice(t *testing.T) {
+	names := []string{"aa", "no-xx", "no-yy", "no-zz"}
+	fs := town(names...)
+	clock := t0
+	r := router(t, append(costly(names...), withClock(func() time.Time { return clock })), fs...)
+	for i, x := range []struct {
+		wait   time.Duration
+		out    int
+		called int32
+	}{{0, 0, 1}, {time.Minute, 3, 1}, {repeatAfter, 0, 2}} {
+		clock = clock.Add(x.wait)
+		if got := search(t, r, asked).NotAsked; len(got) != x.out || fs[3].calls.Load() != x.called {
+			t.Errorf("%d: %+v, asked %d times", i, got, fs[3].calls.Load())
+		}
+	}
+}
+
+// Only a whole answer says that there is nothing.
+func TestAFailureDoesNotSayThatThereIsNothing(t *testing.T) {
+	names := []string{"aa", "bb", "cc", "zz"}
+	fs := town(names...)
+	r := router(t, costly(names...), fs...)
+	for _, err := range []error{provider.ErrUnavailable, provider.ErrRateLimited, provider.ErrPartial} {
+		fs[3].fn = fails(err)
+		if search(t, r, asked); len(search(t, r, asked).NotAsked) != 0 {
+			t.Errorf("after %v it is not asked", err)
+		}
+		fs[3].fn = returns(sold("ok-zz", "zz"))
+		search(t, r, asked)
+	}
+}
+
+// When the limit is for few, those go first that had something more often.
+func TestThePastSaysWhoGoesFirst(t *testing.T) {
+	names := []string{"no-aa", "bb", "cc", "dd"}
+	fs := town(names...)
+	reg := provider.NewRegistry()
+	for _, f := range fs {
+		if err := reg.Register(sharing{f, 4}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := NewRouter(reg, br, discard, costly(names...)...)
+	search(t, r, asked)
+	for _, g := range r.sources {
+		g.p = sharing{g.p.(sharing).fake, 3}
+	}
+	if got := search(t, r, about("other")).NotAsked; len(got) != 1 || got[0].ProviderID != "no-aa" || got[0].Reason != ReasonSharedLimit {
+		t.Errorf("%+v", got)
+	}
+}

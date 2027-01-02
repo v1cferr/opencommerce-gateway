@@ -100,6 +100,22 @@ type SearchQuery struct {
 	// Known are pages of products that the gateway read before, of any store. A
 	// source that reads pages reads its own again, if they fit and there is room.
 	Known []Listing
+	// Aim, when set, says what the search is for. Then not every source has to
+	// be asked: those that seem to have nothing are left out while others bring
+	// enough.
+	Aim *Aim
+}
+
+// Aim tells the offers that are good for a search from the others.
+type Aim struct {
+	// Words are those of the product in Text. A search with more of them asks for
+	// less.
+	Words []string
+	// Has says if the title of an offer has all of Words, whatever it is of.
+	Has func(commerce.Offer) bool
+	// Serves says if an offer is what was asked for, and can be bought for what
+	// it may cost.
+	Serves func(commerce.Offer) bool
 }
 
 // Listing is the page of a product at a store, and the title it had.
@@ -124,6 +140,25 @@ type Coverer interface{ Coverage() Coverage }
 type Searcher interface {
 	Provider
 	Search(ctx context.Context, q SearchQuery) ([]commerce.Offer, error)
+}
+
+// Sight is what a list of the products of a source says of a search.
+type Sight struct {
+	Fits int // products that fit
+	Near int // those, and others that have its words without the size
+	At   time.Time
+}
+
+// Scout looks up a search in a list that was read before, and asks nobody. An
+// error means that there is nothing to look it up in.
+type Scout interface {
+	Scout(ctx context.Context, q SearchQuery) (Sight, error)
+}
+
+// Sharer is a source that has one limit together with others. Shared names it,
+// and says how many such searches it still has for all of them, at least 1.
+type Sharer interface {
+	Shared(q SearchQuery) (limit string, searches int)
 }
 
 // OfferRef identifies an offer at its provider. CEP, when set, asks for the

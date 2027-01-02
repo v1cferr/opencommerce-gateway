@@ -133,6 +133,7 @@ Two that fit, from their documentation on 2027-01-01. The first was used with th
 | A page of a store has orders for the agent                                 | Answers are data with a source and a status, and no tool here changes anything. What else the agent can do is not under this gateway: do not give the same agent tools that buy |
 | Somebody uses up what a store allows                                       | The limits of each client, and those of each store. Yours may then wait too                                                                                                     |
 | A flaw in the gateway                                                      | No watches or postal codes in this process, a database role for one table, allowed domains only, a confined service                                                             |
+| A client learns that somebody asked a store for the same words             | `not_asked` may say so with a time, for 24 hours at most, and never who. Only clients that you let in can ask                                                                   |
 | What the gateway saw is asked for by its id                                | It tells that this gateway saw an offer. Leave the database out if that matters                                                                                                 |
 
 ### Going back

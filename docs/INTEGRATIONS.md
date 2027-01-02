@@ -63,6 +63,8 @@ the source; fields past their freshness window come back `stale`.
 - What is under `sold_out` is never something to buy now.
 - `unread` in a source is how many more of its pages fit the words. Then the
   pick is the cheapest of those that were read. A brand or a model narrows it.
+- `not_asked` names the shops that were left out, and why. That a shop is not in
+  the answer does not say that it does not sell the product.
 - Search with few words: the brand and model, or the kind of product and one or
   two features. Every word has to be in the title.
 - Give `mpn` when the person wants one exact model. A title often leaves out

@@ -124,6 +124,8 @@ type SearchOutput struct {
 	Rejected    int                           `json:"rejected_by_constraints"`
 	// Availability says what was found in words that cannot be taken for more.
 	Availability Availability `json:"availability"`
+	// NotAsked are the sources that were left out.
+	NotAsked []federation.NotAsked `json:"not_asked,omitempty" jsonschema:"shops that were not asked, and why"`
 
 	// dear are offers that were rejected for their price alone.
 	dear []commerce.Offer
@@ -168,12 +170,12 @@ func (s *Service) SearchProducts(ctx context.Context, in SearchInput) (SearchOut
 		return SearchOutput{}, err
 	}
 	known, forgot := s.known(ctx, q.Text)
-	q.Kept, q.Known = in.kept, known
+	q.Kept, q.Known, q.Aim = in.kept, known, aim(q, c)
 	res, err := s.Searcher.Search(ctx, q)
 	if err != nil {
 		return SearchOutput{}, invalid("%v", err)
 	}
-	out := SearchOutput{Notice: Notice, Offers: []commerce.Offer{}, Sources: res.Sources, Partial: res.Partial}
+	out := SearchOutput{Notice: Notice, Offers: []commerce.Offer{}, Sources: res.Sources, Partial: res.Partial, NotAsked: res.NotAsked}
 	if out.Sources == nil {
 		out.Sources = []federation.SourceReport{}
 	}
@@ -211,6 +213,9 @@ func (s *Service) SearchProducts(ctx context.Context, in SearchInput) (SearchOut
 		out.Offers = append(out.Offers, o)
 	}
 	out.Availability = availabilityOf(in.Query, c, out.Offers, left, out.Sources)
+	if n := len(out.NotAsked); n > 0 {
+		out.Availability.Limits = append(out.Availability.Limits, fmt.Sprintf("sources that were not asked: %d, see not_asked", n))
+	}
 	if forgot != nil {
 		out.Availability.Limits = append(out.Availability.Limits, limitNoMemory)
 	}
@@ -237,7 +242,8 @@ type CompareOutput struct {
 	// Cheapest is the offer ID with the lowest verified or corroborated
 	// price, list or Pix, among offers confirmed in stock, or empty when there is
 	// none. Stale, inferred, unknown and conflicting values never win.
-	Cheapest string `json:"cheapest,omitempty"`
+	Cheapest string                `json:"cheapest,omitempty"`
+	NotAsked []federation.NotAsked `json:"not_asked,omitempty" jsonschema:"shops that were not asked, and why"`
 }
 
 // CompareOffers finds offers for exactly one GTIN and orders them: trusted
@@ -251,7 +257,7 @@ func (s *Service) CompareOffers(ctx context.Context, in CompareInput) (CompareOu
 		return CompareOutput{}, err
 	}
 	g, _ := resolve.GTIN14(strings.TrimSpace(in.GTIN))
-	out := CompareOutput{Notice: Notice, GTIN: g, Sources: res.Sources, Partial: res.Partial, Offers: []commerce.Offer{}}
+	out := CompareOutput{Notice: Notice, GTIN: g, Sources: res.Sources, Partial: res.Partial, NotAsked: res.NotAsked, Offers: []commerce.Offer{}}
 	for _, o := range res.Offers {
 		// Only offers that state this GTIN: "unverified" because the
 		// item is unknown is not a comparison of the same item.

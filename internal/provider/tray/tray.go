@@ -62,6 +62,9 @@ func New(post storefront.Poster, robots storefront.Robots, fits func(query, titl
 	return &Platform{post: post, robots: robots, fits: fits, limit: rate.NewLimiter(perSecond, burst), now: time.Now}
 }
 
+// Loosen gives up the limit, for stores that are not real.
+func (p *Platform) Loosen() { p.limit = rate.NewLimiter(rate.Inf, burst) }
+
 // Store returns the one at host. It has to be the host that the store opens in:
 // the endpoint does not answer at others.
 func (p *Platform) Store(host string) *Store {
@@ -69,6 +72,20 @@ func (p *Platform) Store(host string) *Store {
 		Platform: "tray", Host: host, Path: "/mcp-app/storefront", Post: p.post, Robots: p.robots,
 		TermsURL: "https://developers.tray.com.br/ia/mcp-storefront",
 	}}
+}
+
+// Shared implements provider.Sharer: how many searches the limit can finish now,
+// with the products that each confirms.
+func (s *Store) Shared(q provider.SearchQuery) (limit string, searches int) {
+	return "tray", max(1, int(s.platform.limit.Tokens())/(1+confirmed(q)))
+}
+
+// confirmed is how many products a search asks about one by one.
+func confirmed(q provider.SearchQuery) int {
+	if q.Brief {
+		return 1
+	}
+	return confirms
 }
 
 func (p *Platform) paused() bool {
@@ -222,11 +239,7 @@ func (s *Store) Search(ctx context.Context, q provider.SearchQuery) ([]commerce.
 		offers = append(offers, of...)
 		bad = cmp.Or(bad, err)
 	}
-	n := confirms
-	if q.Brief {
-		n = 1
-	}
-	s.confirm(ctx, offers, open, n)
+	s.confirm(ctx, offers, open, confirmed(q))
 	return storefront.Outcome(offers, bad)
 }
 

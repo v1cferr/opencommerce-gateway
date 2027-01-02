@@ -46,6 +46,9 @@ type Options struct {
 	// failure. The Gap still holds. It is for a
 	// measurement, where an answer without a store would be a wrong number.
 	Patient bool
+	// Everyone asks all stores every question, for a measurement of what
+	// choosing them is worth. Patient does too.
+	Everyone bool
 	// Meaning lets a model say which offers are the product asked for. No
 	// setting of the gateway turns it on: only the benchmark passes one.
 	Meaning resolve.Meaning
@@ -85,14 +88,14 @@ var pagePolicy = federation.Policy{
 // all of its clients together. The burst is a shopping list.
 var nuvemshopPolicy = federation.Policy{
 	Timeout: 8 * time.Second, RatePerSecond: 0.5, Burst: nuvemshop.PerMinute/4 - 30, FailureThreshold: 3, Cooldown: 30 * time.Second,
-	Answers: []error{jsonld.ErrDisallowed},
+	Answers: []error{jsonld.ErrDisallowed}, Asks: true,
 }
 
 // trayPolicy leaves the limit to the adapter, which has one for all stores of
 // the platform. The time is for a search and the products that it confirms.
 var trayPolicy = federation.Policy{
 	Timeout: 10 * time.Second, RatePerSecond: 1, Burst: tray.PerMinute, FailureThreshold: 3, Cooldown: 30 * time.Second,
-	Answers: []error{jsonld.ErrDisallowed},
+	Answers: []error{jsonld.ErrDisallowed}, Asks: true,
 }
 
 // quotePolicy stays under the limit of the carriers in any 60 seconds, a burst
@@ -125,7 +128,7 @@ func newSearchRouter(reg *provider.Registry, cfg config.Config, logger *slog.Log
 		// Documented limit: 10 requests per minute. Burst 1 plus 9 per
 		// minute can never exceed 10 in any 60-second window.
 		pol := federation.DefaultPolicy
-		pol.RatePerSecond, pol.Burst = float64(lomadee.RatePerMinute-1)/60, 1
+		pol.RatePerSecond, pol.Burst, pol.Asks = float64(lomadee.RatePerMinute-1)/60, 1, true
 		opts = append(opts, federation.WithPolicy(lomadee.ID, pol))
 	}
 	stores, err := discovery(cfg, logger, o)
@@ -154,6 +157,16 @@ func newSearchRouter(reg *provider.Registry, cfg config.Config, logger *slog.Log
 			return nil, nil, err
 		}
 		opts = append(opts, federation.WithPolicy(st.Info().ID, pol))
+	}
+	if o.Patient || o.Everyone {
+		opts = append(opts, federation.Everyone())
+	} else if lists, err := listsOfStorefronts(cfg, logger, o); err != nil {
+		return nil, nil, err
+	} else {
+		for _, l := range lists {
+			opts = append(opts, federation.WithList(l.Info().ID, l))
+		}
+		stores = append(stores, lists...)
 	}
 	var ids []string
 	for _, p := range reg.Searchers() {
@@ -190,6 +203,9 @@ func storefronts(cfg config.Config, o Options) (map[provider.Searcher]federation
 		return nil, errors.New("app: this fetcher cannot ask the stores that answer searches")
 	}
 	trays := tray.New(post, pages, func(query, title string) bool { return service.AddressFit(query, title) == sitemap.Fits })
+	if o.Gap < 0 {
+		trays.Loosen()
+	}
 	for platform, hosts := range cfg.AgentStores {
 		for _, h := range hosts {
 			switch platform {
@@ -203,6 +219,22 @@ func storefronts(cfg config.Config, o Options) (map[provider.Searcher]federation
 		}
 	}
 	return out, nil
+}
+
+// listsOfStorefronts are the sitemaps of those stores that answer searches whose
+// review allows to read them too. They say if the store is worth a request, and
+// no page of them is read for a search. With few stores all are asked, so there
+// is no need to know.
+func listsOfStorefronts(cfg config.Config, logger *slog.Logger, o Options) ([]*sitemap.Store, error) {
+	all := len(cfg.DiscoveryStores)
+	for _, of := range cfg.AgentStores {
+		all += len(of)
+	}
+	if cfg.DiscoveryDir == "" || all <= federation.Few {
+		return nil, nil
+	}
+	cfg.DiscoveryStores = cfg.AgentLists
+	return discovery(cfg, logger, o)
 }
 
 // Storefront is one store whose platform answers searches, to look at it alone.

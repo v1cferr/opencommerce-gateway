@@ -58,7 +58,10 @@ func fails(err error) func(context.Context, provider.SearchQuery) ([]commerce.Of
 	return func(context.Context, provider.SearchQuery) ([]commerce.Offer, error) { return nil, err }
 }
 
-var br = provider.Region{Country: "BR", Locale: "pt-BR"}
+var (
+	br      = provider.Region{Country: "BR", Locale: "pt-BR"}
+	discard = slog.New(slog.DiscardHandler)
+)
 
 func router(t *testing.T, opts []Option, fakes ...*fake) *Router {
 	t.Helper()

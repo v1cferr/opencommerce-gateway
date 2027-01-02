@@ -63,6 +63,9 @@ type Config struct {
 	// AgentStores are hosts whose platform answers searches of agents, by the
 	// name of the platform.
 	AgentStores map[stores.Search][]string
+	// AgentLists are those of AgentStores whose sitemap may be read as well, to
+	// know if they are worth a request.
+	AgentLists []string
 
 	// MelhorEnvioToken enables quote_shipping. The API requires a
 	// User-Agent naming the application and a contact e-mail.
@@ -203,6 +206,9 @@ func load(getenv func(string) string, needDB bool) (Config, error) {
 				cfg.AgentStores = map[stores.Search][]string{}
 			}
 			cfg.AgentStores[s.Search] = append(cfg.AgentStores[s.Search], s.Host)
+			if s.ListToo {
+				cfg.AgentLists = append(cfg.AgentLists, s.Host)
+			}
 		}
 	}
 

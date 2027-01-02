@@ -103,7 +103,7 @@ The stores of this platform answer searches too, each on its own domain. One ada
 
 None of them stated a part number, the condition or delivery.
 
-All stores on Tray share one limit, of 60 calls a minute for your IP address. So turn on those that sell what you look for, and not all of them. Why it works like this is in [ADR 0031](adr/0031-stores-on-tray.md).
+All stores on Tray share one limit, of 60 calls a minute for your IP address. Each question goes to as many of them as the limit can finish. Why it works like this is in [ADR 0031](adr/0031-stores-on-tray.md).
 
 **How many stores one adapter can reach.** There are [21,399 stores on Tray in Brazil](https://ecommercebase.com.br/blog/market-share-plataformas-ecommerce-brasil-2026) (October 2026). We looked at 22, from the success stories of the platform and public lists of its stores:
 
@@ -117,6 +117,25 @@ All stores on Tray share one limit, of 60 calls a minute for your IP address. So
 | Offline                                            | 2      |
 
 So 11 of the 17 that were asked or were offline gave offers with prices. If that held for all, the adapter could read some 9,000 to 18,000 stores in Brazil. This range has only the error of a small sample (95%). The sample is not random: it has the larger and better known stores.
+
+## Which stores a question goes to
+
+To all that are on, when they are three or fewer. With more, a store may be left out when something says that it has nothing:
+
+| `reason` in `not_asked` | What is known                                                                                             | Asked after all, when the others bring too little |
+| ----------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
+| `nothing_before`        | It was asked for these words, or for fewer of them, in the last 24 hours, and no title had them           | Yes, unless that was in the last hour             |
+| `nothing_listed`        | No address in its list of products has the words                                                          | Yes                                               |
+| `shared_limit`          | Its platform has one limit for all of its stores, and others list more that fits, or had more in the past | Yes                                               |
+| `not_kept`              | The question is for a watch, which keeps prices, and its terms do not allow that                          | No                                                |
+
+"Too little" is fewer than two merchants with an offer that could be recommended, or none for one thing of a shopping list. The second round has up to 5 seconds.
+
+This is only about stores that take a request for each search: those on Tray and Nuvemshop, and Lomadee. The others are looked up in their lists on disk, which costs them nothing, and they are in `sources` as always.
+
+**`sells` in the catalog does not decide anything.** It is for you, and it is coarse: KaBuM is `hardware`, and sells office chairs.
+
+`"list_too": true` lets the gateway read the list of a store that answers searches as well, to know this before it asks. No store has it: the limits under `why` of these stores do not allow it. Change both together, after the store or a review says that it may be done. Why all of this is so is in [ADR 0035](adr/0035-which-stores-to-ask.md).
 
 ## Groceries
 
