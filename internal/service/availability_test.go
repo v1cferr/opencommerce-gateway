@@ -133,3 +133,27 @@ func TestSearchGivesTheListingsThatAreKnown(t *testing.T) {
 		t.Errorf("a search failed with the database: %v, told %v", err, told)
 	}
 }
+
+// Another model of the same line, for sale, does not make this one available.
+func TestTheConclusionIsOfThePartNumber(t *testing.T) {
+	mine := card("loja-norte.example", steel, commerce.StockOutOfStock)
+	twin := card("loja-sul.example", "Placa de Vídeo ASRock Intel Arc B580 Challenger 12G OC, 90-GA5LZZ-00UANF", commerce.StockInStock)
+	for name, c := range map[string]struct {
+		offers []commerce.Offer
+		want   string
+		limits int
+	}{
+		"both":          {[]commerce.Offer{mine, twin}, FoundSoldOut, 1},
+		"only the twin": {[]commerce.Offer{twin}, FoundNothing, 1},
+	} {
+		s, f := svc(c.offers...)
+		f.res.Sources = []federation.SourceReport{{ProviderID: "store", Outcome: federation.OutcomeOK}}
+		got, err := s.SearchProducts(context.Background(), SearchInput{Query: "asrock arc b580", MPN: "90-GA5CZZ-00UANF"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Availability.Conclusion != c.want || len(got.Availability.Limits) != c.limits {
+			t.Errorf("%s: %+v, %+v", name, got.Availability, got.Assessments)
+		}
+	}
+}

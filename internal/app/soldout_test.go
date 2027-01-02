@@ -154,8 +154,8 @@ func TestSoldOutCardsAreFound(t *testing.T) {
 			// Or it was on the list when it was for sale.
 			s.listed, s.stock[card.url()] = []listing{another, card}, "InStock"
 			dir := t.TempDir()
-			wantsPick := gatewayOf(t, s, dir)
-			rec, err := wantsPick.RecommendProducts(context.Background(), service.RecommendInput{Query: "Intel Arc B580"})
+			svc = gatewayOf(t, s, dir)
+			rec, err := svc.RecommendProducts(context.Background(), service.RecommendInput{Query: "Intel Arc B580"})
 			if err != nil || rec.Pick == nil || rec.Pick.Offer.URL != card.url() {
 				t.Fatalf("for sale, and not the pick: %+v, %v", rec, err)
 			}

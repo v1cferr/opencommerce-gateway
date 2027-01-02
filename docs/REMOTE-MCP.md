@@ -32,7 +32,7 @@ this machine: gateway (REST, MCP, watches, alerts) is another process, and is no
 
 A postal code written with its hyphen inside the words of a search or of a list is refused too, and no store is asked. This is for mistakes, and not a wall: eight digits without a hyphen may be a product code, and go through. The address for `verify_offer` and the ids of offers are not looked at. A part number of five digits, a hyphen and three digits is refused by this as well.
 
-What an outside client asks for is not stored in the database.
+What an outside client asks for is not stored in the database. With a database, its searches do look among the offers that the local gateway kept, to read again the pages of what stores no longer list ([ADR 0034](adr/0034-listings-that-are-known.md)).
 
 ## Start it
 

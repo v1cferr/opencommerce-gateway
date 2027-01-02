@@ -3,6 +3,7 @@ package service
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"slices"
 	"time"
 
@@ -24,7 +25,7 @@ var meanings = map[string]string{
 	FoundAvailable: "At least one listing of it is confirmed as for sale now.",
 	FoundSoldOut:   "The product exists and has listings, and all that were found are sold out. Say so, and give their links.",
 	FoundUnknown:   "The product has listings, and none is confirmed as for sale now. Check the stock on their pages.",
-	FoundNothing:   "No listing was found in the sources that were asked. This does not say that no store has it, or that it does not exist: see limits.",
+	FoundNothing:   "No listing of it was confirmed in the sources that were asked. This does not say that no store has it, or that it does not exist: see limits.",
 }
 
 // Availability keeps apart if a product has listings, if they can be bought
@@ -60,13 +61,19 @@ func isSoldOut(o commerce.Offer) bool {
 }
 
 // availabilityOf sums up a search. left are the sold-out offers that the caller
-// did not want to see.
-func availabilityOf(query string, offers, left []commerce.Offer, sources []federation.SourceReport) Availability {
+// did not want to see. With a part number or a GTIN in c, only the offers that
+// state it count for the conclusion.
+func availabilityOf(query string, c resolve.Constraints, offers, left []commerce.Offer, sources []federation.SourceReport) Availability {
 	out := Availability{SoldOutLeftOut: len(left)}
 	named := relevances(query, slices.Concat(offers, left))
-	best := 0
+	item := resolve.Constraints{GTIN: c.GTIN, MPN: c.MPN}
+	best, unsure := 0, 0
 	found := func(o commerce.Offer, rank int) {
-		if named[o.ID] != relevanceOther {
+		switch {
+		case named[o.ID] == relevanceOther:
+		case resolve.Check(o, item).Verdict != resolve.Match:
+			unsure++
+		default:
 			best = max(best, rank)
 		}
 	}
@@ -90,6 +97,9 @@ func availabilityOf(query string, offers, left []commerce.Offer, sources []feder
 	out.Meaning = meanings[out.Conclusion]
 	if len(sources) == 0 {
 		out.Limits = []string{"no source was asked"}
+	}
+	if unsure > 0 {
+		out.Limits = append(out.Limits, fmt.Sprintf("offers that do not state the part number or GTIN, and may be of another model: %d", unsure))
 	}
 	for _, s := range sources {
 		switch {

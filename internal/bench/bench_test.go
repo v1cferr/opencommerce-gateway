@@ -73,7 +73,7 @@ func TestReferenceCase(t *testing.T) {
 	}
 	for _, v := range r.Verdicts {
 		if !v.Pass {
-			t.Errorf("%s, step %d: pick %q (want %q), alerts %v (want %v)", v.Scenario, v.Step, v.GotPick, v.WantPick, v.GotAlerts, v.WantAlerts)
+			t.Errorf("%s, step %d: pick %q (want %q), alerts %v (want %v), not shown as sold out %q", v.Scenario, v.Step, v.GotPick, v.WantPick, v.GotAlerts, v.WantAlerts, v.NotShown)
 		}
 	}
 	perfect := func(query string, shares map[string]Share) {

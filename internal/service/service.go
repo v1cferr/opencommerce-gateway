@@ -209,7 +209,7 @@ func (s *Service) SearchProducts(ctx context.Context, in SearchInput) (SearchOut
 		}
 		out.Offers = append(out.Offers, o)
 	}
-	out.Availability = availabilityOf(in.Query, out.Offers, left, out.Sources)
+	out.Availability = availabilityOf(in.Query, c, out.Offers, left, out.Sources)
 	s.record(ctx, out.Offers, q.CEP)
 	return out, nil
 }
