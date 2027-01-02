@@ -7,7 +7,8 @@ buildGoModule {
     root = ../.;
     fileset = lib.fileset.unions [ ../go.mod ../go.sum ../api ../benchmarks ../cmd ../internal ];
   };
-  # Changes with go.sum: `nix build` says the new one.
+  # Changes with go.sum, and with a new import of a module that is already
+  # there: `nix build` says the new one.
   vendorHash = "sha256-qIhjTZ4pZg0Fp17O9BSpc6pYZ+VEgEOurLCGJ8whUcE=";
   subPackages = [ "cmd/gateway" ];
   env.CGO_ENABLED = 0;

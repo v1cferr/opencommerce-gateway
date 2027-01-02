@@ -151,7 +151,7 @@ bench pilot review -dir "$P"                                      # a page in th
 bench pilot score -dir "$P"
 ```
 
-The page shows each offer once, in an order that says nothing, and not who proposed it. Answers are kept as they are given, and one can stop and go on another day. Run both strategies before the review when that is possible. If D runs later, what it proposes is new on the page, mixed with as many offers that nobody proposed: that is less blind, and the report of such a review has to say so. Held-out requests print totals only and need a `-reason`, which is kept.
+The page shows each offer once, in an order that says nothing, and not who proposed it. Answers are kept as they are given, and one can stop and go on another day. Every page says how much is left and how to judge. Judge every set before you score any: the result names the strategies, and seeing it sways whoever still has to judge. Run both strategies before the review when that is possible. If D runs later, what it proposes is new on the page, mixed with as many offers that nobody proposed: that is less blind, and the report of such a review has to say so. Held-out requests print totals only and need a `-reason`, which is kept.
 
 Answers belong to the requests, pages and lists that they were given about. Another capture needs another folder, a result of other pages is refused, and so are two results of different versions of this program.
 

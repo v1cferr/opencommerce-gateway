@@ -14,6 +14,10 @@ import (
 	"github.com/v1cferr/opencommerce-gateway/internal/provider/melhorenvio"
 )
 
+// ErrNotKept is for clients whose searches are not stored. They may have just
+// seen the offer that they ask for.
+var ErrNotKept = errors.New("not kept here: what you find with these tools is not stored. To read that offer now, call verify_offer with the url of the offer")
+
 // Describe classifies an operation error for any adapter. The status uses
 // HTTP semantics as a shared vocabulary (MCP reports it in the message).
 // Input and configuration errors carry our own text; everything else gets
@@ -42,6 +46,8 @@ func Describe(err error) (status int, message string) {
 		return http.StatusUnprocessableEntity, ErrListTooLong.Error()
 	case errors.Is(err, ErrTooManyWatches):
 		return http.StatusConflict, err.Error()
+	case errors.Is(err, ErrNotKept):
+		return http.StatusNotFound, ErrNotKept.Error()
 	case errors.Is(err, provider.ErrNotFound):
 		return http.StatusNotFound, "not found"
 	case errors.Is(err, provider.ErrRateLimited):
