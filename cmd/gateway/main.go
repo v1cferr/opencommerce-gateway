@@ -56,6 +56,13 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) > 1 && os.Args[1] == "stores" {
+		if err := runStores(ctx, os.Args[2:], os.Getenv, os.Stdout, os.Stderr, world); err != nil {
+			fmt.Fprintln(os.Stderr, "gateway stores:", err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 && os.Args[1] == "remote" {
 		if err := runRemote(ctx, os.Args[2:], os.Getenv, os.Stdout, nil); err != nil {
 			fmt.Fprintln(os.Stderr, "gateway remote:", err)

@@ -658,7 +658,7 @@ func (s *Service) basketOffers(ctx context.Context, need string, w BasketWant, c
 		res := SearchOutput{Partial: true}
 		if ctx.Err() == nil {
 			var err error
-			if res, err = s.SearchProducts(ctx, SearchInput{Query: q, CEP: cep, Limit: MaxResults, NewOnly: true}); err != nil {
+			if res, err = s.SearchProducts(ctx, SearchInput{Query: q, CEP: cep, Limit: MaxResults, NewOnly: true, brief: true}); err != nil {
 				return nil, err
 			}
 		}

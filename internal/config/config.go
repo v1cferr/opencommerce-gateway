@@ -14,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/v1cferr/opencommerce-gateway/internal/stores"
 )
 
 // Secret holds a value that must never reach logs or error messages.
@@ -54,9 +56,12 @@ type Config struct {
 
 	// DiscoveryStores are hosts whose sitemap is read to find products.
 	// Each must be covered by EgressAllowedDomains. Their page lists are
-	// kept in DiscoveryDir.
+	// kept in DiscoveryDir. OCG_STORES names some of the catalog, and adds
+	// them here, or to NuvemshopStores, and to EgressAllowedDomains.
 	DiscoveryStores []string
 	DiscoveryDir    string
+	// NuvemshopStores are hosts of that platform, which answer searches.
+	NuvemshopStores []string
 
 	// MelhorEnvioToken enables quote_shipping. The API requires a
 	// User-Agent naming the application and a contact e-mail.
@@ -171,6 +176,32 @@ func load(getenv func(string) string, needDB bool) (Config, error) {
 		}
 	}
 	cfg.DiscoveryDir = get("OCG_DISCOVERY_DIR", "")
+
+	var named []string
+	for _, id := range strings.Split(get("OCG_STORES", ""), ",") {
+		if id = strings.ToLower(strings.TrimSpace(id)); id != "" {
+			named = append(named, id)
+		}
+	}
+	known, err := stores.Find(named)
+	if err != nil {
+		errs = append(errs, fmt.Errorf("OCG_STORES: %w", err))
+	}
+	for _, s := range known {
+		if !slices.Contains(cfg.EgressAllowedDomains, s.Domain()) {
+			cfg.EgressAllowedDomains = append(cfg.EgressAllowedDomains, s.Domain())
+		}
+		if slices.Contains(cfg.DiscoveryStores, s.Host) {
+			continue // the operator chose the sitemap
+		}
+		if s.Search == stores.Nuvemshop {
+			if !slices.Contains(cfg.NuvemshopStores, s.Host) {
+				cfg.NuvemshopStores = append(cfg.NuvemshopStores, s.Host)
+			}
+		} else {
+			cfg.DiscoveryStores = append(cfg.DiscoveryStores, s.Host)
+		}
+	}
 
 	for _, h := range strings.Split(get("OCG_ALLOWED_HOSTS", ""), ",") {
 		if h = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(h)), "."); h != "" {
