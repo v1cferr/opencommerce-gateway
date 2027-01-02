@@ -217,6 +217,8 @@ type BasketOutput struct {
 	Caveats []string                  `json:"caveats"`
 	Sources []federation.SourceReport `json:"sources"`
 	Partial bool                      `json:"partial"`
+	// NotAsked are the sources that were left out for some of the list.
+	NotAsked []federation.NotAsked `json:"not_asked,omitempty" jsonschema:"shops that were not asked for some of the items, and why"`
 	// Incomplete are the needs that some source was not fully searched for.
 	Incomplete []string `json:"incomplete"`
 }
@@ -727,6 +729,12 @@ func (s *Service) basketOffers(ctx context.Context, need string, w BasketWant, c
 			if !slices.Contains(out.Incomplete, need) {
 				out.Incomplete = append(out.Incomplete, need)
 			}
+		}
+		for _, n := range res.NotAsked {
+			if !slices.ContainsFunc(out.NotAsked, func(x federation.NotAsked) bool { return x.ProviderID == n.ProviderID && x.Reason == n.Reason }) {
+				out.NotAsked = append(out.NotAsked, n)
+			}
+			out.caveat(CaveatNotAsked)
 		}
 		for _, r := range res.Sources {
 			i := slices.IndexFunc(out.Sources, func(x federation.SourceReport) bool { return x.ProviderID == r.ProviderID && x.Outcome == r.Outcome })

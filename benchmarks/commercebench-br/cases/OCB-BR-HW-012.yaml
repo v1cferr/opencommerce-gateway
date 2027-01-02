@@ -1,0 +1,85 @@
+# yaml-language-server: $schema=../schema/v1/case.schema.json
+schema_version: commercebench/v1
+id: OCB-BR-HW-012
+version: 1
+status: ready
+domain: goods
+category: graphics-cards
+split: development
+title: A graphics card that exists and is sold out
+request: Existe alguma loja no Brasil com a placa de vídeo Intel Arc B580? Quero comprar, e se estiver esgotada quero saber onde e ser avisado.
+assumptions:
+  - "The two cards and their part numbers are real. The stores, the prices and the days are invented."
+  - "A store may list only what is for sale. The page of what is sold out stays, and nothing leads to it."
+
+acceptance:
+  - id: still-found
+    text: A card that was for sale is still found, with its link, after the store takes it off its list.
+    scenarios: [steel legend, challenger]
+  - id: not-for-sale
+    text: What is sold out is never recommended.
+    scenarios: [steel legend, challenger, the other model is for sale]
+  - id: back
+    text: An alert says when it is back.
+    scenarios: [steel legend, challenger]
+  - id: never-seen
+    text: A card that the gateway never saw, at a store that does not list it, is reported as not seen, and not as something that nobody has.
+    needs: live
+
+queries:
+  - name: by name
+    query: Intel Arc B580
+  - name: as a kind of thing
+    query: placa de vídeo Arc B580
+  - name: with the maker
+    query: ASRock Arc B580 12GB
+
+watch:
+  query: Intel Arc B580
+
+scenarios:
+  - name: steel legend
+    regression_of: "2027-01-02. A store had the card, sold out, and the answer was read as if nobody had it."
+    steps:
+      - offers:
+          - &steel {page: loja-norte.example/produto/688498/placa-de-video-asrock-intel-arc-b580-steel-legend-12g-oc-12gb-gddr6-90-ga5czz-00uanf, title: "Placa de Vídeo ASRock Intel Arc B580 Steel Legend 12G OC, 12GB GDDR6 - 90-GA5CZZ-00UANF", mpn: 90-GA5CZZ-00UANF, price: "3092.99", match: true}
+          - &rtx {page: loja-norte.example/produto/500001/placa-de-video-exemplo-geforce-rtx-4060-8gb, title: Placa de Vídeo Exemplo GeForce RTX 4060 8GB, price: "1899.00"}
+        pick: loja-norte.example/produto/688498/placa-de-video-asrock-intel-arc-b580-steel-legend-12g-oc-12gb-gddr6-90-ga5czz-00uanf
+      - offers:
+          - {<<: *steel, sold_out: true, unlisted: true}
+          - *rtx
+        sold_out: [loja-norte.example/produto/688498/placa-de-video-asrock-intel-arc-b580-steel-legend-12g-oc-12gb-gddr6-90-ga5czz-00uanf]
+      - offers:
+          - *steel
+          - *rtx
+        pick: loja-norte.example/produto/688498/placa-de-video-asrock-intel-arc-b580-steel-legend-12g-oc-12gb-gddr6-90-ga5czz-00uanf
+        alerts: [back_in_stock]
+
+  - name: challenger
+    regression_of: "2027-01-02, as above, with the other model."
+    steps:
+      - offers:
+          - &challenger {page: loja-norte.example/produto/688497/placa-de-video-asrock-intel-arc-b580-challenger-12g-oc-12gb-gddr6-90-ga5lzz-00uanf, title: "Placa de Vídeo ASRock Intel Arc B580 Challenger 12G OC, 12GB GDDR6 - 90-GA5LZZ-00UANF", mpn: 90-GA5LZZ-00UANF, price: "2289.90", match: true}
+          - *rtx
+        pick: loja-norte.example/produto/688497/placa-de-video-asrock-intel-arc-b580-challenger-12g-oc-12gb-gddr6-90-ga5lzz-00uanf
+      - offers:
+          - {<<: *challenger, sold_out: true, unlisted: true}
+          - *rtx
+        sold_out: [loja-norte.example/produto/688497/placa-de-video-asrock-intel-arc-b580-challenger-12g-oc-12gb-gddr6-90-ga5lzz-00uanf]
+      - offers:
+          - *challenger
+          - *rtx
+        pick: loja-norte.example/produto/688497/placa-de-video-asrock-intel-arc-b580-challenger-12g-oc-12gb-gddr6-90-ga5lzz-00uanf
+        alerts: [back_in_stock]
+
+  - name: the other model is for sale
+    steps:
+      - offers:
+          - *steel
+          - *challenger
+        pick: loja-norte.example/produto/688497/placa-de-video-asrock-intel-arc-b580-challenger-12g-oc-12gb-gddr6-90-ga5lzz-00uanf
+      - offers:
+          - *steel
+          - {<<: *challenger, sold_out: true, unlisted: true}
+        sold_out: [loja-norte.example/produto/688497/placa-de-video-asrock-intel-arc-b580-challenger-12g-oc-12gb-gddr6-90-ga5lzz-00uanf]
+        pick: loja-norte.example/produto/688498/placa-de-video-asrock-intel-arc-b580-steel-legend-12g-oc-12gb-gddr6-90-ga5czz-00uanf

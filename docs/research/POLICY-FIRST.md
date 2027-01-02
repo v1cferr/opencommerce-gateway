@@ -39,12 +39,17 @@ Everything else goes through with no message: GitHub, documentation, registries 
 ### What the hook does not see
 
 - **Hosts that are not in the command:** in a script or a file that it runs, in a variable that is put together, in a shortened link or a redirect.
+- **Code written in the command that names no library that asks.** An edit of a document with Python names stores, and asks nobody.
 - **Unknown stores outside `.com.br`**, such as `.com` or `.ind.br`.
 - **Whether the order was kept.** The second call goes through because the agent says that it looked. Nobody checks that.
 - **Other tools:** web searches, other MCP servers, clicks in a browser, and other agents such as Codex. For them there is only [the rule](../../AGENTS.md).
 - **Accounts of a platform with another name** than that of the store.
 
 It may also stop a command that only names a store next to a program such as `curl`, for example in a commit message. Take the name out of that command, or put the text in a file.
+
+**What it costs you.** It runs for everybody who opens the repository in Claude Code and trusts the folder. It asks nobody, and takes some 30 ms for each call. The name of a host that it stopped once is kept as an empty file in the temporary folder, and nothing of the command. It needs `python3`, 3.9 or newer: without it, each session says once that nothing is checked. To turn it off for yourself, set `"disableAllHooks": true` in `.claude/settings.local.json`, which turns off your other hooks too. The rule still holds.
+
+**How often it stops work.** We gave it the 1,854 calls of one long session of this project, from before it existed. It would have stopped some 20 calls for hosts on the list, and told an agent to look first in up to 19 more. Most were the real requests that this page is about, and some were edits of documents, which it lets through now.
 
 When the hook fails, the tool runs and the person sees a message. It is a reminder that is hard to miss, and not a wall: it is not for an agent that wants to go around it.
 

@@ -201,6 +201,7 @@
           "additionalProperties": { "type": "array", "minItems": 1, "items": { "enum": ["the delivery fee is not known", "the service fee is not known", "the items cost less than the minimum order"] } }
         },
         "pick": { "$ref": "#/$defs/page" },
+        "sold_out": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/page" }, "description": "Pages to show as sold out, whatever the way to ask." },
         "alerts": { "type": "array", "items": { "$ref": "#/$defs/text" } }
       }
     },
@@ -219,6 +220,7 @@
         "shipping": { "$ref": "#/$defs/money" },
         "shipping_region": { "type": "string", "pattern": "^[A-Z]{2}$" },
         "sold_out": { "type": "boolean" },
+        "unlisted": { "type": "boolean", "description": "It has a page, and the store does not list it that day." },
         "used": { "type": "boolean" },
         "text": { "$ref": "#/$defs/text" },
         "instalments_total": { "$ref": "#/$defs/money" },

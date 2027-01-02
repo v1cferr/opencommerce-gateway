@@ -43,7 +43,7 @@ func New(svc *service.Service, version string) *mcp.Server {
 	}
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "search_products",
-		Description: "Search Brazilian offers across configured providers. Returns offers with field-level evidence, one outcome per provider, and, when max_price, in_stock or gtin are given, a verdict per offer (match or unverified; ruled-out offers are only counted).",
+		Description: "Search Brazilian offers across configured providers. Returns offers with field-level evidence, one outcome per provider, and, when max_price, in_stock or gtin are given, a verdict per offer (match or unverified; ruled-out offers are only counted). Read availability before you say that nobody has the product: it tells sold out from not found, and limits has what the sources cannot show.",
 		Annotations: ro("Search products"),
 	}, adapt(svc.SearchProducts))
 	mcp.AddTool(s, &mcp.Tool{
@@ -53,7 +53,7 @@ func New(svc *service.Service, version string) *mcp.Server {
 	}, adapt(svc.CompareOffers))
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "recommend_products",
-		Description: "Find the best options for a product across configured providers. Returns one pick (the lowest price that is confirmed, with confirmed stock), ranked alternatives (other items, each at its cheapest merchant), cheaper offers that still need checking, and caveats. Give mpn, the manufacturer part number, when the exact model matters: titles often leave out what sets variants apart. With price_basis delivered and a cep it ranks by item plus delivery as the shop states it. Ranking weighs confirmed price only, never specifications or seller reputation; each option lists what its source does not state under uncertain. Tell the user so.",
+		Description: "Find the best options for a product across configured providers. Returns one pick (the lowest price that is confirmed, with confirmed stock), ranked alternatives (other items, each at its cheapest merchant), cheaper offers that still need checking, listings that are sold out (never recommended), and caveats. Read availability before you say that nobody has the product: it tells sold out from not found, and limits has what the sources cannot show. Give mpn, the manufacturer part number, when the exact model matters: titles often leave out what sets variants apart. With price_basis delivered and a cep it ranks by item plus delivery as the shop states it. Ranking weighs confirmed price only, never specifications or seller reputation; each option lists what its source does not state under uncertain. Tell the user so.",
 		Annotations: ro("Recommend products"),
 	}, adapt(svc.RecommendProducts))
 	mcp.AddTool(s, &mcp.Tool{

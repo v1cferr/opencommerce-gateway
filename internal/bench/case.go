@@ -142,6 +142,8 @@ type Step struct {
 	Down   []string `json:"down,omitempty"` // stores that do not answer
 	// Pick is the page to recommend; empty when nothing should be.
 	Pick string `json:"pick,omitempty"`
+	// SoldOut are the pages to show as sold out, whatever the way to ask.
+	SoldOut []string `json:"sold_out,omitempty"`
 	// Alerts are the ones to raise on this day.
 	Alerts []monitor.AlertKind `json:"alerts,omitempty"`
 	// Terms and Plan are of a basket. NoPlan says instead why there should be

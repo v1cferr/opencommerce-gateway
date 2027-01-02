@@ -29,6 +29,7 @@ type shop struct {
 	mu     sync.Mutex
 	files  map[string]string
 	status map[string]int
+	moved  map[string]string
 	asked  []string
 }
 
@@ -43,6 +44,12 @@ func (s *shop) Get(_ context.Context, raw string, _ egress.RedirectCheck) (egres
 	r := egress.Response{URL: u, StatusCode: 200, FetchedAt: clock}
 	if c := s.status[raw]; c != 0 {
 		r.StatusCode = c
+		return r, nil
+	}
+	if to := s.moved[raw]; to != "" {
+		if r.URL, err = url.Parse(to); err != nil {
+			return egress.Response{}, err
+		}
 		return r, nil
 	}
 	body, ok := s.files[raw]

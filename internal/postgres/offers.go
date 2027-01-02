@@ -118,6 +118,47 @@ WHERE offer_id = $1 ORDER BY observed_at DESC, id DESC LIMIT 1`, id).Scan(&doc)
 	return o, nil
 }
 
+// listingAge is how long a page that nobody saw again is still worth a look.
+const listingAge = 180 * 24 * time.Hour
+
+// maxLookedAt bounds how many observations are compared, the latest first: each
+// costs reading its whole document.
+const maxLookedAt = 40_000
+
+// plainTitle is the title of an offer as terms are written: in lower case,
+// without accents, and without what separates words.
+const plainTitle = `regexp_replace(translate(lower(document->'title'->>'value'), 'áàâãäéèêëíìîïóòôõöúùûüçñ', 'aaaaaeeeeiiiiooooouuuucn'), '[^a-z0-9]', '', 'g')`
+
+// KnownListings finds the pages of offers whose title has all the terms, the
+// latest seen first.
+func (s *OfferStore) KnownListings(ctx context.Context, terms []string, limit int) ([]provider.Listing, error) {
+	if len(terms) == 0 {
+		return nil, nil
+	}
+	has := make([]string, len(terms))
+	for i, t := range terms {
+		has[i] = "%" + strings.NewReplacer(`\`, `\\`, "%", `\%`, "_", `\_`).Replace(t) + "%"
+	}
+	rows, err := s.pool.Query(ctx, `
+SELECT url, title FROM (
+    SELECT DISTINCT ON (url) url, document->'title'->>'value' AS title, observed_at
+    FROM (
+        SELECT url, document, observed_at FROM commerce.offer_observations
+        WHERE observed_at > $2 ORDER BY observed_at DESC LIMIT $4
+    ) recent
+    WHERE `+plainTitle+` LIKE ALL ($1)
+    ORDER BY url, observed_at DESC
+) latest ORDER BY observed_at DESC LIMIT $3`, has, time.Now().Add(-listingAge), limit, maxLookedAt)
+	if err != nil {
+		return nil, fmt.Errorf("postgres: known listings: %w", err)
+	}
+	out, err := pgx.CollectRows(rows, pgx.RowToStructByPos[provider.Listing])
+	if err != nil {
+		return nil, fmt.Errorf("postgres: known listings: %w", err)
+	}
+	return out, nil
+}
+
 // substance hashes what a buyer would notice changing. Evidence times and
 // the observation time are left out on purpose.
 func substance(o commerce.Offer) ([32]byte, error) {

@@ -23,7 +23,7 @@ func TestCoverageComparesSetsOfStoresWithoutAskingTwice(t *testing.T) {
 	all := []string{"um.example", "dois.example", "tres.example"}
 	in := CoverageInput{
 		Questions: []Question{{Text: "mouse exemplo m1"}, {Text: "teclado exemplo t1"}, {Text: "mouse exemplo m1", Max: "10.00"}, {Text: "caneca exemplo"}},
-		Sets:      []StoreSet{{"first", Config(all[:1], t.TempDir())}, {"all", Config(all, t.TempDir())}},
+		Sets:      []StoreSet{{Name: "first", Config: Config(all[:1], t.TempDir())}, {Name: "all", Config: Config(all, t.TempDir())}},
 		Options:   app.Options{Gap: -1, Fetcher: func(egress.Config) jsonld.Fetcher { return market }},
 	}
 	got, err := Coverage(context.Background(), in, slog.New(slog.DiscardHandler))
@@ -85,7 +85,7 @@ func TestQuestionsAreLinesOfText(t *testing.T) {
 func TestCoverageStopsAtItsLimit(t *testing.T) {
 	market := NewMarket(Scenario{Steps: []Step{{Offers: []Offer{{Page: "um.example/p/1/mouse-exemplo-m1", Title: "Mouse Exemplo M1", Price: "20.00"}}}}}, time.Now)
 	got, err := Coverage(context.Background(), CoverageInput{
-		Questions: []Question{{Text: "mouse exemplo m1"}}, Sets: []StoreSet{{"one", Config([]string{"um.example"}, t.TempDir())}}, MaxRequests: 1,
+		Questions: []Question{{Text: "mouse exemplo m1"}}, Sets: []StoreSet{{Name: "one", Config: Config([]string{"um.example"}, t.TempDir())}}, MaxRequests: 1,
 		Options: app.Options{Gap: -1, Fetcher: func(egress.Config) jsonld.Fetcher { return market }},
 	}, slog.New(slog.DiscardHandler))
 	if market.Requests() != 1 || err == nil {

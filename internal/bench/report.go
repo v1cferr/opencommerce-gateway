@@ -31,6 +31,9 @@ func Report(w io.Writer, c Case, r Result) error {
 		p("%s  %s, day %d: alerts %v", mark, v.Scenario, v.Step, v.GotAlerts)
 		if !v.Pass {
 			p("      pick   %s\n      wanted %s, alerts %v", v.GotPick, v.WantPick, v.WantAlerts)
+			for _, x := range v.NotShown {
+				p("      not shown as sold out, %s", x)
+			}
 		}
 	}
 	if r.Mode != "deterministic" {

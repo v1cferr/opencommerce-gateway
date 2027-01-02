@@ -36,6 +36,10 @@ func TestWhatACatalogMayNotSay(t *testing.T) {
 		"advised though its terms forbid it": {`"live","terms":"silent"`, `"blocked","note":"no","terms":"forbidden"`},
 		"a field nobody knows":               {`"name"`, `"nome"`},
 		"a search nobody made":               {`"terms":`, `"search":"magic","terms":`},
+		"a sitemap of a kind nobody knows":   {`"terms":`, `"lists":"some","terms":`},
+		"a search page of another host":      {`"terms":`, `"search_page":"https://outra.example/busca/{words}","terms":`},
+		"a search page without the words":    {`"terms":`, `"search_page":"https://www.loja.example/busca","terms":`},
+		"a list beside no search":            {`"terms":`, `"list_too":true,"why":"it said so","terms":`},
 		"a host with a path":                 {`www.loja.example","sells`, `www.loja.example/x","sells`},
 	} {
 		bad := strings.Replace(good, change[0], change[1], 1)
