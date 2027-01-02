@@ -30,7 +30,7 @@ What the sources say. The evidence is in the [integration matrix](../research/IN
 | Awin                                  | For the purposes of the contract. Removed on request         | Not found                                                | Material without changes, its links | Decide with the account                             |
 | Brave                                 | No                                                           | -                                                        | -                                   | Not built                                           |
 | Lomadee                               | Yes, implied by "sync once a day"                            | One day                                                  | Its links                           | None: as today                                      |
-| Nuvemshop and Tray, search for agents | Not known: their terms are being read                        | Not said                                                 | Not known                           | None yet: see below                                 |
+| Nuvemshop and Tray, search for agents | Not said. Copies of the site of Nuvemshop need consent       | Not said                                                 | Not said                            | `NoStore`, until they answer. Already applied       |
 | Pages of stores                       | By the terms of each store                                   | Not said                                                 | The address is always shown         | None: as today                                      |
 | Melhor Envio                          | Quotes are not stored by the gateway                         | -                                                        | -                                   | None                                                |
 | Busca Preço AM                        | Yes, and not for commercial use (CC BY-NC)                   | -                                                        | Attribution                         | Not built                                           |
@@ -43,11 +43,11 @@ What the sources say. The evidence is in the [integration matrix](../research/IN
 - **An offer made from several sources follows the strictest of them,** because parts of all of them are in it.
 - **One place writes offers and one decides what is stale,** so the rules are applied there, in the service, and not in each provider or in the database.
 - **`NoStore` means that the offer is shown and not written**: no observation, no delivery, no history. `get_offer` does not find it later.
-- **A watch leaves out what may not be kept,** because it and its alerts keep prices. A watch of a page with such a rule fails and says why.
+- **A watch does not ask a source that may not be kept,** because it and its alerts keep prices. A watch of a page with such a rule fails and says why.
 - **`MaxAge` can only shorten the limits of the gateway.** What is older is shown as `stale`, with its time. It is not hidden.
 - **A new source is not turned on before its rule is written,** with the date on which the terms were read.
 
-The code is in `internal/service/rules.go`. No source has a rule yet, so nothing changed for today's sources.
+The code is in `internal/service/rules.go`. The stores that answer agents, on Nuvemshop and Tray, have `NoStore`: [what their platforms say](../research/STORE-TERMS.md) invites agents to search, and does not say if the answers may be kept. So these stores have no price history and no watches. The other sources have no rule, and nothing changed for them.
 
 ## Alternatives considered
 
@@ -58,14 +58,11 @@ The code is in `internal/service/rules.go`. No source has a rule yet, so nothing
 
 ## Not done yet
 
-These come before the first source with `NoStore` is turned on, except the last two:
-
-1. **A watch still asks that source** and only then drops its offers. Shopify forbids systematic collection, so the router has to leave the source out of searches that no person asked for.
-2. **CommerceBench** has to refuse a source that forbids benchmarks.
-3. **Offers that are already stored** stay when a source gets a rule later. They need to be deleted once.
-4. **Links and attribution** are not checked by code. The address and the source go with each offer, and an agent may leave them out.
-5. **The latest observation, the watches and the alerts never expire.** See the question below.
-6. **A rule for a platform, when one of its pages is read by address.** That page has the provider of pages, and not of the platform.
+1. **CommerceBench** has to refuse a source that forbids benchmarks, before one like Shopify is turned on. Nuvemshop and Tray do not speak of them.
+2. **Offers that are already stored** stay when a source gets a rule later. They need to be deleted once. No gateway of ours that stores offers had a store of Nuvemshop on.
+3. **Links and attribution** are not checked by code. The address and the source go with each offer, and an agent may leave them out.
+4. **The latest observation, the watches and the alerts never expire.** See the question below.
+5. **A rule for a platform, when one of its pages is read by address.** That page has the provider of pages, and not of the platform, so it is kept as any page.
 
 What an assistant keeps of an answer is out of the gateway's hands. Its clients are told the source and the time of each value.
 
@@ -77,6 +74,6 @@ What an assistant keeps of an answer is out of the gateway's hands. Its clients 
 
 ## Questions for the maintainer
 
-1. **Nuvemshop and Tray: store while their terms are not known?** Today the offers of a Nuvemshop store are kept as those of any page. The careful way is `NoStore` until the terms are read, which is one line. It costs the history and the watches of those stores.
+1. **Nuvemshop and Tray: not kept until they answer.** This is the careful way, and it is what the code does now. It costs the history and the watches of those stores. Going back is one line.
 2. **Should the latest observation expire too?** Proposed: yes, after the same 180 days, so that nothing stays for ever because nobody searched for it again. An old offer would then not be found by its id.
 3. **Should alerts expire?** Proposed: after the same time.
