@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
 )
@@ -31,6 +32,30 @@ type Info struct {
 	Name     string
 	Kind     Kind
 	TermsURL string
+	Rule     DataRule
+}
+
+// DataRule is what the terms of a source allow with its data, when that is less
+// than what the gateway does with every source. The zero value changes nothing.
+// ADR 0033 says where each one comes from.
+type DataRule struct {
+	// NoStore keeps the data out of the database. People see it once.
+	NoStore bool
+	// MaxAge is how long after it was read a price, stock or delivery may be
+	// shown as current. It can only shorten the gateway's own limits. 0 is no
+	// limit of the source.
+	MaxAge time.Duration
+}
+
+// Rules returns the rule of each source that has one, by its ID.
+func Rules(ps ...Provider) map[string]DataRule {
+	out := map[string]DataRule{}
+	for _, p := range ps {
+		if i := p.Info(); i.Rule != (DataRule{}) {
+			out[i.ID] = i.Rule
+		}
+	}
+	return out
 }
 
 // Provider is the part every provider shares.
@@ -65,6 +90,9 @@ type SearchQuery struct {
 	// Brief is one of many searches for the same answer, such as a shopping
 	// list: it leaves time for the others.
 	Brief bool
+	// Kept is a search whose answer is kept, as for a watch. Sources that do not
+	// allow it are not asked.
+	Kept bool
 }
 
 // Searcher finds offers for free text.

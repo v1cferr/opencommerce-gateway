@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net"
 	"net/url"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -131,9 +132,13 @@ func (r *Router) Search(ctx context.Context, q provider.SearchQuery) (Result, er
 		report SourceReport
 		offers []commerce.Offer
 	}
-	answers := make([]answer, len(r.sources))
+	sources := r.sources
+	if q.Kept {
+		sources = slices.DeleteFunc(slices.Clone(sources), func(g *guarded) bool { return g.p.Info().Rule.NoStore })
+	}
+	answers := make([]answer, len(sources))
 	var wg sync.WaitGroup
-	for i, g := range r.sources {
+	for i, g := range sources {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()

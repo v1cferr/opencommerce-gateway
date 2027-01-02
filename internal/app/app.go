@@ -115,8 +115,7 @@ func storeOf(domains []string) func(string) string {
 // newSearchRouter registers every provider whose credentials are
 // configured. With none, searches succeed with no sources: the gateway
 // never falls back to an unconfigured or paid source on its own.
-func newSearchRouter(cfg config.Config, logger *slog.Logger, o Options) (*federation.Router, []*sitemap.Store, error) {
-	reg := provider.NewRegistry()
+func newSearchRouter(reg *provider.Registry, cfg config.Config, logger *slog.Logger, o Options) (*federation.Router, []*sitemap.Store, error) {
 	var opts []federation.Option
 	if key := cfg.LomadeeAPIKey.Reveal(); key != "" {
 		if err := reg.Register(lomadee.New(key)); err != nil {
@@ -239,7 +238,8 @@ func discovery(cfg config.Config, logger *slog.Logger, o Options) ([]*sitemap.St
 
 // NewService wires every capability whose configuration is present.
 func NewService(cfg config.Config, logger *slog.Logger, o Options) (*service.Service, []*sitemap.Store, error) {
-	router, stores, err := newSearchRouter(cfg, logger, o)
+	reg := provider.NewRegistry()
+	router, stores, err := newSearchRouter(reg, cfg, logger, o)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -247,8 +247,10 @@ func NewService(cfg config.Config, logger *slog.Logger, o Options) (*service.Ser
 	if o.Patient {
 		svc.BasketTime = 0
 	}
+	readers := reg.With(provider.CapSearch)
 	if len(cfg.EgressAllowedDomains) > 0 {
 		pages := jsonld.New(o.fetcher(egress.Config{AllowedDomains: cfg.EgressAllowedDomains}))
+		readers = append(readers, pages)
 		svc.Verifier = federation.NewLookup(pages, o.loosen(pagePolicy), storeOf(cfg.EgressAllowedDomains))
 	}
 	if tok := cfg.MelhorEnvioToken.Reveal(); tok != "" {
@@ -258,6 +260,7 @@ func NewService(cfg config.Config, logger *slog.Logger, o Options) (*service.Ser
 		}
 		svc.Quoter = federation.NewQuoter(melhorenvio.New(base, tok, cfg.MelhorEnvioUserAgent), quotePolicy)
 	}
+	svc.Rules = provider.Rules(readers...)
 	logger.Info("capabilities", "verify_offer", svc.Verifier != nil, "egress_domains", cfg.EgressAllowedDomains,
 		"quote_shipping", svc.Quoter != nil, "melhorenvio_sandbox", cfg.MelhorEnvioSandbox)
 	return svc, stores, nil

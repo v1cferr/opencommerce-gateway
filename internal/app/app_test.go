@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"testing"
@@ -14,9 +15,11 @@ import (
 	"github.com/v1cferr/opencommerce-gateway/internal/egress"
 	"github.com/v1cferr/opencommerce-gateway/internal/federation"
 	"github.com/v1cferr/opencommerce-gateway/internal/httpapi"
+	"github.com/v1cferr/opencommerce-gateway/internal/provider"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider/jsonld"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider/melhorenvio"
 	"github.com/v1cferr/opencommerce-gateway/internal/service"
+	"github.com/v1cferr/opencommerce-gateway/internal/stores"
 )
 
 // A list has less time than the API gives a request, unless it is part of a
@@ -157,5 +160,20 @@ func TestQuotesStayUnderTheDocumentedLimit(t *testing.T) {
 	}
 	if !errors.Is(quotePolicy.Answers[0], melhorenvio.ErrRejected) {
 		t.Errorf("policy = %+v", quotePolicy)
+	}
+}
+
+// The platforms whose stores answer agents do not say if their answers may be
+// kept, so they are not. The other sources have no rule of their own.
+func TestAnswersOfPlatformsAreNotKept(t *testing.T) {
+	cfg := config.Config{
+		LomadeeAPIKey: "k", EgressAllowedDomains: []string{"loja.example", "nuvem.example", "tray.example"},
+		DiscoveryStores: []string{"loja.example"}, DiscoveryDir: t.TempDir(),
+		AgentStores: map[stores.Search][]string{stores.Nuvemshop: {"nuvem.example"}, stores.Tray: {"tray.example"}},
+	}
+	svc, _, err := NewService(cfg, slog.New(slog.DiscardHandler), Options{})
+	want := map[string]provider.DataRule{"store-nuvem-example": {NoStore: true}, "store-tray-example": {NoStore: true}}
+	if err != nil || !maps.Equal(svc.Rules, want) {
+		t.Errorf("rules = %+v, %v", svc.Rules, err)
 	}
 }

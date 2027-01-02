@@ -327,8 +327,12 @@ func (s *Service) PriceHistory(ctx context.Context, in PriceHistoryInput) (Price
 	}
 	out := PriceHistoryOutput{OfferID: id, Points: make([]PricePoint, 0, len(offers)), Deliveries: []DeliveryTo{}}
 	now, ttl := s.now(), s.ttl()
-	for _, past := range offers {
-		o := resolve.Freshen(past.Offer, now, ttl)
+	for i, past := range offers {
+		own := s.ttlOf(past.Offer)
+		if i == 0 {
+			ttl = own // a delivery does not say its source: the newest offer does
+		}
+		o := resolve.Freshen(past.Offer, now, own)
 		out.Points = append(out.Points, PricePoint{Since: past.Since, ObservedAt: o.ObservedAt, ListPrice: o.ListPrice, PixPrice: o.PixPrice, Stock: o.Stock})
 	}
 	if ds, ok := s.Store.(DeliveryStore); ok {
