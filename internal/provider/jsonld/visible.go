@@ -53,9 +53,7 @@ const maxSeller = 80
 
 // addVisible completes o with what the page shows next to the price that its
 // structured data states: whether that is the Pix price, an interest-free
-// plan, who sells, and the warranty. It never takes a price from the text. A
-// price that the page does not show until it knows the region of the visitor is
-// left out: for whom it is, nobody said.
+// plan, who sells, and the warranty. It never takes a price from the text.
 func addVisible(o *commerce.Offer, page []byte, sellerKnown bool) {
 	texts := visibleText(page)
 	all := strings.Join(texts, " ")
@@ -63,11 +61,7 @@ func addVisible(o *commerce.Offer, page []byte, sellerKnown bool) {
 	if o.ListPrice.Status == commerce.StatusVerified && o.ListPrice.Value != nil {
 		price := *o.ListPrice.Value
 		pix, card := false, false
-		shown := mentions(all, price)
-		if len(shown) == 0 && hidden.MatchString(all) {
-			o.ListPrice = commerce.Unknown[commerce.Money]()
-		}
-		for _, m := range shown {
+		for _, m := range mentions(all, price) {
 			pix = pix || labelledPix(m.after, price) || pixBefore.MatchString(m.before)
 			card = card || cardLabel.MatchString(m.after)
 			// A plan that adds up to less than the price, or to much more, is
@@ -100,6 +94,22 @@ func addVisible(o *commerce.Offer, page []byte, sellerKnown bool) {
 		e.ID, e.Method = textEvidenceID, commerce.MethodDeterministic
 		o.Evidence = append(o.Evidence, e)
 	}
+}
+
+// hideRegional leaves out the prices of o when the page shows none of them, and
+// asks for a postal code or a login first: for whom they are, nobody said.
+func hideRegional(o *commerce.Offer, page []byte) {
+	all := strings.Join(visibleText(page), " ")
+	if !hidden.MatchString(all) {
+		return
+	}
+	for _, f := range []commerce.Field[commerce.Money]{o.ListPrice, o.PixPrice} {
+		if f.Value != nil && len(mentions(all, *f.Value)) > 0 {
+			return
+		}
+	}
+	o.ListPrice, o.PixPrice = commerce.Unknown[commerce.Money](), commerce.Unknown[commerce.Money]()
+	o.Installments = commerce.Unknown[commerce.InstallmentPlan]()
 }
 
 // labelledPix reports whether the text after price says that it is the Pix

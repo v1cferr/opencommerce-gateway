@@ -141,6 +141,7 @@ func (v *Verifier) LookupOffer(ctx context.Context, ref provider.OfferRef) (comm
 		o.ListPrice = commerce.Known(commerce.StatusVerified, card, stateEvidenceID)
 		addStateEvidence(&o)
 	}
+	hideRegional(&o, resp.Body)
 	return o, o.Validate()
 }
 
