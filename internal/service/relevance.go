@@ -208,12 +208,16 @@ func wordSet(s string) map[string]bool {
 	return m
 }
 
+// dots is a resolution in numbers. In a query its name says the same, and a
+// title may have only the name.
+var dots = regexp.MustCompile(`\b(?:1920|2560|3840) ?x ?(?:1080|1440|2160) (qhd|fullhd|4k)\b`)
+
 // terms returns the words of query that a title must have, whether it asks
 // for a new product, and whether it names a price limit.
 func terms(query string) (ts []string, isNew, hasPrice bool) {
 	q := fold(query)
 	q, hasPrice = withoutPrice(q)
-	all := words(q)
+	all := strings.Fields(dots.ReplaceAllString(strings.Join(words(q), " "), "$1"))
 	for _, w := range all {
 		isNew = isNew || w == "novo" || w == "nova" || w == "new"
 		if !fillers[w] {
@@ -425,6 +429,16 @@ var spellings = []struct {
 	{regexp.MustCompile(`\bc/ ?`), "com "},
 	{regexp.MustCompile(`\b(?:sem fios?|wireless)\b`), "semfio"},
 	{regexp.MustCompile(`\b(?:com fios?|wired|cabead[oa]s?)\b`), "comfio"},
+	// How many dots a screen has. The numbers stay next to the name, for who
+	// asks for one of them. "Dual QHD" is two screens wide, and "2K" is more
+	// than one of these.
+	{regexp.MustCompile(`\b2560 ?x ?1440\b`), "$0 qhd"},
+	{regexp.MustCompile(`\b1920 ?x ?1080\b`), "$0 fullhd"},
+	{regexp.MustCompile(`\b3840 ?x ?2160\b`), "$0 4k"},
+	{regexp.MustCompile(`\bdual (?:qhd|quad hd|wqhd)\b`), "dqhd"},
+	{regexp.MustCompile(`\b(?:w?qhd|quad ?hd|1440p)\b`), "qhd"},
+	{regexp.MustCompile(`\b(?:fhd|full ?hd|1080p)\b`), "fullhd"},
+	{regexp.MustCompile(`\b(?:uhd|ultra ?hd|2160p)\b`), "4k"},
 	{regexp.MustCompile(`\bgrip tapes?\b`), "griptape"},
 	{regexp.MustCompile(`(\d)(?: ?["”]| ?''| ?pol(?:egadas?)?\b)`), "$1 polegada "},
 	{regexp.MustCompile(`(\d) ?(?:litros?|lts?|l)\b`), "$1 l "},
@@ -441,6 +455,9 @@ var spellings = []struct {
 	// A "+" that ends a model's name, as in "Galaxy S24+".
 	{regexp.MustCompile(`([a-z0-9])\+([^a-z0-9]|$)`), "$1 plus $2"},
 }
+
+// resolutions are the words that spellings makes of them.
+var resolutions = wordSet(`dqhd qhd fullhd 4k`)
 
 // thousands is how "12.000" is made "12000".
 var thousands = regexp.MustCompile(`\b(\d{1,3})\.(\d{3})(\D|$)`)
@@ -576,12 +593,12 @@ var capacity = regexp.MustCompile(`^\d+(?:tb|gb)$`)
 // AddressTerms are the words of a query that every address AddressFit accepts
 // has in it, once what separates words is taken out. What an address may leave
 // out or write in another way is not among them: how the product connects,
-// sizes, covers, and the words that describe the wish.
+// sizes, resolutions, covers, and the words that describe the wish.
 func AddressTerms(query string) []string {
 	ts, _, _ := terms(query)
 	var out []string
 	for _, t := range ts {
-		if units[t] || connections[t] != "" || t == "capa" || amount.MatchString(t) {
+		if units[t] || connections[t] != "" || t == "capa" || resolutions[t] || amount.MatchString(t) {
 			continue
 		}
 		out = append(out, strings.TrimSuffix(t, "mhz")) // find does without it
