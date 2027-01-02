@@ -134,6 +134,21 @@
             "schema": {
               "type": "boolean"
             }
+          },
+          {
+            "name": "strategy",
+            "in": "query",
+            "required": false,
+            "description": "How far to search. balanced (default) asks until five shops have something to recommend, or all were asked; fast stops at two, and takes at most 6 seconds; comprehensive asks every shop that the limits allow, in up to 27 seconds",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "fast",
+                "balanced",
+                "comprehensive"
+              ],
+              "default": "balanced"
+            }
           }
         ],
         "responses": {
@@ -193,6 +208,21 @@
             "schema": {
               "type": "string",
               "pattern": "^[0-9]{5}-?[0-9]{3}$"
+            }
+          },
+          {
+            "name": "strategy",
+            "in": "query",
+            "required": false,
+            "description": "How far to search. balanced (default) asks until five shops have something to recommend, or all were asked; fast stops at two, and takes at most 6 seconds; comprehensive asks every shop that the limits allow, in up to 27 seconds",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "fast",
+                "balanced",
+                "comprehensive"
+              ],
+              "default": "balanced"
             }
           }
         ],
@@ -308,6 +338,21 @@
               "type": "integer",
               "minimum": 1,
               "maximum": 20
+            }
+          },
+          {
+            "name": "strategy",
+            "in": "query",
+            "required": false,
+            "description": "How far to search. balanced (default) asks until five shops have something to recommend, or all were asked; fast stops at two, and takes at most 6 seconds; comprehensive asks every shop that the limits allow, in up to 27 seconds",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "fast",
+                "balanced",
+                "comprehensive"
+              ],
+              "default": "balanced"
             }
           }
         ],

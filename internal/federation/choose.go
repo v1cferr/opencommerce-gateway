@@ -13,13 +13,32 @@ import (
 // Few sources are always all asked: there is nothing to win by leaving one out.
 const Few = 3
 
-// The time of a question. The first round has the time that each source has by
-// its own policy. What is left of searchTime, and no more than againTime, is for
-// the second, which does not start with less than leastTime.
+// few merchants are too little to compare. Then also those are asked that seem to
+// have nothing: what says so may be wrong.
+const few = 2
+
+// plan is how far a strategy goes.
+type plan struct {
+	// merchants with something that serves are enough to ask nobody else. Zero is
+	// never enough. Between few and this, only those are asked that may have it.
+	merchants int
+	// The second round has what is left of total, and no more than again.
+	total, again time.Duration
+	// hurry also ends the first round at total. Otherwise each source has the time
+	// of its own policy.
+	hurry bool
+}
+
+// All are below the limit of the API for a request, which is 30 seconds.
+var plans = map[provider.Strategy]plan{
+	provider.Fast:          {merchants: 2, total: 6 * time.Second, again: 3 * time.Second, hurry: true},
+	provider.Balanced:      {merchants: 5, total: 20 * time.Second, again: 5 * time.Second},
+	provider.Comprehensive: {total: 27 * time.Second, again: 10 * time.Second},
+}
+
 const (
-	searchTime = 20 * time.Second
-	againTime  = 5 * time.Second
-	leastTime  = 2 * time.Second
+	// leastTime is what a second round needs to be worth it.
+	leastTime = 2 * time.Second
 	// scoutTime is for all lists together. Of one that takes longer nothing is
 	// known, as if it were not there.
 	scoutTime = time.Second
@@ -134,10 +153,20 @@ func (r *Router) choose(ctx context.Context, sources []*guarded, q provider.Sear
 	return first, later
 }
 
-// enough reports whether what came serves well enough to ask nobody else: two
-// merchants, so that there is a price to compare, or one when the search is one
-// of many.
-func enough(answers []answer, q provider.SearchQuery) bool {
+// worth reports whether one that was left out is worth asking, after the first
+// round brought merchants with something that serves.
+func (p plan) worth(l left, merchants int, brief bool) bool {
+	switch {
+	case p.merchants == 0:
+		return true
+	case l.good || merchants >= p.merchants || brief && merchants > 0:
+		return false
+	}
+	return merchants < few || l.why.Reason == ReasonSharedLimit
+}
+
+// serving counts the merchants with something that serves.
+func serving(answers []answer, q provider.SearchQuery) int {
 	merchants := map[string]bool{}
 	for _, a := range answers {
 		for _, o := range a.offers {
@@ -146,31 +175,31 @@ func enough(answers []answer, q provider.SearchQuery) bool {
 			}
 		}
 	}
-	return len(merchants) > 1 || q.Brief && len(merchants) == 1
+	return len(merchants)
 }
 
-// askAgain asks those that were left out, in the time that the question still
+// askAgain asks those that were left out and are worth it, in the time that the question still
 // has. Without enough of it they stay out. out are those that do.
-func (r *Router) askAgain(parent context.Context, start time.Time, later []left, q provider.SearchQuery) (answers []answer, out []left) {
-	until := start.Add(r.total)
+func (r *Router) askAgain(parent context.Context, p plan, start time.Time, merchants int, later []left, q provider.SearchQuery) (answers []answer, out []left) {
+	var in []left
+	var sources []*guarded
+	for _, l := range later {
+		if p.worth(l, merchants, q.Brief) {
+			in, sources = append(in, l), append(sources, l.guarded)
+		} else {
+			out = append(out, l)
+		}
+	}
+	until := start.Add(p.total)
 	if d, ok := parent.Deadline(); ok && d.Before(until) {
 		until = d
 	}
-	room := min(time.Until(until), r.again)
-	if room < r.least {
+	room := min(time.Until(until), p.again)
+	if len(in) == 0 || room < leastTime {
 		return nil, later
 	}
 	ctx, cancel := context.WithTimeout(parent, room)
 	defer cancel()
-	var in []left
-	var sources []*guarded
-	for _, l := range later {
-		if l.good {
-			out = append(out, l)
-		} else {
-			in, sources = append(in, l), append(sources, l.guarded)
-		}
-	}
 	answers = r.askAll(ctx, sources, q)
 	for i, a := range answers {
 		if l := in[i]; l.why.Reason == ReasonNothingListed && slices.ContainsFunc(a.offers, q.Aim.Has) {

@@ -33,10 +33,12 @@ type (
 		GTIN     string `json:"gtin,omitempty" jsonschema:"optional exact item (GTIN-8, 12, 13 or 14)"`
 		MPN      string `json:"mpn,omitempty" jsonschema:"optional manufacturer part number, e.g. AB01-04640100"`
 		NewOnly  bool   `json:"new_only,omitempty" jsonschema:"leave out offers stated as used or refurbished"`
+		Strategy string `json:"strategy,omitempty" jsonschema:"how far to search. balanced (default) asks until five shops have something to recommend, or all were asked; fast stops at two, and takes at most 6 seconds; comprehensive asks every shop that the limits allow, in up to 27 seconds"`
 	}
 	remoteCompare struct {
-		Query string `json:"query" jsonschema:"search text that finds the item, e.g. its model name"`
-		GTIN  string `json:"gtin" jsonschema:"the exact item to compare (GTIN-8, 12, 13 or 14)"`
+		Query    string `json:"query" jsonschema:"search text that finds the item, e.g. its model name"`
+		GTIN     string `json:"gtin" jsonschema:"the exact item to compare (GTIN-8, 12, 13 or 14)"`
+		Strategy string `json:"strategy,omitempty" jsonschema:"how far to search. balanced (default) asks until five shops have something to recommend, or all were asked; fast stops at two, and takes at most 6 seconds; comprehensive asks every shop that the limits allow, in up to 27 seconds"`
 	}
 	remoteRecommend struct {
 		Query        string `json:"query" jsonschema:"the product, as a person would type it, 1 to 200 characters"`
@@ -45,6 +47,7 @@ type (
 		NewOnly      bool   `json:"new_only,omitempty" jsonschema:"leave out offers stated as used or refurbished"`
 		GTIN         string `json:"gtin,omitempty" jsonschema:"optional exact item (GTIN-8, 12, 13 or 14)"`
 		Alternatives int    `json:"alternatives,omitempty" jsonschema:"how many alternatives besides the pick, 1 to 20 (default 5)"`
+		Strategy     string `json:"strategy,omitempty" jsonschema:"how far to search. balanced (default) asks until five shops have something to recommend, or all were asked; fast stops at two, and takes at most 6 seconds; comprehensive asks every shop that the limits allow, in up to 27 seconds"`
 	}
 	remoteBasket struct {
 		Needs      []service.BasketNeed `json:"needs" jsonschema:"what to buy, 1 to 14 things"`
@@ -113,7 +116,7 @@ func NewRemote(svc *service.Service, version string, allowed func(tool string) b
 			Description: "Search Brazilian offers across configured providers. Returns offers with field-level evidence, one outcome per provider, and, when max_price, in_stock or gtin are given, a verdict per offer (match or unverified; ruled-out offers are only counted). Read availability before you say that nobody has the product: it tells sold out from not found, and limits has what the sources cannot show. Prices are without delivery.",
 			Annotations: note("Search products", true),
 		}, adapt(func(ctx context.Context, in remoteSearch) (service.SearchOutput, error) {
-			return svc.SearchProducts(ctx, service.SearchInput{Query: in.Query, Limit: in.Limit, MaxPrice: in.MaxPrice, InStock: in.InStock, GTIN: in.GTIN, MPN: in.MPN, NewOnly: in.NewOnly})
+			return svc.SearchProducts(ctx, service.SearchInput{Query: in.Query, Limit: in.Limit, MaxPrice: in.MaxPrice, InStock: in.InStock, GTIN: in.GTIN, MPN: in.MPN, NewOnly: in.NewOnly, Strategy: in.Strategy})
 		}))
 	}
 	if allowed("compare_offers") {
@@ -122,7 +125,7 @@ func NewRemote(svc *service.Service, version string, allowed func(tool string) b
 			Description: "Compare merchants selling one exact item (GTIN). Offers with a verified or corroborated price come first, cheapest first, whatever their stock. 'cheapest' names the lowest one also confirmed in stock, and is empty when there is none. Prices are without delivery.",
 			Annotations: note("Compare offers", true),
 		}, adapt(func(ctx context.Context, in remoteCompare) (service.CompareOutput, error) {
-			return svc.CompareOffers(ctx, service.CompareInput{Query: in.Query, GTIN: in.GTIN})
+			return svc.CompareOffers(ctx, service.CompareInput{Query: in.Query, GTIN: in.GTIN, Strategy: in.Strategy})
 		}))
 	}
 	if allowed("recommend_products") {
@@ -131,7 +134,7 @@ func NewRemote(svc *service.Service, version string, allowed func(tool string) b
 			Description: "Find the best options for a product across configured providers. Returns one pick (the lowest price that is confirmed, with confirmed stock), ranked alternatives, cheaper offers that still need checking, listings that are sold out (never recommended), and caveats. Read availability before you say that nobody has the product: it tells sold out from not found, and limits has what the sources cannot show. Give mpn, the manufacturer part number, when the exact model matters. Ranking weighs confirmed price only, never delivery, specifications or seller reputation; each option lists what its source does not state under uncertain. Tell the user so.",
 			Annotations: note("Recommend products", true),
 		}, adapt(func(ctx context.Context, in remoteRecommend) (service.RecommendOutput, error) {
-			return svc.RecommendProducts(ctx, service.RecommendInput{Query: in.Query, MaxPrice: in.MaxPrice, MPN: in.MPN, NewOnly: in.NewOnly, GTIN: in.GTIN, Alternatives: in.Alternatives})
+			return svc.RecommendProducts(ctx, service.RecommendInput{Query: in.Query, MaxPrice: in.MaxPrice, MPN: in.MPN, NewOnly: in.NewOnly, GTIN: in.GTIN, Alternatives: in.Alternatives, Strategy: in.Strategy})
 		}))
 	}
 	if allowed("plan_basket") {

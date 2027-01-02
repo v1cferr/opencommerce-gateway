@@ -287,3 +287,32 @@ func TestARecommendationAfterASearchAsksFewer(t *testing.T) {
 		t.Errorf("asked %d times, %v", zz.calls, err)
 	}
 }
+
+// Every way to ask takes a strategy, and a word that is none is an error.
+func TestTheStrategyReachesTheStores(t *testing.T) {
+	s, f := svc()
+	ctx := context.Background()
+	for name, ask := range map[string]func(string) error{
+		"search": func(x string) error {
+			_, err := s.SearchProducts(ctx, SearchInput{Query: "mouse", Strategy: x})
+			return err
+		},
+		"recommend": func(x string) error {
+			_, err := s.RecommendProducts(ctx, RecommendInput{Query: "mouse", Strategy: x})
+			return err
+		},
+		"compare": func(x string) error {
+			_, err := s.CompareOffers(ctx, CompareInput{Query: "mouse", GTIN: "7891234567895", Strategy: x})
+			return err
+		},
+	} {
+		for _, x := range []provider.Strategy{"", provider.Fast, provider.Balanced, provider.Comprehensive} {
+			if err := ask(string(x)); err != nil || f.got.Strategy != x {
+				t.Errorf("%s %q: %v, got %q", name, x, err, f.got.Strategy)
+			}
+		}
+		if err := ask("everything"); err == nil {
+			t.Errorf("%s takes a word that is no strategy", name)
+		}
+	}
+}

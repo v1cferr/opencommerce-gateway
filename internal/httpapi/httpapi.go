@@ -151,12 +151,12 @@ type apiError struct {
 	Error string `json:"error"`
 }
 
-// searchHandler serves GET /v1/search?q=&cep=&limit=&max_price=&in_stock=&gtin=.
+// searchHandler serves GET /v1/search?q=&cep=&limit=&max_price=&in_stock=&gtin=&mpn=&new_only=&strategy=.
 // The query string is never logged: the CEP is personal data.
 func searchHandler(logger *slog.Logger, svc *service.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		v := req.URL.Query()
-		in := service.SearchInput{Query: v.Get("q"), CEP: v.Get("cep"), MaxPrice: v.Get("max_price"), GTIN: v.Get("gtin"), MPN: v.Get("mpn")}
+		in := service.SearchInput{Query: v.Get("q"), CEP: v.Get("cep"), MaxPrice: v.Get("max_price"), GTIN: v.Get("gtin"), MPN: v.Get("mpn"), Strategy: v.Get("strategy")}
 		if !boolParam(w, "new_only", v.Get("new_only"), &in.NewOnly) || !boolParam(w, "in_stock", v.Get("in_stock"), &in.InStock) {
 			return
 		}
@@ -187,12 +187,12 @@ func boolParam(w http.ResponseWriter, name, raw string, into *bool) bool {
 	return true
 }
 
-// recommendHandler serves GET /v1/recommend?q=&cep=&max_price=&gtin=&mpn=&new_only=&price_basis=&alternatives=.
+// recommendHandler serves GET /v1/recommend?q=&cep=&max_price=&gtin=&mpn=&new_only=&price_basis=&alternatives=&strategy=.
 // The query string is never logged: the CEP is personal data.
 func recommendHandler(logger *slog.Logger, svc *service.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		v := req.URL.Query()
-		in := service.RecommendInput{Query: v.Get("q"), CEP: v.Get("cep"), MaxPrice: v.Get("max_price"), GTIN: v.Get("gtin"), MPN: v.Get("mpn"), PriceBasis: v.Get("price_basis")}
+		in := service.RecommendInput{Query: v.Get("q"), CEP: v.Get("cep"), MaxPrice: v.Get("max_price"), GTIN: v.Get("gtin"), MPN: v.Get("mpn"), Strategy: v.Get("strategy"), PriceBasis: v.Get("price_basis")}
 		if !boolParam(w, "new_only", v.Get("new_only"), &in.NewOnly) {
 			return
 		}
@@ -209,11 +209,11 @@ func recommendHandler(logger *slog.Logger, svc *service.Service) http.HandlerFun
 	}
 }
 
-// compareHandler serves GET /v1/compare?q=&gtin=&cep=.
+// compareHandler serves GET /v1/compare?q=&gtin=&cep=&strategy=.
 func compareHandler(logger *slog.Logger, svc *service.Service) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		v := req.URL.Query()
-		out, err := svc.CompareOffers(req.Context(), service.CompareInput{Query: v.Get("q"), GTIN: v.Get("gtin"), CEP: v.Get("cep")})
+		out, err := svc.CompareOffers(req.Context(), service.CompareInput{Query: v.Get("q"), GTIN: v.Get("gtin"), CEP: v.Get("cep"), Strategy: v.Get("strategy")})
 		respond(w, req, logger, out, err)
 	}
 }

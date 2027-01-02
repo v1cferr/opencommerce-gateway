@@ -4,11 +4,11 @@ The gateway knows some stores by name. They are in one file, [`catalog.json`](..
 
 Three things about a store are kept apart, because each has another answer and another person who gives it:
 
-| Question            | Where                    | Who says it                                                                                                  |
-| ------------------- | ------------------------ | ------------------------------------------------------------------------------------------------------------ |
-| Can it be read?     | `status` in the catalog  | The gateway, by reading real pages                                                                           |
-| May it be used?     | `advice` in the catalog  | A review of its documents, with the evidence in [Store terms](research/STORE-TERMS.md). It is not permission |
-| Is it on, **here**? | `OCG_STORES`             | You, who run this gateway                                                                                    |
+| Question            | Where                   | Who says it                                                                                                  |
+| ------------------- | ----------------------- | ------------------------------------------------------------------------------------------------------------ |
+| Can it be read?     | `status` in the catalog | The gateway, by reading real pages                                                                           |
+| May it be used?     | `advice` in the catalog | A review of its documents, with the evidence in [Store terms](research/STORE-TERMS.md). It is not permission |
+| Is it on, **here**? | `OCG_STORES`            | You, who run this gateway                                                                                    |
 
 **Being in the catalog gives no access.** The gateway reads only the stores that you name:
 
@@ -129,7 +129,15 @@ To all that are on, when they are three or fewer. With more, a store may be left
 | `shared_limit`          | Its platform has one limit for all of its stores, and others list more that fits, or had more in the past | Yes                                               |
 | `not_kept`              | The question is for a watch, which keeps prices, and its terms do not allow that                          | No                                                |
 
-"Too little" is fewer than two merchants with an offer that could be recommended, or none for one thing of a shopping list. The second round has up to 5 seconds.
+"Too little" is for who asks to say, with `strategy` in `search_products`, `recommend_products` and `compare_offers`:
+
+| `strategy`                 | Merchants with an offer that could be recommended | Time of the whole search |
+| -------------------------- | ------------------------------------------------- | ------------------------ |
+| `fast`                     | 2                                                 | 6 seconds                |
+| `balanced`, if none is set | 5                                                 | About 20 seconds         |
+| `comprehensive`            | All stores are asked                              | About 27 seconds         |
+
+With two merchants there and five wanted, only those that were left out for `shared_limit` are asked after all: the others said that they have nothing. For one thing of a shopping list one merchant is enough. [What each one brought](research/COMMERCEBENCH-BR.md#what-each-strategy-brings) was measured.
 
 This is only about stores that take a request for each search: those on Tray and Nuvemshop, and Lomadee. The others are looked up in their lists on disk, which costs them nothing, and they are in `sources` as always.
 
