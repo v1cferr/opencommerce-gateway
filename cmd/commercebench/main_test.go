@@ -137,7 +137,7 @@ func TestList(t *testing.T) {
 		t.Errorf("%v\n%s", err, out)
 	}
 	out, err = command(t, "list", "-cases", casesDir, "-status", "ready", "-domain", "goods", "-category", "peripherals")
-	if err != nil || strings.Count(out, "OCB-BR-") != 1 {
+	if err != nil || strings.Count(out, "OCB-BR-") != 2 {
 		t.Errorf("%v\n%s", err, out)
 	}
 	if out, err = command(t, "list", "-cases", casesDir, "-category", "nothing"); err == nil {

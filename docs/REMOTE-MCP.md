@@ -38,19 +38,19 @@ What an outside client asks for is not stored in the database.
 
 ```sh
 export OCG_REMOTE_CLIENTS_FILE="$PWD/secrets/remote-clients"
-export OCG_EGRESS_ALLOWED_DOMAINS=www.store.example OCG_DISCOVERY_STORES=www.store.example OCG_DISCOVERY_DIR="$PWD/data/discovery"
+export OCG_STORES=kabum,patoloco OCG_DISCOVERY_DIR="$PWD/data/discovery"
 
 bin/gateway remote add phone -token-file secrets/remote-phone   # the token is written there, and nowhere else
 bin/gateway remote                                              # http://127.0.0.1:8081/mcp
 ```
 
-| Variable                                                   | Meaning                                                                                        |
-| ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `OCG_REMOTE_CLIENTS_FILE`                                  | Required. Who has access: a name, the SHA-256 of a token and the tools, on each line           |
-| `OCG_REMOTE_ADDR`                                          | IP address and port, `127.0.0.1:8081` if not set                                               |
-| `OCG_REMOTE_ALLOW_NON_LOOPBACK`                            | `true` lets it listen on another address, for a private network of containers. There is no TLS |
-| `OCG_DATABASE_URL`, `OCG_DATABASE_PASSWORD_FILE`           | Optional. Without them there is no `get_offer` and no `price_history`                          |
-| `OCG_EGRESS_ALLOWED_DOMAINS`, `OCG_DISCOVERY_*`, log level | As in [Development](DEVELOPMENT.md#configuration)                                              |
+| Variable                                                                 | Meaning                                                                                        |
+| ------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| `OCG_REMOTE_CLIENTS_FILE`                                                | Required. Who has access: a name, the SHA-256 of a token and the tools, on each line           |
+| `OCG_REMOTE_ADDR`                                                        | IP address and port, `127.0.0.1:8081` if not set                                               |
+| `OCG_REMOTE_ALLOW_NON_LOOPBACK`                                          | `true` lets it listen on another address, for a private network of containers. There is no TLS |
+| `OCG_DATABASE_URL`, `OCG_DATABASE_PASSWORD_FILE`                         | Optional. Without them there is no `get_offer` and no `price_history`                          |
+| `OCG_STORES`, `OCG_EGRESS_ALLOWED_DOMAINS`, `OCG_DISCOVERY_*`, log level | As in [Development](DEVELOPMENT.md#configuration)                                              |
 
 With a database, use a role of its own. Of the gateway's tables it reads the one with offers, and nothing else. It still has what PostgreSQL gives to every role, such as temporary tables. The gateway also opens the connection as read-only.
 
@@ -66,8 +66,9 @@ psql "$ADMIN_URL" -c '\password ocg_remote'
   imports = [ inputs.opencommerce-gateway.nixosModules.remote ];
   services.opencommerce-gateway-remote = {
     enable = true;                                  # false, and a rebuild, turns it off
-    allowedDomains = [ "www.store.example" ];
-    stores = [ "www.store.example" ];
+    catalogStores = [ "kabum" "patoloco" ];         # names from `gateway stores`: docs/STORES.md
+    # allowedDomains = [ "www.store.example" ];     # and a store that is not in the catalog
+    # stores = [ "www.store.example" ];
     # databaseUrl = "postgres://ocg_remote@127.0.0.1:5432/opencommerce?sslmode=disable";
     # databasePasswordFile = "/run/secrets/ocg-remote";
   };

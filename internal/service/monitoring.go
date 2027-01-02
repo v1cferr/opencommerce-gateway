@@ -409,7 +409,7 @@ func samePage(watched, now string) bool {
 	}
 	other := y.Query()
 	for k, v := range x.Query() {
-		if strings.HasPrefix(k, "utm_") || slices.Contains(tracking, k) {
+		if resolve.OnlyTracks(k) {
 			continue
 		}
 		if w, ok := other[k]; ok && !slices.Equal(v, w) || !ok && named {
@@ -418,5 +418,3 @@ func samePage(watched, now string) bool {
 	}
 	return true
 }
-
-var tracking = []string{"gclid", "fbclid", "srsltid", "msclkid", "gad_source"}

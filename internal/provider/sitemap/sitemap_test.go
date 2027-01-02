@@ -243,7 +243,7 @@ func TestGivesUpOnAStoreThatFails(t *testing.T) {
 func TestBoundsPagesPerSearch(t *testing.T) {
 	s := newShop()
 	var urls []string
-	for _, n := range []string{"a", "b", "c", "d", "e", "f", "g"} {
+	for _, n := range []string{"a", "b", "c", "d", "e", "f", "g", "h", "i", "j"} {
 		u := base + "/produto/" + n + "/exemplo-viper-m3-" + n
 		urls = append(urls, u)
 		s.files[u] = productPage("Exemplo Viper M3 "+n, "100.00")
@@ -260,12 +260,12 @@ func TestBoundsPagesPerSearch(t *testing.T) {
 	if err != nil || len(offers) != maxPages {
 		t.Fatalf("%d offers, %v", len(offers), err)
 	}
-	if _, err := search(st, "exemplo viper m3"); err != provider.Unread(len(urls)+1-maxPages) { //nolint:errorlint // alone, and not wrapped
+	if _, err := search(st, "exemplo viper m3"); err != provider.Unread(len(urls)+1-morePages) { //nolint:errorlint // alone, and not wrapped
 		t.Errorf("without it: %v", err)
 	}
 	// No address has this one: it may be in any page that fits the words.
 	_, err = st.Search(context.Background(), provider.SearchQuery{Text: "exemplo viper m3", MPN: "CD02-55"})
-	if err != provider.Unread(len(urls)+1-maxPages) { //nolint:errorlint // alone, and not wrapped
+	if err != provider.Unread(len(urls)+1-morePages) { //nolint:errorlint // alone, and not wrapped
 		t.Errorf("with a part number that no address has: %v", err)
 	}
 	if offers[0].URL != numbered {
@@ -324,7 +324,7 @@ func TestDeadPagesDoNotUseUpTheSearch(t *testing.T) {
 	if err := st.Refresh(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := search(st, "exemplo viper m3"); !errors.Is(err, provider.Unread(maxTries*2-maxPages*2)) || len(got) != maxPages {
+	if got, err := search(st, "exemplo viper m3"); !errors.Is(err, provider.Unread(maxTries*2-maxPages-morePages)) || len(got) != morePages {
 		t.Errorf("%d offers, %v", len(got), err)
 	}
 	// A store where everything is gone is not asked for every page it lists.
@@ -333,10 +333,10 @@ func TestDeadPagesDoNotUseUpTheSearch(t *testing.T) {
 	}
 	st = open(t, s, st.cfg.Dir)
 	before := len(s.asked)
-	if got, err := search(st, "exemplo viper m3"); !errors.Is(err, provider.Unread(maxTries)) || len(got) != 0 {
+	if got, err := search(st, "exemplo viper m3"); !errors.Is(err, provider.Unread(2*maxTries-moreTries)) || len(got) != 0 {
 		t.Errorf("all gone: %v, %v", got, err)
 	}
-	if n := len(s.asked) - before; n > maxTries+1 { // and its robots.txt
+	if n := len(s.asked) - before; n > moreTries+1 { // and its robots.txt
 		t.Errorf("%d requests", n)
 	}
 }
