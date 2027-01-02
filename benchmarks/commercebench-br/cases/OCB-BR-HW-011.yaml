@@ -1,0 +1,224 @@
+# yaml-language-server: $schema=../schema/v1/case.schema.json
+schema_version: commercebench/v1
+id: OCB-BR-HW-011
+version: 1
+status: ready
+domain: goods
+category: power
+split: validation
+title: An uninterruptible power supply of 1500 VA, delivered, for at most R$ 900
+request: >-
+  tô procurando o nobreak kelvaro sentinela 1500va bivolt, novo, pra segurar o
+  pc e o roteador quando cai a luz. no máximo 900 reais já com o frete, vou
+  pagar no cartão
+assumptions:
+  - "No person asked for this one. The maker, its products and the stores are invented."
+  - "The author of the case had not read how the gateway matches, and wrote the right answers before the gateway ran on it."
+  - "Somebody who asks for both voltages does not want a model for one of them, also when it would do at home."
+  - "The gateway has no field for how the person pays. Where it matters, the page says both prices."
+
+acceptance:
+  - id: same-product
+    text: The power in other units, both voltages in numbers and words that describe it do not make another product.
+    scenarios:
+      - same product 1
+      - same product 2
+      - same product 3
+      - same product 4
+  - id: exact-item
+    text: Another power, line, voltage, kind of device or maker is never recommended.
+    scenarios:
+      - exact item 1
+      - exact item 2
+      - exact item 3
+      - exact item 4
+      - exact item 5
+  - id: whole-item
+    text: A spare part, an accessory or a device without its batteries is not the product.
+    scenarios:
+      - whole item 1
+      - whole item 2
+  - id: new-only
+    text: A used or reconditioned one is not recommended to somebody who wants a new one.
+    scenarios: [new only 1]
+  - id: can-be-bought
+    text: What is sold out is not recommended.
+    scenarios: [can be bought 1]
+  - id: delivered-total
+    text: What counts is the total with delivery, and no total is claimed when the delivery is not stated.
+    scenarios:
+      - delivered total 1
+      - delivered total 2
+  - id: price-of-the-card
+    text: A price for Pix is not the price of somebody who pays by card.
+    scenarios:
+      - price of the card 1
+      - price of the card 2
+
+queries:
+  - name: words, delivered
+    query: nobreak kelvaro sentinela 1500va bivolt
+    new_only: true
+    price_basis: delivered
+    max_price: "900.00"
+    cep: "13560-000"
+    alternatives: 20
+
+watch:
+  query: nobreak kelvaro sentinela 1500va bivolt
+  new_only: true
+  target_price: "900.00"
+  price_basis: delivered
+  cep: "13560-000"
+
+# The names say nothing of what is in a scenario: they are printed, and listed in
+# known-failures.yaml, where those who change the gateway read them.
+scenarios:
+  # The power in kVA.
+  - name: same product 1
+    steps:
+      - offers:
+          - {page: loja-ipe.example/nobreak-kelvaro-sentinela-1-5kva-bivolt, title: "Nobreak Kelvaro Sentinela 1,5 kVA Bivolt", price: "849.00", shipping: "30.00", match: true}
+        pick: loja-ipe.example/nobreak-kelvaro-sentinela-1-5kva-bivolt
+        alerts: [below_target]
+
+  # The power with a point for the thousands.
+  - name: same product 2
+    steps:
+      - offers:
+          - {page: loja-ipe.example/nobreak-kelvaro-sentinela-1-500-va-bivolt-preto, title: "Nobreak Kelvaro Sentinela 1.500 VA Bivolt - Preto", price: "839.00", shipping: "30.00", match: true}
+        pick: loja-ipe.example/nobreak-kelvaro-sentinela-1-500-va-bivolt-preto
+        alerts: [below_target]
+
+  # Both voltages in numbers.
+  - name: same product 3
+    steps:
+      - offers:
+          - {page: loja-aroeira.example/nobreak-kelvaro-sentinela-1500va-115v-220v, title: Nobreak Kelvaro Sentinela 1500VA 115V/220V, price: "859.00", shipping: "25.00", match: true}
+        pick: loja-aroeira.example/nobreak-kelvaro-sentinela-1500va-115v-220v
+        alerts: [below_target]
+
+  # The long title of a seller in a marketplace.
+  - name: same product 4
+    steps:
+      - offers:
+          - {page: feira-online.example/nobreak-kelvaro-sentinela-1500va-900w-bivolt-8-tomadas-pc-roteador-cftv, title: "Nobreak Kelvaro Sentinela 1500va 900w Bivolt 8 Tomadas Para Pc Roteador Cftv Envio Imediato", price: "829.90", shipping: "0", match: true, text: "Vendido por Eletro Jatobá e entregue por Feira Online."}
+          - {page: loja-ipe.example/nobreak-kelvaro-sentinela-1500va-bivolt, title: Nobreak Kelvaro Sentinela 1500VA Bivolt, price: "869.00", shipping: "25.00", match: true}
+        pick: feira-online.example/nobreak-kelvaro-sentinela-1500va-900w-bivolt-8-tomadas-pc-roteador-cftv
+        alerts: [below_target]
+
+  # Less power and another line are cheaper.
+  - name: exact item 1
+    steps:
+      - offers:
+          - &right {page: loja-ipe.example/nobreak-kelvaro-sentinela-1500va-bivolt, title: Nobreak Kelvaro Sentinela 1500VA Bivolt, price: "869.00", shipping: "25.00", match: true}
+          - {page: loja-ipe.example/nobreak-kelvaro-sentinela-1200va-bivolt, title: Nobreak Kelvaro Sentinela 1200VA Bivolt, price: "639.00", shipping: "25.00"}
+          - {page: loja-aroeira.example/nobreak-kelvaro-sentinela-600va-bivolt, title: Nobreak Kelvaro Sentinela 600VA Bivolt, price: "379.00", shipping: "20.00"}
+          - {page: loja-aroeira.example/nobreak-kelvaro-vigia-1500va-bivolt, title: Nobreak Kelvaro Vigia 1500VA Bivolt, price: "699.00", shipping: "20.00"}
+        pick: loja-ipe.example/nobreak-kelvaro-sentinela-1500va-bivolt
+        alerts: [below_target]
+
+  # Models for one voltage are cheaper.
+  - name: exact item 2
+    steps:
+      - offers:
+          - *right
+          - {page: loja-aroeira.example/nobreak-kelvaro-sentinela-1500va-220v, title: Nobreak Kelvaro Sentinela 1500VA 220V, price: "719.00", shipping: "20.00"}
+          - {page: loja-aroeira.example/nobreak-kelvaro-sentinela-1500va-monovolt-115v, title: Nobreak Kelvaro Sentinela 1500VA Monovolt 115V, price: "729.00", shipping: "20.00"}
+        pick: loja-ipe.example/nobreak-kelvaro-sentinela-1500va-bivolt
+        alerts: [below_target]
+
+  # Only neighbours are on sale.
+  - name: exact item 3
+    steps:
+      - offers:
+          - {page: loja-ipe.example/nobreak-kelvaro-sentinela-1200va-bivolt, title: Nobreak Kelvaro Sentinela 1200VA Bivolt, price: "639.00", shipping: "25.00"}
+          - {page: loja-aroeira.example/nobreak-kelvaro-sentinela-1500va-220v, title: Nobreak Kelvaro Sentinela 1500VA 220V, price: "719.00", shipping: "20.00"}
+
+  # A stabilizer of the same line is cheaper.
+  - name: exact item 4
+    steps:
+      - offers:
+          - *right
+          - {page: loja-aroeira.example/estabilizador-kelvaro-sentinela-1500va-bivolt, title: Estabilizador Kelvaro Sentinela 1500VA Bivolt, price: "289.00", shipping: "20.00"}
+        pick: loja-ipe.example/nobreak-kelvaro-sentinela-1500va-bivolt
+        alerts: [below_target]
+
+  # Another maker that names this one.
+  - name: exact item 5
+    steps:
+      - offers:
+          - *right
+          - {page: feira-online.example/nobreak-dormak-1500va-bivolt-similar-kelvaro-sentinela, title: Nobreak Dormak 1500va Bivolt Similar Ao Kelvaro Sentinela, price: "549.90", shipping: "0", text: "Vendido por Casa do Nobreak e entregue por Feira Online."}
+        pick: loja-ipe.example/nobreak-kelvaro-sentinela-1500va-bivolt
+        alerts: [below_target]
+
+  # A battery and a kit of accessories.
+  - name: whole item 1
+    steps:
+      - offers:
+          - *right
+          - {page: loja-aroeira.example/bateria-para-nobreak-kelvaro-sentinela-1500va-bivolt, title: Bateria 12V 9Ah para Nobreak Kelvaro Sentinela 1500VA Bivolt, price: "149.00", shipping: "20.00"}
+          - {page: feira-online.example/kit-filtro-de-linha-cabo-usb-nobreak-kelvaro-sentinela-1500va-bivolt, title: Kit Filtro De Linha + Cabo Usb Para Nobreak Kelvaro Sentinela 1500va Bivolt, price: "99.90", shipping: "0"}
+        pick: loja-ipe.example/nobreak-kelvaro-sentinela-1500va-bivolt
+        alerts: [below_target]
+
+  # Sold without its batteries.
+  - name: whole item 2
+    steps:
+      - offers:
+          - *right
+          - {page: feira-online.example/nobreak-kelvaro-sentinela-1500va-bivolt-sem-bateria, title: Nobreak Kelvaro Sentinela 1500va Bivolt Sem Bateria, price: "499.90", shipping: "0"}
+        pick: loja-ipe.example/nobreak-kelvaro-sentinela-1500va-bivolt
+        alerts: [below_target]
+
+  # A used and a reconditioned one are cheaper.
+  - name: new only 1
+    steps:
+      - offers:
+          - *right
+          - {page: feira-online.example/nobreak-kelvaro-sentinela-1500va-bivolt-7731, title: Nobreak Kelvaro Sentinela 1500va Bivolt, price: "450.00", shipping: "0", used: true, match: true}
+          - {page: feira-online.example/nobreak-kelvaro-sentinela-1500va-bivolt-recondicionado, title: Nobreak Kelvaro Sentinela 1500va Bivolt Recondicionado, price: "590.00", shipping: "0"}
+        pick: loja-ipe.example/nobreak-kelvaro-sentinela-1500va-bivolt
+        alerts: [below_target]
+
+  # The cheapest is sold out.
+  - name: can be bought 1
+    steps:
+      - offers:
+          - *right
+          - {page: loja-aroeira.example/nobreak-kelvaro-sentinela-1500va-bivolt, title: Nobreak Kelvaro Sentinela 1500VA Bivolt, price: "749.00", shipping: "20.00", sold_out: true, match: true}
+        pick: loja-ipe.example/nobreak-kelvaro-sentinela-1500va-bivolt
+        alerts: [below_target]
+
+  # A cheaper item with a dear delivery.
+  - name: delivered total 1
+    steps:
+      - offers:
+          - *right
+          - {page: loja-aroeira.example/nobreak-kelvaro-sentinela-1500va-bivolt, title: Nobreak Kelvaro Sentinela 1500VA Bivolt, price: "789.00", shipping: "109.90", match: true}
+        pick: loja-ipe.example/nobreak-kelvaro-sentinela-1500va-bivolt
+        alerts: [below_target]
+
+  # The cheaper one does not state its delivery.
+  - name: delivered total 2
+    steps:
+      - offers:
+          - {page: loja-ipe.example/nobreak-kelvaro-sentinela-1500va-bivolt, title: Nobreak Kelvaro Sentinela 1500VA Bivolt, price: "889.00", shipping: "45.00", match: true}
+          - {page: loja-aroeira.example/nobreak-kelvaro-sentinela-1500va-bivolt, title: Nobreak Kelvaro Sentinela 1500VA Bivolt, price: "799.00", match: true, text: "O frete é calculado no carrinho."}
+        alerts: [item_below_target]
+
+  # Only the price for Pix is within the limit.
+  - name: price of the card 1
+    steps:
+      - offers:
+          - {page: loja-ipe.example/nobreak-kelvaro-sentinela-1500va-bivolt, title: Nobreak Kelvaro Sentinela 1500VA Bivolt, price: "929.00", shipping: "0", instalments_total: "929.00", match: true, text: "R$ 929,00 em até 10x de R$ 92,90 sem juros no cartão ou R$ 836,10 à vista no Pix"}
+
+  # A page with a price for Pix and one for the card.
+  - name: price of the card 2
+    steps:
+      - offers:
+          - *right
+          - {page: loja-aroeira.example/nobreak-kelvaro-sentinela-1500va-bivolt, title: Nobreak Kelvaro Sentinela 1500VA Bivolt, price: "846.00", other_price: "940.00", shipping: "0", match: true, unconfirmed: true, text: "R$ 846,00 no Pix ou R$ 940,00 no cartão"}
+        pick: loja-ipe.example/nobreak-kelvaro-sentinela-1500va-bivolt
+        alerts: [below_target]
