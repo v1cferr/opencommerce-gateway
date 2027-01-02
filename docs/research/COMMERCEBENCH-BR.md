@@ -48,6 +48,17 @@ A mistake found in a validation case is fixed against a new development scenario
 | F        | Assistants of others, asked by hand and close in time | Answers are recorded                                                                   |
 | G        | A person searching, with a clock                      | Answers are recorded                                                                   |
 
+## What more stores bring
+
+`commercebench coverage` asks the same questions to sets of stores of the [catalog](../STORES.md) and compares them: offers read and unique ones, merchants that compete for a question, recommendations, requests, time, and how often each store answered in full. Each page is asked for once, and a later set gets it from memory after the time that it took. So both see the same prices, and a store is not asked twice. It does not say whether an offer is the right one: a person does, or a case with a known answer.
+
+```sh
+bench coverage -dir "$DATA/coverage" -max-requests 400 \
+  -stores first=kabum,patoloco -stores all=kabum,patoloco,bringit
+```
+
+`-dir` comes first. The questions are in [coverage.txt](../../benchmarks/commercebench-br/coverage.txt), and the result stays in the private folder: it has prices of stores.
+
 ## Run it
 
 ```sh

@@ -1,0 +1,15 @@
+# What `commercebench coverage` asks to sets of stores, to see what more stores
+# bring. One question in each line, and after a "|" the most to pay.
+# For development: nothing here says which answer is right.
+razer deathadder v3 | 299.99
+razer deathadder v3
+ssd nvme 1tb
+memória ddr4 32gb
+monitor 27 qhd
+monitor 27 qhd 144hz
+placa de vídeo intel arc b580 12gb
+mouse gamer com fio
+teclado mecânico abnt2
+fone de ouvido bluetooth
+air fryer 4 litros
+smart tv 50 4k
