@@ -5,6 +5,7 @@ package app
 
 import (
 	"cmp"
+	"errors"
 	"log/slog"
 	"math"
 	"net/url"
@@ -17,6 +18,7 @@ import (
 	"github.com/v1cferr/opencommerce-gateway/internal/provider/jsonld"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider/lomadee"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider/melhorenvio"
+	"github.com/v1cferr/opencommerce-gateway/internal/provider/nuvemshop"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider/sitemap"
 	"github.com/v1cferr/opencommerce-gateway/internal/resolve"
 	"github.com/v1cferr/opencommerce-gateway/internal/service"
@@ -74,6 +76,13 @@ var pagePolicy = federation.Policy{
 	Answers: []error{egress.ErrBlocked, jsonld.ErrDisallowed, jsonld.ErrRedirectedAway, jsonld.ErrAmbiguous},
 }
 
+// nuvemshopPolicy takes at most a quarter of the calls that the store has for
+// all of its clients together. The burst is a shopping list.
+var nuvemshopPolicy = federation.Policy{
+	Timeout: 8 * time.Second, RatePerSecond: 0.5, Burst: nuvemshop.PerMinute/4 - 30, FailureThreshold: 3, Cooldown: 30 * time.Second,
+	Answers: []error{jsonld.ErrDisallowed},
+}
+
 // quotePolicy stays under the limit of the carriers in any 60 seconds, a burst
 // included. It is never loosened: nothing but the real API answers quotes.
 var quotePolicy = federation.Policy{
@@ -125,6 +134,20 @@ func newSearchRouter(cfg config.Config, logger *slog.Logger, o Options) (*federa
 		pol.RatePerSecond, pol.Burst = 20, 200
 		opts = append(opts, federation.WithPolicy(st.Info().ID, o.loosen(pol)))
 	}
+	if len(cfg.NuvemshopStores) > 0 {
+		pages, _ := clients(cfg.EgressAllowedDomains, o)
+		post, ok := o.fetcher(egress.Config{AllowedDomains: cfg.EgressAllowedDomains}).(nuvemshop.Poster)
+		if !ok {
+			return nil, nil, errors.New("app: this fetcher cannot ask the stores that answer searches")
+		}
+		for _, h := range cfg.NuvemshopStores {
+			st := nuvemshop.New(h, post, pages)
+			if err := reg.Register(st); err != nil {
+				return nil, nil, err
+			}
+			opts = append(opts, federation.WithPolicy(st.Info().ID, nuvemshopPolicy))
+		}
+	}
 	var ids []string
 	for _, p := range reg.Searchers() {
 		ids = append(ids, p.Info().ID)
@@ -141,13 +164,27 @@ const discoveryTimeout = 20 * time.Second
 // answer with a part of the list is better than none.
 const basketTime = 25 * time.Second
 
+// clients read pages and the larger lists of them, on these domains only.
+func clients(domains []string, o Options) (pages *jsonld.Verifier, files jsonld.Fetcher) {
+	return jsonld.New(o.fetcher(egress.Config{AllowedDomains: domains})),
+		o.fetcher(egress.Config{AllowedDomains: domains, MaxBodyBytes: 32 << 20, Timeout: time.Minute})
+}
+
+// Store is one store as searches see it, to look at it alone.
+func Store(host string, domains []string, dir string, logger *slog.Logger, o Options) (*sitemap.Store, error) {
+	all, err := discovery(config.Config{DiscoveryStores: []string{host}, EgressAllowedDomains: domains, DiscoveryDir: dir}, logger, o)
+	if err != nil {
+		return nil, err
+	}
+	return all[0], nil
+}
+
 // discovery returns a provider for each store whose sitemap may be read.
 func discovery(cfg config.Config, logger *slog.Logger, o Options) ([]*sitemap.Store, error) {
 	var out []*sitemap.Store
-	pages := jsonld.New(o.fetcher(egress.Config{AllowedDomains: cfg.EgressAllowedDomains}))
-	files := o.fetcher(egress.Config{AllowedDomains: cfg.EgressAllowedDomains, MaxBodyBytes: 32 << 20, Timeout: time.Minute})
+	pages, files := clients(cfg.EgressAllowedDomains, o)
 	for _, h := range cfg.DiscoveryStores {
-		st, err := sitemap.New(sitemap.Config{Host: h, Dir: cfg.DiscoveryDir, Pages: pages, Files: files, Fits: service.AddressFit, Terms: service.AddressTerms, Logger: logger, Now: o.Now, Gap: o.Gap, Patient: o.Patient})
+		st, err := sitemap.New(sitemap.Config{Host: h, Dir: cfg.DiscoveryDir, Pages: pages, Files: files, Fits: service.AddressFit, Terms: service.AddressTerms, Lists: service.CategoryFit, Logger: logger, Now: o.Now, Gap: o.Gap, Patient: o.Patient})
 		if err != nil {
 			return nil, err
 		}
