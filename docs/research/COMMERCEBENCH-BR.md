@@ -12,7 +12,7 @@ A ready case has the ways to ask for the product, invented markets with a known 
 
 **OCB-BR-HW-001**, the first one: a Razer DeathAdder V3, the wired one, black, new, part number `RZ01-04640100`, delivered to São Carlos, SP, for less than R$ 300 in total. It uses a public CEP of the city, not anybody's address, and has 19 scenarios (22 days).
 
-**OCB-BR-HW-007** checks that the gateway did not learn the first one by heart: another product, brand and kind of name. It was written before the gateway ran on it, and found a mistake: "2000GB" was not read as "2TB". **OCB-BR-HW-009** repeats it with another product, and the gateway was fixed against that one.
+**OCB-BR-HW-007** checks that the gateway did not learn the first one by heart: another product, brand and kind of name. It was written before the gateway ran on it, and found a mistake: "2000GB" was not read as "2TB". It was a validation case until somebody who was changing the gateway saw it: [see below](#a-validation-case-that-was-seen). **OCB-BR-HW-009** repeats it with another product, and the gateway was fixed against that one.
 
 **OCB-BR-HW-010** asks for a mouse by its name alone, where the maker gives the versions names of their own. The maker and the names are invented, so that nothing can be learned by heart.
 
@@ -29,6 +29,17 @@ A ready case has the ways to ask for the product, invented markets with a known 
 A mistake found in a validation case is fixed against a new development scenario with another product. Pages of real stores have a split too (`-capture-split`), and the stricter of the two counts: a held-out case needs its `-reason` to be replayed, run live or recorded by hand as well. Those of 2026-12-31 were used to build the extraction, so they are development data. There is no held-out case yet, only held-out requests of the pilot: the author of the gateway should not write them. They can be kept in a private folder and used with `-cases`.
 
 [known-failures.yaml](../../benchmarks/commercebench-br/known-failures.yaml) lists what fails today. CI fails when something else fails, and when something listed there passes.
+
+### A validation case that was seen
+
+On 2027-01-01 an agent that was changing how titles are matched (#79) printed the validation case OCB-BR-HW-007 by accident, and said so.
+
+- **What it changed:** nothing that can be measured. The case passes all of its 6 scenarios with the gateway before that change (`3951181`) and after it.
+- **What it did not touch:** the pilot. Its requests, its answers and the pages for the blind review are other files, which were written before and not read.
+- **What was decided:** a case that the author of a change has read no longer shows that the change holds for other data. So it is a `development` case from that day on, where it still guards against going back. Results of it from before #79 stay valid as validation; later ones are not.
+- **What replaces it:** a case for another kind of product, written by somebody who saw neither this one nor the code that matches titles.
+
+If it happens again: say it, compare the results before and after, move the case to `development`, and have a new one written in the same way.
 
 ### From a real mistake to a scenario
 
