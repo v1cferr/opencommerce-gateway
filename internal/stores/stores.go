@@ -1,6 +1,7 @@
-// Package stores is the catalog of stores that the gateway knows how to read:
-// what each is, what was checked, and why some are left out. It gives no access
-// by itself. The operator names the stores that the gateway may read.
+// Package stores is the catalog of stores that the gateway knows how to read.
+// It keeps apart three things: if a store can be read (Status), if a review of
+// its terms advises to (Advice), and if this gateway does. The last is not
+// here: it is for the operator, who names the stores.
 package stores
 
 import (
@@ -18,11 +19,11 @@ import (
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
 )
 
-// Status is how far a store got.
+// Status is how far a store got, technically.
 type Status string
 
 const (
-	// Live stores were read with this gateway, and can be turned on by name.
+	// Live stores were read with this gateway, with success.
 	Live Status = "live"
 	// Candidate stores were looked at, and not read enough to say.
 	Candidate Status = "candidate"
@@ -39,6 +40,19 @@ const (
 	Forbidden   Terms = "forbidden"
 	NotFound    Terms = "not-found" // the store shows none
 	Unread      Terms = "unread"    // there may be some, and nobody read them
+)
+
+// Advice is what a review of a store's documents says of turning it on. It is
+// not legal advice, and it turns nothing on.
+type Advice string
+
+const (
+	Activate Advice = "activate"
+	// Limits is Activate as long as what Why says is kept.
+	Limits Advice = "limits"
+	// Ask is to get the store's permission first.
+	Ask Advice = "ask"
+	No  Advice = "no"
 )
 
 // Search names a way to ask a store that is better than reading its sitemap.
@@ -62,6 +76,10 @@ type Store struct {
 	TermsURL string `json:"terms_url,omitempty"`
 	// Checked is the day of the last look at any of this.
 	Checked string `json:"checked"`
+	// Advice is empty until somebody reviews what the store says. Why has the
+	// limits, or the reason not to. docs/research/STORE-TERMS.md has the evidence.
+	Advice Advice `json:"advice,omitempty"`
+	Why    string `json:"why,omitempty"`
 	// Shows is what the pages that were read stated.
 	Shows *Coverage `json:"shows,omitempty"`
 	// Note says why, when it is not live, and what to know when it is.
@@ -115,6 +133,22 @@ func parse(b []byte) ([]Store, error) {
 		default:
 			bad("terms %q are not known", s.Terms)
 		}
+		switch s.Advice {
+		case "":
+			if s.Status == Live {
+				bad("live needs an advice")
+			}
+		case Activate, Limits:
+			if s.Terms == Forbidden {
+				bad("its terms forbid what is advised")
+			}
+		case Ask, No:
+		default:
+			bad("advice %q is not known", s.Advice)
+		}
+		if s.Advice != "" && s.Advice != Activate && s.Why == "" {
+			bad("advice %q needs a why", s.Advice)
+		}
 		if s.Search != "" && s.Search != Nuvemshop {
 			bad("search %q is not known", s.Search)
 		}
@@ -134,23 +168,34 @@ func parse(b []byte) ([]Store, error) {
 	return all, errors.Join(errs...)
 }
 
-// Find returns the live stores with these ids.
+// Find returns the stores with these ids, all of which can be read and are
+// advised.
 func Find(ids []string) ([]Store, error) {
 	all, err := Catalog()
 	if err != nil {
 		return nil, err
 	}
+	return find(all, ids)
+}
+
+func find(all []Store, ids []string) ([]Store, error) {
 	var out []Store
 	var errs []error
 	for _, id := range ids {
 		i := slices.IndexFunc(all, func(s Store) bool { return s.ID == id })
-		switch {
-		case i < 0:
+		if i < 0 {
 			errs = append(errs, fmt.Errorf("%q is not in the catalog: see `gateway stores`", id))
-		case all[i].Status != Live:
-			errs = append(errs, fmt.Errorf("%q is %s: %s", id, all[i].Status, all[i].Note))
+			continue
+		}
+		switch s := all[i]; {
+		case s.Status != Live:
+			errs = append(errs, fmt.Errorf("%q is %s: %s", id, s.Status, s.Note))
+		case s.Advice == Ask:
+			errs = append(errs, fmt.Errorf("%q has to be asked first: %s. With its permission, put %s in OCG_EGRESS_ALLOWED_DOMAINS and %s in OCG_DISCOVERY_STORES", id, strings.TrimSuffix(s.Why, "."), s.Domain(), s.Host))
+		case s.Advice != Activate && s.Advice != Limits:
+			errs = append(errs, fmt.Errorf("%q is not advised: %s", id, s.Why))
 		default:
-			out = append(out, all[i])
+			out = append(out, s)
 		}
 	}
 	return out, errors.Join(errs...)

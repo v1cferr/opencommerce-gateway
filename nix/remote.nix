@@ -15,7 +15,7 @@ let
   '';
   # The same file that the gateway has inside, so a name that it does not know,
   # or a store that cannot be read, is an error when the system is built.
-  catalog = lib.filter (s: s.status == "live") (lib.importJSON ../internal/stores/catalog.json);
+  catalog = lib.filter (s: s.status == "live" && lib.elem (s.advice or "") [ "activate" "limits" ]) (lib.importJSON ../internal/stores/catalog.json);
   # systemd reads % in a unit as the start of a name.
   escape = lib.replaceStrings [ "%" ] [ "%%" ];
 in

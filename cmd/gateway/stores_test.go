@@ -19,10 +19,27 @@ func TestStoresSaysWhatItKnows(t *testing.T) {
 	if err := runStores(context.Background(), nil, func(string) string { return "" }, &out, &out, app.Options{}); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{"STATUS", "kabum", "live"} {
+	for _, want := range []string{"STATUS", "ADVICE", "kabum", "live"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("%q is missing:\n%s", want, out.String())
 		}
+	}
+}
+
+func TestStoresSaysWhichAreOn(t *testing.T) {
+	var out bytes.Buffer
+	env := map[string]string{"OCG_STORES": "kabum", "OCG_DISCOVERY_STORES": "patoloco.com.br"}
+	if err := runStores(context.Background(), nil, func(k string) string { return env[k] }, &out, &out, app.Options{}); err != nil {
+		t.Fatal(err)
+	}
+	var on []string
+	for l := range strings.Lines(out.String()) {
+		if f := strings.Fields(l); f[1] == "on" {
+			on = append(on, f[0])
+		}
+	}
+	if strings.Join(on, " ") != "kabum patoloco" {
+		t.Errorf("on: %q\n%s", on, out.String())
 	}
 }
 
