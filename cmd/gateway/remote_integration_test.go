@@ -5,6 +5,8 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"strings"
@@ -13,11 +15,15 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/v1cferr/opencommerce-gateway/internal/app"
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
 	"github.com/v1cferr/opencommerce-gateway/internal/config"
+	"github.com/v1cferr/opencommerce-gateway/internal/egress"
 	"github.com/v1cferr/opencommerce-gateway/internal/mcpserver"
 	"github.com/v1cferr/opencommerce-gateway/internal/postgres"
 	"github.com/v1cferr/opencommerce-gateway/internal/postgres/pgtest"
+	"github.com/v1cferr/opencommerce-gateway/internal/provider/jsonld"
+	"github.com/v1cferr/opencommerce-gateway/internal/resolve"
 	"github.com/v1cferr/opencommerce-gateway/internal/service"
 )
 
@@ -112,6 +118,7 @@ func TestRemoteReadsWithItsOwnRole(t *testing.T) {
 	if got, err := known.KnownListings(ctx, []string{"zx900"}, 5); err != nil || len(got) != 1 || got[0].URL != o.URL {
 		t.Errorf("known listings: %v, %v", got, err)
 	}
+	remembers(t, postgres.NewOfferStore(admin), postgres.NewOfferStore(reader))
 	for _, table := range []string{"watches", "alerts", "delivery_observations"} {
 		if _, err := reader.Exec(ctx, `SELECT count(*) FROM commerce.`+table); err == nil || !strings.Contains(err.Error(), "permission denied") {
 			t.Errorf("%s: %v", table, err)
@@ -130,4 +137,107 @@ func TestRemoteReadsWithItsOwnRole(t *testing.T) {
 	if _, err := ro.Exec(ctx, `DELETE FROM commerce.offer_observations`); err == nil || !strings.Contains(err.Error(), "read-only") {
 		t.Errorf("the owner can write through it: %v", err)
 	}
+}
+
+// soldOutShop has two pages that are sold out, and that its list leaves out.
+type soldOutShop struct{}
+
+func (soldOutShop) Get(_ context.Context, raw string, _ egress.RedirectCheck) (egress.Response, error) {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return egress.Response{}, err
+	}
+	r := egress.Response{URL: u, StatusCode: http.StatusOK, FetchedAt: time.Now().UTC()}
+	page := func(name, mpn string) {
+		r.Body = fmt.Appendf(nil, `<script type="application/ld+json">{"@type":"Product","name":%q,"mpn":%q,"offers":{"@type":"Offer","price":"1899.90","priceCurrency":"BRL","availability":"https://schema.org/OutOfStock"}}</script>`, name, mpn)
+	}
+	switch u.Path {
+	case "/sitemap.xml":
+		r.Body = []byte("<urlset><url><loc>https://loja.example/produto/teclado-exemplo</loc></url></urlset>")
+	case "/produto/placa-exemplo-q580-aurora":
+		page("Placa de Vídeo Exemplo Q580 Aurora 12GB", "77-EX5AAA-00")
+	case "/produto/placa-exemplo-q580-boreal":
+		page("Placa de Vídeo Exemplo Q580 Boreal 12GB", "77-EX5BBB-00")
+	default:
+		r.StatusCode = http.StatusNotFound
+	}
+	return r, nil
+}
+
+// remembers checks the whole way of a listing that no list has: a person gives
+// its page to the local gateway once, and remote searches find it from then on,
+// without writing anything.
+func remembers(t *testing.T, local, reader *postgres.OfferStore) {
+	t.Helper()
+	ctx := t.Context()
+	gateway := func(store service.Store) *service.Service {
+		cfg := config.Config{DiscoveryStores: []string{"loja.example"}, EgressAllowedDomains: []string{"loja.example"}, DiscoveryDir: t.TempDir()}
+		svc, lists, err := app.NewService(cfg, discardLogger(), app.Options{Fetcher: func(egress.Config) jsonld.Fetcher { return soldOutShop{} }, Gap: -1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range lists {
+			if err := l.Refresh(ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		svc.Store = store
+		return svc
+	}
+	mine, remote := gateway(local), mcpserver.RemoteService(gateway(reader))
+	ask := func(in service.SearchInput) service.SearchOutput {
+		out, err := remote.SearchProducts(ctx, in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if out := ask(service.SearchInput{Query: "placa q580"}); len(out.Offers) != 0 {
+		t.Fatalf("found before anybody read it: %+v", out.Offers)
+	}
+	for _, name := range []string{"aurora", "boreal"} {
+		// A remote client reads the page too, and that is not kept.
+		if _, err := remote.VerifyOffer(ctx, service.VerifyInput{URL: "https://loja.example/produto/placa-exemplo-q580-" + name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if out := ask(service.SearchInput{Query: "placa q580"}); len(out.Offers) != 0 {
+		t.Errorf("a remote client added to what is known: %+v", out.Offers)
+	}
+	for _, name := range []string{"aurora", "boreal"} {
+		if _, err := mine.VerifyOffer(ctx, service.VerifyInput{URL: "https://loja.example/produto/placa-exemplo-q580-" + name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, x := range map[string]struct {
+		in     service.SearchInput
+		offers int
+	}{
+		"both by their name": {service.SearchInput{Query: "Exemplo Q580"}, 2},
+		"one by its name":    {service.SearchInput{Query: "Exemplo Q580 Aurora"}, 1},
+		"one by its number":  {service.SearchInput{Query: "Exemplo Q580", MPN: "77-EX5BBB-00"}, 1},
+		"only in stock":      {service.SearchInput{Query: "Exemplo Q580", InStock: true}, 0},
+	} {
+		out := ask(x.in)
+		fit := 0
+		for _, o := range out.Offers {
+			if a, ok := out.Assessments[o.ID]; (!ok || a.Verdict == resolve.Match) && strings.Contains(strings.ToLower(*o.Title.Value), strings.ToLower(lastWord(x.in))) {
+				fit++
+			}
+		}
+		if fit != x.offers || out.Availability.Conclusion != service.FoundSoldOut {
+			t.Errorf("%s: %d offers, %+v", name, fit, out.Availability)
+		}
+	}
+	if best, err := remote.RecommendProducts(ctx, service.RecommendInput{Query: "Exemplo Q580"}); err != nil || best.Pick != nil || len(best.SoldOut) != 2 {
+		t.Errorf("recommended %+v, sold out %d, %v", best.Pick, len(best.SoldOut), err)
+	}
+}
+
+func lastWord(in service.SearchInput) string {
+	if in.MPN != "" {
+		return "boreal"
+	}
+	w := strings.Fields(in.Query)
+	return w[len(w)-1]
 }
