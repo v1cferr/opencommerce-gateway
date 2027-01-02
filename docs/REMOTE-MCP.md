@@ -100,7 +100,7 @@ Half of what a minute allows can come at once. The limits of each store, which p
 
 ## What is written down
 
-One line for each call, and the answer has the same `run_id` in its `_meta`:
+One line for each call, and the answer has the same `run_id`, in its `_meta` and as a last line of text, `run_id: …`, for clients that do not show the first:
 
 ```json
 {"msg":"remote call","run":"705394c17157a408","client":"phone","tool":"recommend_products","outcome":"ok","bytes":2768,"duration_ms":597}
@@ -117,7 +117,7 @@ The server needs something in front of it that has TLS, a public name and a sign
 - It passes on every `Mcp-*` header, which newer versions of the protocol need.
 - It adds the token of a client to each request, and keeps it secret.
 
-Two that fit, from their documentation on 2027-01-01. **Neither was tried with this gateway yet.**
+Two that fit, from their documentation on 2027-01-01. The first was used with this gateway, the second was not.
 
 | Choice                                                                                                                                  | Sign-in                          | How it sends the token                                         | To know                                                 |
 | --------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- | -------------------------------------------------------------- | ------------------------------------------------------- |
@@ -146,7 +146,9 @@ Two that fit, from their documentation on 2027-01-01. **Neither was tried with t
 
 [Custom MCP servers](https://help.openai.com/en/articles/12584461) are described for Business, Enterprise and Edu on the web. The page does not name Plus, so whether a Plus account has them is **not known**: look for the option to add a custom server in the settings of your account. ChatGPT signs in with OAuth, or uses no sign-in, and takes no fixed token. So it cannot use this server by itself, only through something that does OAuth and adds the token, as above.
 
-**State on 2027-01-01: not connected, and not tested with ChatGPT.**
+**State on 2027-01-01: one person used it from ChatGPT, through a Cloudflare portal that signs them in.** `recommend_products` found the same offers as on the machine itself. Which plan the account has was not written down.
+
+`get_offer` and `price_history` answer 404 there, which is right: what the remote tools find is not stored. `verify_offer` reads the page of an offer again.
 
 ## Tested
 
@@ -157,4 +159,4 @@ Two that fit, from their documentation on 2027-01-01. **Neither was tried with t
 | The database role reads offers and cannot read watches, alerts or deliveries         | `cmd/gateway/remote_integration_test.go`, with PostgreSQL                                                             |
 | Service, other machine, other user, restart, turning it off                          | `nix/remote-test.nix`, in two virtual machines                                                                        |
 | The official MCP Inspector 2.21.0, with two real stores and PostgreSQL               | By hand on 2027-01-01                                                                                                 |
-| A tunnel, a portal, ChatGPT or any client from outside                               | **Not yet**                                                                                                           |
+| A portal in front of it, and ChatGPT as the client                                   | By hand on 2027-01-01, by the person who runs it                                                                      |

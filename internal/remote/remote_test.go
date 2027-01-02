@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -82,8 +83,16 @@ func (s *shop) RecordOffers(context.Context, []commerce.Offer) error {
 	s.recorded++
 	return nil
 }
-func (*shop) LatestOffer(context.Context, string) (commerce.Offer, error) { return offer(), nil }
-func (*shop) OfferHistory(context.Context, string, int) ([]service.PastOffer, error) {
+func (*shop) LatestOffer(_ context.Context, id string) (commerce.Offer, error) {
+	if id == unseen {
+		return commerce.Offer{}, fmt.Errorf("%w: secret detail", provider.ErrNotFound)
+	}
+	return offer(), nil
+}
+func (*shop) OfferHistory(_ context.Context, id string, _ int) ([]service.PastOffer, error) {
+	if id == unseen {
+		return nil, fmt.Errorf("%w: secret detail", provider.ErrNotFound)
+	}
 	return []service.PastOffer{{Offer: offer(), Since: time.Now()}}, nil
 }
 
@@ -645,7 +654,14 @@ func TestEachCallIsWrittenDownWithoutWhatWasAsked(t *testing.T) {
 	cs := p.as(p.add("claude-home"))
 	r := call(t, cs, "search_products", map[string]any{"query": "presente para minha avó"})
 	run, _ := r.Meta["run_id"].(string)
-	call(t, cs, "minha-avó", nil)
+	// Some clients do not show the _meta of an answer, so it is in the text
+	// too, last: who reads the first part as JSON still can.
+	if n := len(r.Content); n != 2 || r.Content[1].(*mcp.TextContent).Text != "run_id: "+run || !json.Valid([]byte(r.Content[0].(*mcp.TextContent).Text)) {
+		t.Errorf("%d parts: %s", n, text(r))
+	}
+	if r := call(t, cs, "minha-avó", nil); !strings.Contains(text(r), "run_id: "+r.Meta["run_id"].(string)) {
+		t.Errorf("a refusal does not say its run: %s", text(r))
+	}
 	logs := p.logs.String()
 	var line map[string]any
 	for l := range strings.Lines(logs) {
@@ -693,5 +709,20 @@ func TestAddRefuses(t *testing.T) {
 	}
 	if left, _ := filepath.Glob(filepath.Join(dir, "t[23]")); len(left) > 0 {
 		t.Errorf("a token that opens nothing: %v", left)
+	}
+}
+
+const unseen = "store:nobody-saw-this"
+
+// Nothing that a client from outside finds is stored, so an offer that it has
+// just seen is not here. The answer says so, and what to do.
+func TestAnOfferThatWasNotKept(t *testing.T) {
+	p := start(t, nil)
+	cs := p.as(p.add("a"))
+	for _, tool := range []string{"get_offer", "price_history"} {
+		r := call(t, cs, tool, map[string]any{"id": unseen})
+		if got := text(r); !r.IsError || !strings.Contains(got, "404") || !strings.Contains(got, "not kept") || !strings.Contains(got, "verify_offer") || strings.Contains(got, "secret") {
+			t.Errorf("%s: %s", tool, got)
+		}
 	}
 }
