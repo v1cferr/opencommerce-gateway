@@ -38,6 +38,6 @@ For five other questions neither way gave a pick in that store. The store's sear
 ## Consequences
 
 - An answer has at most 20 products. The endpoint has no second page, and does not say how many were left out.
-- The terms of the platform could not be read, so whether prices may be kept or compared is **not known**. Somebody should ask. Until then the store stays off unless the operator turns it on, as all stores are.
+- The [terms of the platform](../research/STORE-TERMS.md#nuvemshop) were read, and do not say whether prices may be kept or compared. Somebody should ask. Until then the store stays off unless the operator turns it on, as all stores are.
 - The price for a CEP needs a cart, so it stays out: see [ADR 0024](0024-cart-needs-a-person.md).
 - Tray documents a similar endpoint. It would be the second adapter.
