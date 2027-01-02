@@ -255,7 +255,7 @@ func TestOtherWordsAreAnotherQuestion(t *testing.T) {
 func TestAPartNumberThatNoTitleHas(t *testing.T) {
 	const code = "90-GA5DZZ-00UANF"
 	for name, in := range map[string]SearchInput{
-		"as words":     {Query: code},
+		"as words":     {Query: "asrock " + code},
 		"as both":      {Query: code, MPN: code},
 		"with a name":  {Query: "placa exemplo", MPN: code},
 		"as a barcode": {Query: "placa exemplo", GTIN: "7891234567895"},

@@ -295,9 +295,13 @@ func TestAStoreThatHadNothingIsNotAskedTheSame(t *testing.T) {
 		t.Errorf("the same: %+v", got)
 	}
 	if got := left("monitor 27", 5); len(got) != 0 {
-		t.Errorf("it gave as many as it was asked for, and may have more: %+v", got)
+		t.Errorf("it gave something else, and may have more: %+v", got)
 	}
-	// Now it gave fewer, so that was all.
+	fs[3].fn = returns()
+	if got := left("monitor 27", 6); len(got) != 0 {
+		t.Errorf("a longer answer may have it: %+v", got)
+	}
+	// Now it gave nothing at all, and has no more.
 	for _, limit := range []int{5, 1, 20} {
 		// "on-disk" had nothing too, and looks it up for free.
 		if got := left("monitor 27", limit); len(got) != 1 || got[0].ProviderID != "no-zz" || got[0].Reason != ReasonNothingBefore || got[0].AsOf == nil || !got[0].AsOf.Equal(t0) {

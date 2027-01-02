@@ -2,6 +2,7 @@ package service
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
@@ -24,7 +25,9 @@ func (s *Service) aim(q provider.SearchQuery, c resolve.Constraints) *provider.A
 		return (c.GTIN != "" && strings.HasPrefix(o.VariantID, "gtin:") || c.MPN != "") && v.Verdict == resolve.Match
 	}
 	// Few titles have a code, and many stores do not state it.
-	byCode := c.GTIN != "" || c.MPN != "" || resolve.Constraints{MPN: q.Text}.Validate() == nil
+	byCode := c.GTIN != "" || c.MPN != "" || slices.ContainsFunc(strings.Fields(q.Text), func(w string) bool {
+		return isPart(w) || resolve.Constraints{GTIN: w}.Validate() == nil
+	})
 	a := &provider.Aim{
 		Has: func(o commerce.Offer) bool {
 			if byCode || o.Title == nil || o.Title.Value == nil || is(o) || titleRelevance(q.Text, o.Title) != relevanceOther {

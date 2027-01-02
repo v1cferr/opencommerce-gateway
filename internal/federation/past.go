@@ -29,7 +29,7 @@ type past struct {
 }
 
 // miss is a question that the source had nothing for, in an answer of up to
-// limit offers, or any number when it did not fill what it was asked for. It says nothing of any other question: with one word more, or
+// limit offers, or any number when it gave none at all. It says nothing of any other question: with one word more, or
 // less, the search of a store may find other things.
 type miss struct {
 	question string
@@ -54,14 +54,14 @@ func (p *past) learn(a answer, q provider.SearchQuery) {
 	}
 	has := serves || slices.ContainsFunc(a.offers, q.Aim.Has)
 	p.misses = slices.DeleteFunc(p.misses, func(m miss) bool {
-		return p.old(m) || m.question == q.Aim.Question && (has || m.limit <= q.Limit || len(a.offers) < q.Limit)
+		return p.old(m) || m.question == q.Aim.Question && (has || m.limit <= q.Limit || len(a.offers) == 0)
 	})
 	if !has {
 		if len(p.misses) == maxNothing {
 			p.misses = p.misses[1:]
 		}
 		limit := q.Limit
-		if len(a.offers) < limit { // that was all it has
+		if len(a.offers) == 0 { // a longer answer would have no more
 			limit = math.MaxInt
 		}
 		p.misses = append(p.misses, miss{q.Aim.Question, limit, p.now()})
