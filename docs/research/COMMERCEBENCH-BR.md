@@ -2,7 +2,7 @@
 
 Research question: does a regionalized multi-provider, evidence-grounded pipeline improve useful commercial search precision over generalist systems in Brazil?
 
-It is not answered yet. There are three product cases and two lists to buy, no comparison with other systems and no human review. What exists shows that the path works from a person's words to an alert, and measures it. Why it is built like this: [ADR 0017](../adr/0017-commercebench.md) and [ADR 0018](../adr/0018-benchmark-cases.md).
+It is not answered yet. There are four product cases and two lists to buy, no comparison with other systems and no human review. What exists shows that the path works from a person's words to an alert, and measures it. Why it is built like this: [ADR 0017](../adr/0017-commercebench.md) and [ADR 0018](../adr/0018-benchmark-cases.md).
 
 ## Cases
 
@@ -13,6 +13,8 @@ A ready case has the ways to ask for the product, invented markets with a known 
 **OCB-BR-HW-001**, the first one: a Razer DeathAdder V3, the wired one, black, new, part number `RZ01-04640100`, delivered to São Carlos, SP, for less than R$ 300 in total. It uses a public CEP of the city, not anybody's address, and has 19 scenarios (22 days).
 
 **OCB-BR-HW-007** checks that the gateway did not learn the first one by heart: another product, brand and kind of name. It was written before the gateway ran on it, and found a mistake: "2000GB" was not read as "2TB". **OCB-BR-HW-009** repeats it with another product, and the gateway was fixed against that one.
+
+**OCB-BR-HW-010** asks for a mouse by its name alone, where the maker gives the versions names of their own. The maker and the names are invented, so that nothing can be learned by heart.
 
 **OCB-BR-GROCERY-001** is a list: condensed milk, cream in a can, milk, eggs, sugar and Nescau, for a frozen dessert. The gateway plans in which market to buy all of it for the least money, with pack sizes, delivery, minimum orders and coupons. The amounts are of a real recipe. Spoons of sugar and Nescau are turned into grams with the table of household measures of IBGE, and cream in a carton waits for the person to agree. **OCB-BR-GROCERY-009** is another list, for validation, written before the gateway ran on it. Lists run in invented markets only: no real one tells us its fees yet ([ADR 0021](../adr/0021-baskets.md)).
 
@@ -248,7 +250,7 @@ RVP@K, the count of the first K results with a relevant, verified offer and veri
 ## Known limits
 
 - Words alone recommend a used item when the person does not ask for a new one, and cannot tell a page whose title names one model and whose part number is of another.
-- Words tell a model from its versions only when the version is one of the common names and letters, such as "Pro", "XT" or "12400 F". A name that only one maker uses, "HyperSpeed", or the number of a later generation, "Superlight 2", passes for the model. A part number settles it.
+- A name that only one maker uses, "HyperSpeed", or the number of a later generation, "Superlight 2", leaves an offer to be checked, not recommended ([ADR 0030](../adr/0030-versions-and-sources.md)). So does a rare adjective after the model of the right product. A title that does not show the version still passes, and so do names after graphics cards, processors and consoles. A part number settles it.
 - A title that leaves out a word of the question, such as "mouse", is not matched.
 - At most four offers are read from a store for a question, in an order that knows nothing of prices. For an open request, such as the best drive, that is far from all of them: `unread` says how many are left.
 - Three products, two lists and few stores allow no conclusion about quality in general.

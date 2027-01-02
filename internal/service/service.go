@@ -372,7 +372,7 @@ func (s *Service) QuoteShipping(ctx context.Context, in QuoteInput) (QuoteOutput
 // Notice and the structured output are the separation.
 func sanitize(o commerce.Offer) commerce.Offer {
 	o.Merchant.Name = cmp.Or(clean(o.Merchant.Name), o.Merchant.Domain)
-	o.Title, o.MPN = cleanField(o.Title), cleanField(o.MPN)
+	o.Title, o.MPN, o.Brand, o.SKU = cleanField(o.Title), cleanField(o.MPN), cleanField(o.Brand), cleanField(o.SKU)
 	o.Shipping = slices.Clone(o.Shipping) // the provider may keep its own
 	for i := range o.Shipping {
 		o.Shipping[i].Service = clean(o.Shipping[i].Service)

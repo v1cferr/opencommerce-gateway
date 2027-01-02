@@ -56,7 +56,7 @@ The reasons and the sources are in [Where more offers could come from](research/
 
 ### 2. Two known limits
 
-- **Goal:** (a) a second item within the target raises an alert even when the store of the first never answers again. Built: the watch stores when it last found that item, and the 48 hours of [ADR 0016](adr/0016-delivered-price.md) count from there. (b) Names of versions that only one maker uses are not taken for the model itself.
+- **Goal:** (a) a second item within the target raises an alert even when the store of the first never answers again. Built: the watch stores when it last found that item, and the 48 hours of [ADR 0016](adr/0016-delivered-price.md) count from there. (b) Names of versions that only one maker uses are not taken for the model itself. Built, and [ADR 0030](adr/0030-versions-and-sources.md) is proposed: an unknown name after the model leaves the offer to be checked.
 - **Why now:** an alert that is missed is a silent failure. For names, the pilot says whether a model finds them (strategy D), or a part number is enough.
 - **Done when:** (a) a time of last sight is stored for that item, with a migration and a test of 30 days in which the store is gone. (b) The cases are in the benchmark, without a list of products in the code.
 

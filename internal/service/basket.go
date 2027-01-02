@@ -301,11 +301,15 @@ func (w BasketWant) text() string {
 // its brand: what only mentions the product starts with another word.
 func (w BasketWant) named(title string) (resolve.Sameness, string) {
 	in := words(title)
-	if titleRelevance(w.Query, &commerce.Field[string]{Status: commerce.StatusVerified, Value: &title}) != relevanceMatch ||
+	fits := titleRelevance(w.Query, &commerce.Field[string]{Status: commerce.StatusVerified, Value: &title})
+	if fits != relevanceMatch && fits != relevanceVersion ||
 		slices.ContainsFunc(w.Not, func(n string) bool {
 			return follows(in, words(n))
 		}) {
 		return resolve.Different, ""
+	}
+	if fits == relevanceVersion {
+		return resolve.Unclear, reasonVersion
 	}
 	if w.Packaging != "" {
 		want, found, other := packaging(w.Packaging), false, false

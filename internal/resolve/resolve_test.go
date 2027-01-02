@@ -92,13 +92,6 @@ func TestVariantsMergeOnlyOnCertainIdentity(t *testing.T) {
 		t.Error("two merchants selling one item are two offers")
 	}
 
-	// Without GTIN, the same page with different provider variant IDs stays
-	// apart: a missed merge is safer than a fabricated corroboration.
-	a := offer("lomadee", "lomadee:opt-1", now)
-	b := offer("jsonld-verifier", "url:https://loja.example/p/fone", now)
-	if got := Merge([]commerce.Offer{a, b}); len(got) != 2 {
-		t.Error("offers without a shared identity were merged")
-	}
 	// Invalid check digit is not an identity.
 	bad1 := offer("lomadee", "gtin:7891234567890", now)
 	bad2 := offer("jsonld-verifier", "gtin:7891234567890", now)
