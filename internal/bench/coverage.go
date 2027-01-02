@@ -200,11 +200,15 @@ func askCoverage(ctx context.Context, svc *service.Service, q Question, mem *mem
 		x.Error = err.Error()
 		return x
 	}
-	// What the stores said is kept for some minutes, so this asks nothing.
+	// What pages said is kept for some minutes, so this asks for little more. It
+	// has what a store could not answer in time or under its limit before.
 	all, err := svc.SearchProducts(ctx, service.SearchInput{Query: q.Text, Limit: service.MaxResults})
 	if err != nil {
 		x.Error = err.Error()
 		return x
+	}
+	for _, s := range all.Sources {
+		x.Raw += s.Offers
 	}
 	here := map[string]bool{}
 	for _, o := range all.Offers {
@@ -227,7 +231,6 @@ func askCoverage(ctx context.Context, svc *service.Service, q Question, mem *mem
 	}
 	x.Sellers = max(x.Sellers, len(sellers))
 	for _, s := range rec.Sources {
-		x.Raw += s.Offers
 		x.Unread += s.Unread
 		sc := scores[s.ProviderID]
 		if sc == nil {
