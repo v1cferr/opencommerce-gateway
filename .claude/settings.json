@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^(Bash|Monitor|WebFetch|mcp__.*navigate)$",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "f=\"$CLAUDE_PROJECT_DIR/.claude/hooks/store-policy.py\"; if [ -f \"$f\" ]; then python3 -I \"$f\"; else echo \"the store policy hook is not here: $f\" >&2; exit 1; fi",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
