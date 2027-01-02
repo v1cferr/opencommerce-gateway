@@ -45,22 +45,32 @@ In NixOS the same names go in `services.opencommerce-gateway-remote.catalogStore
 
 `silent` and `not-found` are not permission. They mean that nothing was found against it on the day in `checked`. Whether to read a store is your decision, and the gateway still obeys its robots.txt on each page. This is not legal advice.
 
-## Live on 2027-01-01
+## Live on 2027-01-02
 
 What the offers of a few pages stated, from all over the list of each store. A small sample shows what a store can state, and not how often.
 
 | Store              | Terms       | Offers | Price | Pix | Instalments | Stock | GTIN | Part number | Condition |
 | ------------------ | ----------- | ------ | ----- | --- | ----------- | ----- | ---- | ----------- | --------- |
+| `benoit`           | `not-found` | 10     | 10    | 0   | 0           | 10    | 9    | 0           | 10        |
+| `brastemp`         | `silent`    | 10     | 9     | 1   | 8           | 10    | 9    | 0           | 10        |
 | `bringit`          | `silent`    | 10     | 9     | 0   | 0           | 9     | 0    | 0           | 9         |
+| `britania`         | `not-found` | 10     | 10    | 4   | 4           | 8     | 2    | 0           | 10        |
 | `colombo`          | `silent`    | 10     | 10    | 0   | 0           | 9     | 0    | 10          | 10        |
+| `dimensional`      | `silent`    | 10     | 10    | 6   | 4           | 10    | 8    | 0           | 10        |
 | `guerra-digital`   | `silent`    | 10     | 10    | 0   | 10          | 10    | 0    | 0           | 0         |
 | `havan`            | `silent`    | 10     | 8     | 0   | 8           | 8     | 0    | 0           | 0         |
-| `ibyte`            | `not-found` | 10     | 10    | 4   | 0           | 10    | 0    | 10          | 10        |
+| `ibyte`            | `not-found` | 10     | 10    | 5   | 5           | 10    | 10   | 0           | 10        |
 | `kabum`            | `silent`    | 10     | 10    | 10  | 10          | 10    | 0    | 0           | 0         |
+| `loja-get`         | `not-found` | 10     | 10    | 10  | 5           | 10    | 10   | 0           | 10        |
+| `midea`            | `silent`    | 10     | 10    | 4   | 2           | 10    | 6    | 0           | 10        |
 | `oficina-dos-bits` | `not-found` | 10     | 10    | 3   | 0           | 10    | 9    | 0           | 10        |
 | `patoloco`         | `silent`    | 9      | 9     | 9   | 0           | 9     | 0    | 0           | 0         |
+| `philco`           | `not-found` | 10     | 9     | 3   | 3           | 9     | 3    | 0           | 10        |
+| `poloar`           | `not-found` | 10     | 10    | 0   | 0           | 10    | 0    | 0           | 10        |
 
 Delivery was stated by none of them.
+
+Nine of them are on the platform VTEX: `benoit`, `brastemp`, `britania`, `dimensional`, `ibyte`, `loja-get`, `midea`, `philco` and `poloar`. How their pages are read is in [ADR 0032](adr/0032-what-a-vtex-page-says.md), and the other stores that were looked at are in [the survey](research/VTEX-STORES.md).
 
 `guerra-digital` is on the platform Nuvemshop, whose stores answer searches from agents. The gateway asks that endpoint instead of reading pages: one request gives up to 20 offers with price and stock, and no instalments. Why, and what it never does there, is in [ADR 0029](adr/0029-search-of-the-store.md). To read its sitemap instead, name its host in `OCG_DISCOVERY_STORES`.
 
