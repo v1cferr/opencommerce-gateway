@@ -8,6 +8,7 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"testing"
 	"time"
 
@@ -175,5 +176,44 @@ func TestAnswersOfPlatformsAreNotKept(t *testing.T) {
 	want := map[string]provider.DataRule{"store-nuvem-example": {NoStore: true}, "store-tray-example": {NoStore: true}}
 	if err != nil || !maps.Equal(svc.Rules, want) {
 		t.Errorf("rules = %+v, %v", svc.Rules, err)
+	}
+}
+
+// A store that answers searches has its list read only when a review allows it,
+// and when there are stores to choose among.
+func TestTheListOfAStoreThatAnswersSearches(t *testing.T) {
+	cfg := config.Config{
+		EgressAllowedDomains: []string{"um.example", "nuvem.example", "tray.example", "outra.example"},
+		DiscoveryStores:      []string{"um.example"}, DiscoveryDir: t.TempDir(),
+		AgentStores: map[stores.Search][]string{stores.Nuvemshop: {"nuvem.example"}, stores.Tray: {"tray.example"}},
+		AgentLists:  []string{"tray.example"},
+	}
+	lists := func(o Options) (ids []string) {
+		t.Helper()
+		_, all, err := NewService(cfg, slog.New(slog.DiscardHandler), o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, l := range all {
+			ids = append(ids, l.Info().ID)
+		}
+		return ids
+	}
+	if got := lists(Options{}); !slices.Equal(got, []string{"store-um-example"}) {
+		t.Errorf("few stores: %v", got)
+	}
+	cfg.AgentStores[stores.Tray] = append(cfg.AgentStores[stores.Tray], "outra.example")
+	if got := lists(Options{}); !slices.Equal(got, []string{"store-um-example", "store-tray-example"}) {
+		t.Errorf("more stores: %v", got)
+	}
+	for _, o := range []Options{{Patient: true}, {Everyone: true}} {
+		if got := lists(o); len(got) != 1 {
+			t.Errorf("%+v: %v", o, got)
+		}
+	}
+	cfg.DiscoveryDir, cfg.DiscoveryStores = "", nil
+	cfg.AgentStores[stores.Tray] = append(cfg.AgentStores[stores.Tray], "mais.example")
+	if got := lists(Options{}); len(got) != 0 {
+		t.Errorf("with no place to keep them: %v", got)
 	}
 }

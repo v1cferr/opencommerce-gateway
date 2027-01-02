@@ -56,8 +56,15 @@ the source; fields past their freshness window come back `stale`.
 - When nothing fits `max_price`, `over_budget` is the cheapest offer that was
   found. Say what it costs, and that it is over the limit. With delivery as
   the basis and no `total` in it, say that the delivery comes on top.
+- **Nothing found is not "no store has it".** Read `availability.conclusion`
+  first. With `sold_out` the product exists: say so, give the links, and offer a
+  watch for when it is back. With `not_found`, say which sources were asked and
+  what is in `limits`. If the person has a link, `verify_offer` reads it.
+- What is under `sold_out` is never something to buy now.
 - `unread` in a source is how many more of its pages fit the words. Then the
   pick is the cheapest of those that were read. A brand or a model narrows it.
+- `not_asked` names the shops that were left out, and why. That a shop is not in
+  the answer does not say that it does not sell the product.
 - Search with few words: the brand and model, or the kind of product and one or
   two features. Every word has to be in the title.
 - Give `mpn` when the person wants one exact model. A title often leaves out

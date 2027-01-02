@@ -39,6 +39,13 @@ func (b *breaker) allow() (ok, trial bool) {
 	return true, true
 }
 
+// paused reports whether a call would be refused, and takes no trial.
+func (b *breaker) paused() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.failures >= b.threshold && (b.now().Before(b.openUntil) || b.trialOut)
+}
+
 // release ends a trial that proved nothing (refused locally, rate limited
 // or cancelled), so the next call can try again.
 func (b *breaker) release() {

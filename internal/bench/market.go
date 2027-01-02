@@ -30,6 +30,7 @@ type Offer struct {
 	Shipping       *string `json:"shipping,omitempty"`
 	ShippingRegion string  `json:"shipping_region,omitempty"`
 	SoldOut        bool    `json:"sold_out,omitempty"`
+	Unlisted       bool    `json:"unlisted,omitempty"` // it has a page, and the store does not list it that day
 	Used           bool    `json:"used,omitempty"`
 	Text           string  `json:"text,omitempty"` // for visitors
 	// InstalmentsTotal is what the stated instalments add up to.
@@ -101,7 +102,8 @@ func (m *Market) Get(_ context.Context, raw string, _ egress.RedirectCheck) (egr
 		var b strings.Builder
 		b.WriteString("<urlset>")
 		for _, o := range m.listed {
-			if o.host() == u.Host {
+			gone := slices.ContainsFunc(m.offers, func(x Offer) bool { return x.Page == o.Page && x.Unlisted })
+			if o.host() == u.Host && !gone {
 				b.WriteString("<url><loc>" + html.EscapeString(o.URL()) + "</loc></url>")
 			}
 		}

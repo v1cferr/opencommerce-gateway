@@ -64,6 +64,12 @@ const (
 	Tray      Search = "tray"
 )
 
+// Lists says which products the sitemap of a store has.
+type Lists string
+
+// ForSale is a sitemap without what is sold out.
+const ForSale Lists = "for-sale"
+
 // Store is one entry of the catalog.
 type Store struct {
 	ID   string `json:"id"`
@@ -75,7 +81,10 @@ type Store struct {
 	Status Status   `json:"status"`
 	Terms  Terms    `json:"terms"`
 	// Search is how the gateway finds its products: in its sitemap when empty.
-	Search   Search `json:"search,omitempty"`
+	Search Search `json:"search,omitempty"`
+	// ListToo: with a Search, a review found that its sitemap may be read as well,
+	// once a day. It tells which questions are not worth asking it.
+	ListToo  bool   `json:"list_too,omitempty"`
 	TermsURL string `json:"terms_url,omitempty"`
 	// Checked is the day of the last look at any of this.
 	Checked string `json:"checked"`
@@ -83,6 +92,12 @@ type Store struct {
 	// limits, or the reason not to. docs/research/STORE-TERMS.md has the evidence.
 	Advice Advice `json:"advice,omitempty"`
 	Why    string `json:"why,omitempty"`
+	// Lists is what its sitemap leaves out, when somebody looked.
+	Lists Lists `json:"lists,omitempty"`
+	// SearchPage is the address of its own search, with {words} where they go,
+	// if its robots.txt and terms allow it. It is asked when the sitemap has
+	// little of what is searched for.
+	SearchPage string `json:"search_page,omitempty"`
 	// Shows is what the pages that were read stated.
 	Shows *Coverage `json:"shows,omitempty"`
 	// Note says why, when it is not live, and what to know when it is.
@@ -127,6 +142,12 @@ func parse(b []byte) ([]Store, error) {
 		if u, err := url.Parse(s.TermsURL); s.TermsURL != "" && (err != nil || u.Scheme != "https") {
 			bad("terms_url is an https address")
 		}
+		if s.Lists != "" && s.Lists != ForSale {
+			bad("lists %q is not known", s.Lists)
+		}
+		if p := s.SearchPage; p != "" && (!strings.HasPrefix(p, "https://"+s.Host+"/") || strings.Count(p, "{words}") != 1 || s.Search != "") {
+			bad("search_page is an address of its host with {words}, for a store whose sitemap is read")
+		}
 		switch s.Terms {
 		case Silent, PersonalUse, Forbidden:
 			if s.TermsURL == "" {
@@ -151,6 +172,9 @@ func parse(b []byte) ([]Store, error) {
 		}
 		if s.Search != "" && s.Search != Nuvemshop && s.Search != Tray {
 			bad("search %q is not known", s.Search)
+		}
+		if s.ListToo && (s.Search == "" || s.Why == "") {
+			bad("list_too is for a store with a search, and why says who allowed it")
 		}
 		switch s.Status {
 		case Live:

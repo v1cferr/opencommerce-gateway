@@ -136,7 +136,9 @@ func (s *Service) checkQuery(ctx context.Context, w monitor.Watch) (monitor.Resu
 	if err != nil {
 		return monitor.Result{}, err
 	}
-	unseen := func(id string) bool { return out.Partial && id != "" && !out.seen[id] }
+	// Who was not asked may have it, as who did not answer.
+	partial := out.Partial || someSkipped(out.NotAsked)
+	unseen := func(id string) bool { return partial && id != "" && !out.seen[id] }
 	r := monitor.Result{ObservedAt: s.now(), Unseen: unseen(w.Last.OfferID), LeadUnseen: unseen(w.Last.ItemOffer), LeadFound: out.seen[w.Last.ItemOffer]}
 	// The cheapest offer that only lacks the delivery cost.
 	for _, c := range out.ToCheck {
@@ -155,7 +157,7 @@ func (s *Service) checkQuery(ctx context.Context, w monitor.Watch) (monitor.Resu
 		if r.Undelivered == nil && (len(out.Sources) == 0 || allFailed(out.Sources)) {
 			return monitor.Result{}, sourcesError(out.Sources)
 		}
-		if out.Unavailable > 0 && len(out.ToCheck) == 0 && !out.Partial {
+		if out.Unavailable > 0 && len(out.ToCheck) == 0 && !partial {
 			sold := false // by every shop that has it
 			r.Available = &sold
 		}

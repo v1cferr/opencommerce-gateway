@@ -852,6 +852,32 @@
           }
         }
       },
+      "NotAsked": {
+        "type": "object",
+        "required": [
+          "provider_id",
+          "reason"
+        ],
+        "properties": {
+          "provider_id": {
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "nothing_listed",
+              "nothing_before",
+              "shared_limit",
+              "not_kept"
+            ],
+            "description": "nothing_listed: no page in the shop's own list of products has these words. nothing_before: it was asked the same a short time ago and had nothing. shared_limit: its platform has one limit for all its shops, and others are more likely to have it. not_kept: its terms do not allow to keep the answer"
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the list was read, or the shop was asked"
+          }
+        }
+      },
       "SourceReport": {
         "type": "object",
         "required": [
@@ -891,6 +917,30 @@
           },
           "error": {
             "type": "string"
+          },
+          "coverage": {
+            "type": "object",
+            "description": "What the source can find, whatever was asked",
+            "properties": {
+              "listed": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Pages that the store lists"
+              },
+              "listed_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "past_listed": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Pages that the store took off its list, and may still have"
+              },
+              "for_sale_only": {
+                "type": "boolean",
+                "description": "The store lists nothing that is sold out"
+              }
+            }
           }
         }
       },
@@ -914,6 +964,101 @@
           }
         }
       },
+      "Availability": {
+        "type": "object",
+        "required": [
+          "conclusion",
+          "meaning"
+        ],
+        "description": "If the product has listings, if they can be bought now, and how far the search could see",
+        "properties": {
+          "conclusion": {
+            "enum": [
+              "available",
+              "sold_out",
+              "unknown_stock",
+              "not_found"
+            ]
+          },
+          "meaning": {
+            "type": "string"
+          },
+          "available": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Offers confirmed as for sale now"
+          },
+          "sold_out": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Offers confirmed as sold out"
+          },
+          "unknown_stock": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Offers without a confirmed stock, or only to order in advance"
+          },
+          "sold_out_left_out": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Sold-out listings that in_stock or max_price left out"
+          },
+          "over_max_price": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Listings for sale that max_price left out"
+          },
+          "limits": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "What the sources could not show"
+          }
+        }
+      },
+      "SoldOut": {
+        "type": "object",
+        "required": [
+          "offer_id",
+          "url",
+          "merchant",
+          "observed_at"
+        ],
+        "description": "A listing that cannot be bought now",
+        "properties": {
+          "offer_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "unconfirmed": {
+            "type": "boolean",
+            "description": "It does not confirm all that was asked for, such as the part number, and may be another model"
+          },
+          "url": {
+            "type": "string",
+            "format": "uri"
+          },
+          "merchant": {
+            "type": "string"
+          },
+          "price": {
+            "$ref": "../schemas/v1/commerce.schema.json#/$defs/money"
+          },
+          "observed_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "SearchOutput": {
         "type": "object",
         "required": [
@@ -921,7 +1066,8 @@
           "offers",
           "sources",
           "partial",
-          "rejected_by_constraints"
+          "rejected_by_constraints",
+          "availability"
         ],
         "properties": {
           "notice": {
@@ -943,6 +1089,13 @@
           "partial": {
             "type": "boolean"
           },
+          "not_asked": {
+            "type": "array",
+            "description": "Shops that were not asked, and why",
+            "items": {
+              "$ref": "#/components/schemas/NotAsked"
+            }
+          },
           "assessments": {
             "type": "object",
             "additionalProperties": {
@@ -952,6 +1105,9 @@
           "rejected_by_constraints": {
             "type": "integer",
             "minimum": 0
+          },
+          "availability": {
+            "$ref": "#/components/schemas/Availability"
           }
         }
       },
@@ -986,6 +1142,13 @@
           },
           "partial": {
             "type": "boolean"
+          },
+          "not_asked": {
+            "type": "array",
+            "description": "Shops that were not asked, and why",
+            "items": {
+              "$ref": "#/components/schemas/NotAsked"
+            }
           },
           "cheapest": {
             "type": "string",
@@ -1216,7 +1379,8 @@
           "rejected_by_constraints",
           "unavailable",
           "other_products",
-          "price_basis"
+          "price_basis",
+          "availability"
         ],
         "properties": {
           "notice": {
@@ -1259,6 +1423,13 @@
           "partial": {
             "type": "boolean"
           },
+          "not_asked": {
+            "type": "array",
+            "description": "Shops that were not asked, and why",
+            "items": {
+              "$ref": "#/components/schemas/NotAsked"
+            }
+          },
           "rejected_by_constraints": {
             "type": "integer",
             "minimum": 0
@@ -1282,6 +1453,16 @@
               "item",
               "delivered"
             ]
+          },
+          "availability": {
+            "$ref": "#/components/schemas/Availability"
+          },
+          "sold_out": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SoldOut"
+            },
+            "description": "Listings of the product that are sold out, with their links; never recommended"
           }
         }
       },
@@ -2003,6 +2184,13 @@
           },
           "partial": {
             "type": "boolean"
+          },
+          "not_asked": {
+            "type": "array",
+            "description": "Shops that were not asked for some of the list, and why",
+            "items": {
+              "$ref": "#/components/schemas/NotAsked"
+            }
           },
           "incomplete": {
             "type": "array",

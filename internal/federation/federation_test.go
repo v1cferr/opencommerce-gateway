@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
@@ -57,7 +58,10 @@ func fails(err error) func(context.Context, provider.SearchQuery) ([]commerce.Of
 	return func(context.Context, provider.SearchQuery) ([]commerce.Offer, error) { return nil, err }
 }
 
-var br = provider.Region{Country: "BR", Locale: "pt-BR"}
+var (
+	br      = provider.Region{Country: "BR", Locale: "pt-BR"}
+	discard = slog.New(slog.DiscardHandler)
+)
 
 func router(t *testing.T, opts []Option, fakes ...*fake) *Router {
 	t.Helper()
@@ -90,54 +94,57 @@ func report(t *testing.T, r Result, id string) SourceReport {
 }
 
 func TestDegradedProvidersYieldPartialResults(t *testing.T) {
-	healthy := &fake{id: "healthy", fn: returns(offer("o1", "healthy"), offer("o2", "healthy"))}
-	slow := &fake{id: "slow", fn: func(ctx context.Context, _ provider.SearchQuery) ([]commerce.Offer, error) {
-		<-ctx.Done()
-		return nil, ctx.Err()
-	}}
-	ignoresCtx := &fake{id: "stuck", fn: func(context.Context, provider.SearchQuery) ([]commerce.Offer, error) {
-		time.Sleep(time.Second)
-		return nil, nil
-	}}
-	broken := &fake{id: "broken", fn: fails(provider.ErrUnavailable)}
-	panics := &fake{id: "panics", fn: func(context.Context, provider.SearchQuery) ([]commerce.Offer, error) { panic("boom") }}
-	limited := &fake{id: "limited", fn: fails(provider.ErrRateLimited)}
-	empty := &fake{id: "empty", fn: fails(provider.ErrNotFound)}
+	synctest.Test(t, func(t *testing.T) {
+		healthy := &fake{id: "healthy", fn: returns(offer("o1", "healthy"), offer("o2", "healthy"))}
+		slow := &fake{id: "slow", fn: func(ctx context.Context, _ provider.SearchQuery) ([]commerce.Offer, error) {
+			<-ctx.Done()
+			return nil, ctx.Err()
+		}}
+		ignoresCtx := &fake{id: "stuck", fn: func(context.Context, provider.SearchQuery) ([]commerce.Offer, error) {
+			time.Sleep(time.Second)
+			return nil, nil
+		}}
+		broken := &fake{id: "broken", fn: fails(provider.ErrUnavailable)}
+		panics := &fake{id: "panics", fn: func(context.Context, provider.SearchQuery) ([]commerce.Offer, error) { panic("boom") }}
+		limited := &fake{id: "limited", fn: fails(provider.ErrRateLimited)}
+		empty := &fake{id: "empty", fn: fails(provider.ErrNotFound)}
 
-	r := router(t, fast("healthy", "slow", "stuck", "broken", "panics", "limited", "empty"),
-		healthy, slow, ignoresCtx, broken, panics, limited, empty)
+		r := router(t, fast("healthy", "slow", "stuck", "broken", "panics", "limited", "empty"),
+			healthy, slow, ignoresCtx, broken, panics, limited, empty)
 
-	start := time.Now()
-	res, err := r.Search(context.Background(), provider.SearchQuery{Text: "fone bluetooth"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
-		t.Fatalf("a stuck provider held the search for %s", elapsed)
-	}
-	if len(res.Offers) != 2 || !res.Partial {
-		t.Fatalf("offers=%d partial=%v", len(res.Offers), res.Partial)
-	}
-	want := map[string]Outcome{
-		"healthy": OutcomeOK, "slow": OutcomeTimeout, "stuck": OutcomeTimeout, "broken": OutcomeError,
-		"panics": OutcomeError, "limited": OutcomeRateLimited, "empty": OutcomeOK,
-	}
-	for id, outcome := range want {
-		if got := report(t, res, id).Outcome; got != outcome {
-			t.Errorf("%s: outcome %s, want %s", id, got, outcome)
+		start := time.Now()
+		res, err := r.Search(context.Background(), provider.SearchQuery{Text: "fone bluetooth"})
+		if err != nil {
+			t.Fatal(err)
 		}
-	}
-	for i := 1; i < len(res.Sources); i++ {
-		if res.Sources[i-1].ProviderID > res.Sources[i].ProviderID {
-			t.Fatal("sources are not sorted by provider")
+		if elapsed := time.Since(start); elapsed > 500*time.Millisecond {
+			t.Fatalf("a stuck provider held the search for %s", elapsed)
 		}
-	}
-	// Every offer that reaches the caller carries its source URL and time.
-	for _, o := range res.Offers {
-		if len(o.Evidence) == 0 || o.Evidence[0].SourceURL == "" || o.Evidence[0].RetrievedAt.IsZero() {
-			t.Fatalf("offer %s lacks provenance", o.ID)
+		if len(res.Offers) != 2 || !res.Partial {
+			t.Fatalf("offers=%d partial=%v", len(res.Offers), res.Partial)
 		}
-	}
+		want := map[string]Outcome{
+			"healthy": OutcomeOK, "slow": OutcomeTimeout, "stuck": OutcomeTimeout, "broken": OutcomeError,
+			"panics": OutcomeError, "limited": OutcomeRateLimited, "empty": OutcomeOK,
+		}
+		for id, outcome := range want {
+			if got := report(t, res, id).Outcome; got != outcome {
+				t.Errorf("%s: outcome %s, want %s", id, got, outcome)
+			}
+		}
+		for i := 1; i < len(res.Sources); i++ {
+			if res.Sources[i-1].ProviderID > res.Sources[i].ProviderID {
+				t.Fatal("sources are not sorted by provider")
+			}
+		}
+		// Every offer that reaches the caller carries its source URL and time.
+		for _, o := range res.Offers {
+			if len(o.Evidence) == 0 || o.Evidence[0].SourceURL == "" || o.Evidence[0].RetrievedAt.IsZero() {
+				t.Fatalf("offer %s lacks provenance", o.ID)
+			}
+		}
+		time.Sleep(time.Second) // for the stuck one to end
+	})
 }
 
 func TestCircuitOpensAndRecovers(t *testing.T) {
@@ -176,20 +183,22 @@ func TestCircuitOpensAndRecovers(t *testing.T) {
 }
 
 func TestLocalRateLimitDoesNotQueue(t *testing.T) {
-	p := &fake{id: "strict", fn: returns()}
-	r := router(t, []Option{WithPolicy("strict", Policy{Timeout: time.Second, RatePerSecond: 10.0 / 60, Burst: 1, FailureThreshold: 3, Cooldown: time.Minute})}, p)
-	q := provider.SearchQuery{Text: "tv"}
-	if res, _ := r.Search(context.Background(), q); report(t, res, "strict").Outcome != OutcomeOK {
-		t.Fatal("first call within the burst")
-	}
-	start := time.Now()
-	res, _ := r.Search(context.Background(), q)
-	if report(t, res, "strict").Outcome != OutcomeRateLimited || time.Since(start) > 100*time.Millisecond {
-		t.Fatalf("second call should be refused immediately: %+v", res.Sources)
-	}
-	if p.calls.Load() != 1 {
-		t.Fatalf("provider called %d times, want 1", p.calls.Load())
-	}
+	synctest.Test(t, func(t *testing.T) {
+		p := &fake{id: "strict", fn: returns()}
+		r := router(t, []Option{WithPolicy("strict", Policy{Timeout: time.Second, RatePerSecond: 10.0 / 60, Burst: 1, FailureThreshold: 3, Cooldown: time.Minute})}, p)
+		q := provider.SearchQuery{Text: "tv"}
+		if res, _ := r.Search(context.Background(), q); report(t, res, "strict").Outcome != OutcomeOK {
+			t.Fatal("first call within the burst")
+		}
+		start := time.Now()
+		res, _ := r.Search(context.Background(), q)
+		if report(t, res, "strict").Outcome != OutcomeRateLimited || time.Since(start) != 0 {
+			t.Fatalf("second call should be refused immediately: %+v", res.Sources)
+		}
+		if p.calls.Load() != 1 {
+			t.Fatalf("provider called %d times, want 1", p.calls.Load())
+		}
+	})
 }
 
 func TestInvalidOffersAreDropped(t *testing.T) {

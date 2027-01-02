@@ -1,6 +1,7 @@
 package jsonld
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -33,20 +34,40 @@ func amount(f commerce.Field[commerce.Money]) int64 {
 // A page cannot make the reading of a price take long, whether it shows the
 // price or is searched for the reason why not.
 func TestLongPagesAreReadFast(t *testing.T) {
-	for price, body := range map[string]string{
-		"100.00": strings.Repeat("compras de ", 150_000) + strings.Repeat(" R$ 100,00 ", 25),
-		"99.00":  strings.Repeat("informe seu cep e o preço ", 45_000),
+	for price, body := range map[string]func(n int) string{
+		"100.00": func(n int) string { return strings.Repeat("compras de ", 1500*n) + strings.Repeat(" R$ 100,00 ", 25) },
+		"99.00":  func(n int) string { return strings.Repeat("informe seu cep e o preço ", 450*n) },
 	} {
 		t.Run(price, func(t *testing.T) {
-			start := time.Now()
-			if o := read(t, shopPage(price, "", body)); o.ListPrice.Value == nil {
-				t.Errorf("%+v", o.ListPrice)
-			}
-			if d := time.Since(start); d > 3*time.Second {
-				t.Errorf("it took %s", d)
-			}
+			growsWithSize(t, func(n int) {
+				if o := read(t, shopPage(price, "", body(n))); o.ListPrice.Value == nil {
+					t.Errorf("%+v", o.ListPrice)
+				}
+			})
 		})
 	}
+}
+
+// growsWithSize fails when work of size 4n takes as much longer as if it grew
+// with the square of n: 16 times, and not 4. It compares the machine with
+// itself, in rounds, and one round without a disturbance is enough. So a slow or
+// busy machine does not make it fail.
+func growsWithSize(t *testing.T, work func(n int)) {
+	t.Helper()
+	took := func(n int) time.Duration {
+		start := time.Now()
+		work(n)
+		return time.Since(start)
+	}
+	var seen []string
+	for range 5 {
+		small, large := took(25), took(100)
+		if large < 9*small {
+			return
+		}
+		seen = append(seen, fmt.Sprintf("%s and %s", small, large))
+	}
+	t.Errorf("four times the size took at least nine times as long, in each of: %s", strings.Join(seen, "; "))
 }
 
 // Shops publish their lowest price in JSON-LD. The page says next to it
