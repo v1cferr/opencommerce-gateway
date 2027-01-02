@@ -81,8 +81,14 @@ const MaxOfferIDBytes = MaxURLBytes + 64
 // record keeps offers when a store is configured, and their delivery when it
 // was asked for. Recording is a side effect of a read: its failure is reported
 // to OnStoreError and never fails the read.
+//
+// This is the only place that writes offers, so the rules of the sources are
+// applied here.
 func (s *Service) record(ctx context.Context, offers []commerce.Offer, cep commerce.CEP) {
-	if s.Store == nil || len(offers) == 0 {
+	if s.Store == nil {
+		return
+	}
+	if offers = s.keepable(offers); len(offers) == 0 {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), recordTimeout)
@@ -126,5 +132,5 @@ func (s *Service) GetOffer(ctx context.Context, in GetOfferInput) (GetOfferOutpu
 	if err != nil {
 		return GetOfferOutput{}, err
 	}
-	return GetOfferOutput{Notice: Notice, Offer: sanitize(resolve.Freshen(o, s.now(), s.ttl()))}, nil
+	return GetOfferOutput{Notice: Notice, Offer: sanitize(resolve.Freshen(o, s.now(), s.ttlOf(o)))}, nil
 }

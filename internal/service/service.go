@@ -71,7 +71,9 @@ type Service struct {
 	WatchInterval time.Duration
 	MaxWatches    int
 	TTL           resolve.TTL
-	Now           func() time.Time
+	// Rules has the sources whose terms allow less than the gateway does.
+	Rules map[string]provider.DataRule
+	Now   func() time.Time
 }
 
 func (s *Service) now() time.Time {
@@ -107,6 +109,7 @@ type SearchInput struct {
 	NewOnly  bool   `json:"new_only,omitempty" jsonschema:"leave out offers stated as used or refurbished"`
 
 	brief bool // see provider.SearchQuery
+	kept  bool // the answer will be kept, so only offers that may be
 }
 
 // SearchOutput is a possibly partial, evidence-backed answer.
@@ -172,10 +175,13 @@ func (s *Service) SearchProducts(ctx context.Context, in SearchInput) (SearchOut
 	if constrained {
 		out.Assessments = map[string]resolve.Assessment{}
 	}
-	now, ttl := s.now(), s.ttl()
+	if in.kept {
+		res.Offers = s.keepable(res.Offers)
+	}
+	now := s.now()
 	offers := make([]commerce.Offer, 0, len(res.Offers))
 	for _, o := range res.Offers {
-		offers = append(offers, resolve.Freshen(o, now, ttl))
+		offers = append(offers, resolve.Freshen(o, now, s.ttlOf(o)))
 	}
 	for _, o := range resolve.Merge(offers) {
 		o = sanitize(o)

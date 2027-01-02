@@ -159,3 +159,16 @@ func TestQuotesStayUnderTheDocumentedLimit(t *testing.T) {
 		t.Errorf("policy = %+v", quotePolicy)
 	}
 }
+
+// No source has a rule yet, so nothing changes until somebody reads its terms
+// and writes one. That has to change this test.
+func TestNoSourceHasARuleOfItsOwn(t *testing.T) {
+	cfg := config.Config{
+		LomadeeAPIKey: "k", EgressAllowedDomains: []string{"loja.example", "nuvem.example"},
+		DiscoveryStores: []string{"loja.example"}, NuvemshopStores: []string{"nuvem.example"}, DiscoveryDir: t.TempDir(),
+	}
+	svc, _, err := NewService(cfg, slog.New(slog.DiscardHandler), Options{})
+	if err != nil || svc.Rules == nil || len(svc.Rules) != 0 {
+		t.Errorf("rules = %+v, %v", svc.Rules, err)
+	}
+}

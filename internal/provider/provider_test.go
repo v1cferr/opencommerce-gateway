@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
 )
@@ -88,5 +89,20 @@ func TestShippingRequestValidate(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("missing %q in %v", want, err)
 		}
+	}
+}
+
+type ruled struct {
+	base
+	rule DataRule
+}
+
+func (r ruled) Info() Info { return Info{ID: r.id, Name: r.id, Kind: KindFeed, Rule: r.rule} }
+
+func TestRulesHasOnlyTheSourcesWithARule(t *testing.T) {
+	strict := DataRule{NoStore: true, MaxAge: time.Minute}
+	got := Rules(base{id: "free"}, ruled{base{id: "strict"}, strict})
+	if len(got) != 1 || got["strict"] != strict {
+		t.Errorf("rules = %+v", got)
 	}
 }

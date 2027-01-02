@@ -65,6 +65,8 @@ type RecommendInput struct {
 	GTIN         string `json:"gtin,omitempty" jsonschema:"optional exact item (GTIN-8, 12, 13 or 14)"`
 	PriceBasis   string `json:"price_basis,omitempty" jsonschema:"item (default) ranks and limits by the item's price; delivered adds the delivery cost to cep, and only offers whose shop states it can be the pick"`
 	Alternatives int    `json:"alternatives,omitempty" jsonschema:"how many alternatives besides the pick, 1 to 20 (default 5)"`
+
+	kept bool // see SearchInput
 }
 
 // Choice is one recommended item: its best offer and why.
@@ -174,7 +176,7 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 	if err != nil {
 		return RecommendOutput{}, err
 	}
-	res, err := s.SearchProducts(ctx, SearchInput{Query: in.Query, CEP: in.CEP, MaxPrice: in.MaxPrice, GTIN: in.GTIN, MPN: in.MPN, NewOnly: in.NewOnly, Limit: MaxResults})
+	res, err := s.SearchProducts(ctx, SearchInput{Query: in.Query, CEP: in.CEP, MaxPrice: in.MaxPrice, GTIN: in.GTIN, MPN: in.MPN, NewOnly: in.NewOnly, Limit: MaxResults, kept: in.kept})
 	if err != nil {
 		return RecommendOutput{}, err
 	}

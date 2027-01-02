@@ -93,6 +93,9 @@ func (s *Service) checkPage(ctx context.Context, w monitor.Watch) (monitor.Resul
 	if err != nil {
 		return monitor.Result{}, err
 	}
+	if s.ruleOf(o).NoStore {
+		return monitor.Result{}, ErrMayNotKeep
+	}
 	item := ""
 	if g, ok := strings.CutPrefix(o.VariantID, "gtin:"); ok {
 		if g14, ok := resolve.GTIN14(g); ok {
@@ -128,7 +131,7 @@ func (s *Service) checkPage(ctx context.Context, w monitor.Watch) (monitor.Resul
 
 // checkQuery is CheckWatch for a product query.
 func (s *Service) checkQuery(ctx context.Context, w monitor.Watch) (monitor.Result, error) {
-	in := RecommendInput{Query: w.Target, Alternatives: MaxAlternatives, MPN: w.MPN, NewOnly: w.NewOnly, PriceBasis: w.PriceBasis, CEP: string(w.CEP)}
+	in := RecommendInput{Query: w.Target, Alternatives: MaxAlternatives, MPN: w.MPN, NewOnly: w.NewOnly, PriceBasis: w.PriceBasis, CEP: string(w.CEP), kept: true}
 	out, err := s.RecommendProducts(ctx, in)
 	if err != nil {
 		return monitor.Result{}, err
@@ -184,7 +187,7 @@ func (s *Service) verify(ctx context.Context, rawURL string, cep commerce.CEP) (
 	if err != nil {
 		return commerce.Offer{}, err
 	}
-	o = sanitize(resolve.Freshen(o, s.now(), s.ttl()))
+	o = sanitize(resolve.Freshen(o, s.now(), s.ttlOf(o)))
 	s.record(ctx, []commerce.Offer{o}, cep)
 	return o, nil
 }
