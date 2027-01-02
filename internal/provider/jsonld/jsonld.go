@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/temoto/robotstxt"
+	"golang.org/x/net/html"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
 	"github.com/v1cferr/opencommerce-gateway/internal/egress"
@@ -29,7 +30,7 @@ import (
 
 // Version names how pages are read. Raise it when the same page may give
 // another offer, so that recorded results can be told apart.
-const Version = "jsonld/7"
+const Version = "jsonld/8"
 
 // ID is the provider ID.
 const ID = "jsonld-verifier"
@@ -123,9 +124,23 @@ func (v *Verifier) LookupOffer(ctx context.Context, ref provider.OfferRef) (comm
 	if err != nil {
 		return commerce.Offer{}, err
 	}
+	in, isVTEX := vtexOffers{}, false
+	if method == commerce.MethodJSONLD {
+		if in, isVTEX = fromVTEX(p, resp); isVTEX {
+			p = in.product
+		}
+	}
 	o := toOffer(p, resp, method)
 	addShipping(&o, p, ref.CEP)
+	price := o.ListPrice
 	addVisible(&o, resp.Body, namesSeller(p))
+	if isVTEX {
+		o.ListPrice = price
+		in.complete(&o)
+	} else if card, ok := fastStorePrice(price, resp.Body); ok {
+		o.ListPrice = commerce.Known(commerce.StatusVerified, card, stateEvidenceID)
+		addStateEvidence(&o)
+	}
 	return o, o.Validate()
 }
 
@@ -220,6 +235,8 @@ type ldProduct struct {
 	// condition is schema.org's itemCondition, of the product.
 	condition string
 	offers    []ldOffer
+	// stated are the offers one by one, also where offers has only a range.
+	stated []ldOffer
 }
 
 type ldOffer struct {
@@ -228,6 +245,7 @@ type ldOffer struct {
 	availability string
 	seller       string
 	url          string
+	sku          string
 	condition    string
 	shipping     []ldShipping
 	until        string // the last moment of the price
@@ -321,6 +339,12 @@ func product(m map[string]any) ldProduct {
 		}
 		of := offerOf(om)
 		if hasType(om, "AggregateOffer") {
+			inside, _ := om["offers"].([]any)
+			for _, x := range inside {
+				if one, ok := x.(map[string]any); ok {
+					p.stated = append(p.stated, offerOf(one))
+				}
+			}
 			if in := offersIn(om, of); in != nil {
 				p.offers = append(p.offers, in...)
 				continue
@@ -328,7 +352,7 @@ func product(m map[string]any) ldProduct {
 			p.offers = append(p.offers, priceRange(of, m2num(om["lowPrice"]), m2num(om["highPrice"]))...)
 			continue
 		}
-		p.offers = append(p.offers, of)
+		p.offers, p.stated = append(p.offers, of), append(p.stated, of)
 	}
 	return p
 }
@@ -337,7 +361,7 @@ func offerOf(om map[string]any) ldOffer {
 	return ldOffer{
 		price: m2num(om["price"]), currency: str(om["priceCurrency"]),
 		availability: str(om["availability"]), seller: str(om["seller"]),
-		url: str(om["url"]), condition: str(om["itemCondition"]),
+		url: str(om["url"]), sku: str(om["sku"]), condition: str(om["itemCondition"]),
 		shipping: shippingDetails(om["shippingDetails"]), until: str(om["priceValidUntil"]),
 	}
 }
@@ -429,7 +453,7 @@ func toOffer(p ldProduct, resp egress.Response, method commerce.Method) commerce
 			RetrievedAt: resp.FetchedAt, Method: method,
 		}},
 	}
-	if name := strings.TrimSpace(p.name); name != "" {
+	if name := strings.TrimSpace(html.UnescapeString(p.name)); name != "" {
 		t := commerce.Known(commerce.StatusVerified, name, evidenceID)
 		o.Title = &t
 	}
