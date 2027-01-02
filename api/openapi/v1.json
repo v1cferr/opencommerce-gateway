@@ -852,6 +852,32 @@
           }
         }
       },
+      "NotAsked": {
+        "type": "object",
+        "required": [
+          "provider_id",
+          "reason"
+        ],
+        "properties": {
+          "provider_id": {
+            "type": "string"
+          },
+          "reason": {
+            "enum": [
+              "nothing_listed",
+              "nothing_before",
+              "shared_limit",
+              "not_kept"
+            ],
+            "description": "nothing_listed: no page in the shop's own list of products has these words. nothing_before: it was asked the same a short time ago and had nothing. shared_limit: its platform has one limit for all its shops, and others are more likely to have it. not_kept: its terms do not allow to keep the answer"
+          },
+          "as_of": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the list was read, or the shop was asked"
+          }
+        }
+      },
       "SourceReport": {
         "type": "object",
         "required": [
@@ -1063,6 +1089,13 @@
           "partial": {
             "type": "boolean"
           },
+          "not_asked": {
+            "type": "array",
+            "description": "Shops that were not asked, and why",
+            "items": {
+              "$ref": "#/components/schemas/NotAsked"
+            }
+          },
           "assessments": {
             "type": "object",
             "additionalProperties": {
@@ -1109,6 +1142,13 @@
           },
           "partial": {
             "type": "boolean"
+          },
+          "not_asked": {
+            "type": "array",
+            "description": "Shops that were not asked, and why",
+            "items": {
+              "$ref": "#/components/schemas/NotAsked"
+            }
           },
           "cheapest": {
             "type": "string",
@@ -1382,6 +1422,13 @@
           },
           "partial": {
             "type": "boolean"
+          },
+          "not_asked": {
+            "type": "array",
+            "description": "Shops that were not asked, and why",
+            "items": {
+              "$ref": "#/components/schemas/NotAsked"
+            }
           },
           "rejected_by_constraints": {
             "type": "integer",
@@ -2137,6 +2184,13 @@
           },
           "partial": {
             "type": "boolean"
+          },
+          "not_asked": {
+            "type": "array",
+            "description": "Shops that were not asked for some of the list, and why",
+            "items": {
+              "$ref": "#/components/schemas/NotAsked"
+            }
           },
           "incomplete": {
             "type": "array",

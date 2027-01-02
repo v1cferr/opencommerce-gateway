@@ -72,6 +72,8 @@ bench coverage -dir "$DATA/coverage" -max-requests 400 \
   -stores first=kabum,patoloco -stores all=kabum,patoloco,bringit
 ```
 
+`-everyone` is `-stores` with every question going to all of them, as before [ADR 0035](../adr/0035-which-stores-to-ask.md). Each run keeps the answers of the stores in `-dir`, and `-replay FILE` gives them again in place of `-max-requests`: no store is asked, and the time that they took is waited. What a run gave up on was not kept, and the command says how often that was missing.
+
 `-dir` comes first. The questions are in [coverage.txt](../../benchmarks/commercebench-br/coverage.txt), and the result stays in the private folder: it has prices of stores.
 
 ### Measured on 2027-01-01
@@ -98,9 +100,40 @@ The 12 questions of that file, asked live once, with 303 requests in all. "First
 - **Bringit, Brastemp, Dimensional, Poloar and Andaraki had nothing for any question.** They cost nothing when their list of pages has nothing that fits, except Andaraki, which uses the limit of Tray.
 - **Seven questions did not change,** among them the one with an exact model and the one whose product nobody had.
 
-So the next step is not one more store: it is to **ask only the stores that sell what the question is about**. The catalog says what each sells, and nothing uses it yet.
+So the next step is not one more store: it is to **ask only the stores that sell what the question is about**. The catalog says what each sells, and nothing used it then. What came of it is [below](#measured-on-2027-01-02).
 
 On that day the raw offers were counted in the first of two calls for each question, and the unique ones in the second, which also had what stores answered late or under their limit. So the raw numbers of "reviewed" and "all" are too low. The command counts both in the same call now.
+
+### Measured on 2027-01-02
+
+What choosing the stores of a question is worth ([ADR 0035](../adr/0035-which-stores-to-ask.md)). The same sets of 2, 7 and 23 stores, asked live once, with 289 requests in all. The 13 questions are 11 of the 12 above, without the television, which takes the most requests, and two that other stores sell: running shoes and a notebook for school. "Everyone" asks all 23 stores each question, as before, and "chosen" has the same 23. The pages of the day before were not kept, so that run could not be repeated offline.
+
+| What                                                   | First, 2 stores | Reviewed, 7 stores | Everyone, 23 stores | Chosen, of 23 stores |
+| ------------------------------------------------------ | --------------- | ------------------ | ------------------- | -------------------- |
+| Questions with a recommendation                        | 7 of 13         | 8 of 13            | 9 of 13             | 9 of 13              |
+| Questions where two or more merchants compete          | 3 of 13         | 5 of 13            | 6 of 13             | 6 of 13              |
+| Recall: offers that serve, of those that any set found | 55 of 101       | 70 of 101          | 96 of 101           | 101 of 101           |
+| Precision: unique offers that serve                    | 55 of 65        | 70 of 185          | 96 of 1,040         | 101 of 914           |
+| Merchants that fit, summed over the questions          | 10              | 16                 | 22                  | 24                   |
+| Answers that are partial                               | 1 of 13         | 1 of 13            | 11 of 13            | 3 of 13              |
+| Stores on Tray: answers in full, of those asked for    | -               | -                  | 54 of 104           | 53 of 64             |
+| Requests to stores                                     | 72              | 138                | 245                 | 242                  |
+| Requests when each question comes again at once        | 0               | 6                  | 78                  | 32                   |
+| Time of an answer, median and worst                    | 0.7 s and 9.0 s | 8.4 s and 17.1 s   | 10.0 s and 17.1 s   | 8.4 s and 17.1 s     |
+
+An offer serves when its title has the words, and its price and stock are confirmed and within the limit. **Nobody judged if it is the right one.** Recall is against what these sets found together, and not against all that the stores sell.
+
+- **No question lost its recommendation, and no offer that serves was lost.** The five that only "chosen" found are SSDs of three stores on Tray. Everyone asked these stores too, but got a partial answer: eight searches at once leave too little of the limit for the confirmations.
+- **The gain is in the shared limit, and not in the number of requests.** The stores on Tray answered in full 53 of 64 times instead of 54 of 104. So the same work gave an answer without failures, and the median time went back to that of 7 stores.
+- **A question that comes again costs less than half.** (Measured before the rule was made stricter: what a store had nothing for now counts for the very same question only.) That is an agent that searches, and then asks for a recommendation.
+- **A new question costs as much as before.** The limits of the review do not allow to read the lists of the stores on Tray, so nothing says in advance what they sell, and most of what they answer still does not fit. Stores were left out 41 times of 299: 31 for the shared limit, and 10 because they had nothing before.
+- **The second round** is why some questions took more requests than before, and the school notebook 15.0 s instead of 10.4 s.
+
+The run was repeated from the answers that it kept, with the two sets in the other order: 100 of 100 for "chosen" and 96 of 100 for "everyone", 8.5 s and 10.0 s. Of what it asked for, 13 answers had been given up on and were not there. Thirteen questions in a row, each asked twice, use more of a limit than a person does.
+
+**With lists, in invented stores.** The tests have 15 stores of seven kinds and questions about things that the 12 do not have, among them one that only a store without a list has, and one that a list leaves out. With the lists, 9 questions took 66 requests instead of 95, and found the same 15 of 15 offers. With the limit of Tray on, they took 52 instead of 59 and found 10 of 10 instead of 7. Without lists, ten questions took 98 instead of 105, and the same ten again 35 instead of 92. This shows that the rules do what they say. It does not say how often real questions are like these.
+
+**Labels would have lost offers.** Of 82 pairs of a question and a store whose real list had an address for it, from 26 other questions and 14 stores, a choice by `sells` of the catalog misses 32, and asks 48 times a store that has nothing. One person wrote which labels fit which question.
 
 ## Run it
 

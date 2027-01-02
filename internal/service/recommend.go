@@ -149,7 +149,8 @@ type RecommendOutput struct {
 	// Availability is that of the search behind the recommendation.
 	Availability Availability `json:"availability"`
 	// OverBudget is set when there is no pick.
-	OverBudget *OverBudget `json:"over_budget,omitempty"`
+	OverBudget *OverBudget           `json:"over_budget,omitempty"`
+	NotAsked   []federation.NotAsked `json:"not_asked,omitempty" jsonschema:"shops that were not asked, and why"`
 
 	// seen has every offer that was looked at, listed or not.
 	seen map[string]bool
@@ -188,7 +189,7 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 	}
 	out := RecommendOutput{
 		Notice: Notice, Method: RecommendMethod, PriceBasis: basis, Alternatives: []Choice{}, ToCheck: []ToCheck{},
-		Sources: res.Sources, Partial: res.Partial, Rejected: res.Rejected, Availability: res.Availability,
+		Sources: res.Sources, Partial: res.Partial, Rejected: res.Rejected, Availability: res.Availability, NotAsked: res.NotAsked,
 		Caveats: []string{CaveatPriceOnly, CaveatNoShipping}, seen: map[string]bool{}, priced: map[string][2]commerce.Money{},
 	}
 	var budget *commerce.Money
@@ -514,6 +515,9 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 	}
 	if out.Partial {
 		out.Caveats = append(out.Caveats, CaveatPartial)
+	}
+	if len(out.NotAsked) > 0 {
+		out.Caveats = append(out.Caveats, CaveatNotAsked)
 	}
 	if unread {
 		out.Caveats = append(out.Caveats, CaveatUnread)

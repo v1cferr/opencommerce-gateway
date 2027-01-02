@@ -6,15 +6,15 @@ through a reverse proxy or a tunnel of their own. How an agent should use the
 answers is in [Integrating agents and applications](INTEGRATIONS.md). Why it is
 like this is in [ADR 0027](adr/0027-mcp-contract.md).
 
-Contract version: **1.2** ([`api/mcp/gateway.json`](../api/mcp/gateway.json)).
+Contract version: **1.3** ([`api/mcp/gateway.json`](../api/mcp/gateway.json)).
 The project is pre-alpha and has no release yet: pin a commit.
 
 ## Two servers
 
 | Server           | For                              | Tools                       | Access                        | Contract                                      |
 | ---------------- | -------------------------------- | --------------------------- | ----------------------------- | --------------------------------------------- |
-| `gateway`        | Your own agents, on this machine | All, with watches and a CEP | One token for everything      | [`gateway.json`](../api/mcp/gateway.json) 1.2 |
-| `gateway remote` | **Agents on other machines**     | Seven, which only read      | A token and limits per client | [`remote.json`](../api/mcp/remote.json) 1.2   |
+| `gateway`        | Your own agents, on this machine | All, with watches and a CEP | One token for everything      | [`gateway.json`](../api/mcp/gateway.json) 1.3 |
+| `gateway remote` | **Agents on other machines**     | Seven, which only read      | A token and limits per client | [`remote.json`](../api/mcp/remote.json) 1.3   |
 
 Through a tunnel or a portal, use `gateway remote`. Its address, settings, tools,
 access and limits are in [Agents on other machines](REMOTE-MCP.md). What this page

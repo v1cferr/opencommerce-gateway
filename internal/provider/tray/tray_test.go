@@ -366,3 +366,24 @@ func TestConfirmingLeavesCallsForSearches(t *testing.T) {
 		t.Errorf("%d of %d calls were left for searches", after, len(s.asked))
 	}
 }
+
+func TestTheStoresShareWhatTheLimitHasLeft(t *testing.T) {
+	p := New(&shop{}, &shop{}, nil)
+	a, b := p.Store("www.a.example"), p.Store("www.b.example")
+	left := func(s *Store, brief bool) int {
+		limit, n := s.Shared(provider.SearchQuery{Brief: brief})
+		if limit != "tray" {
+			t.Errorf("limit %q", limit)
+		}
+		return n
+	}
+	if n, m := left(a, false), left(a, true); n != burst/4 || m != burst/2 {
+		t.Errorf("%d searches, or %d of a list", n, m)
+	}
+	for range burst {
+		p.limit.Allow()
+	}
+	if n := left(b, false); n != 1 {
+		t.Errorf("with nothing left: %d", n)
+	}
+}

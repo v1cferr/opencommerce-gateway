@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"slices"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -52,6 +53,8 @@ type Result struct {
 	Offers  []commerce.Offer `json:"offers"`
 	Sources []SourceReport   `json:"sources"`
 	Partial bool             `json:"partial"`
+	// NotAsked are the sources that were left out, each with its reason.
+	NotAsked []NotAsked `json:"not_asked,omitempty"`
 }
 
 // Policy bounds how the gateway treats each provider.
@@ -64,6 +67,9 @@ type Policy struct {
 	// Answers are errors about what was asked, such as a page that robots may
 	// not read. They do not count as failures of the provider.
 	Answers []error
+	// Asks: each search is a request to the source, also when it has nothing. Of
+	// the others, such as a list on disk, there is nothing to win by choosing.
+	Asks bool
 }
 
 // DefaultPolicy is conservative: providers are third parties.
@@ -72,6 +78,9 @@ var DefaultPolicy = Policy{Timeout: 4 * time.Second, RatePerSecond: 1, Burst: 2,
 type guarded struct {
 	p provider.Searcher
 	*guard
+	asks bool           // see Policy.Asks
+	list provider.Scout // or nil
+	past past
 }
 
 // Router searches all registered search providers concurrently.
@@ -79,6 +88,10 @@ type Router struct {
 	logger  *slog.Logger
 	region  provider.Region
 	sources []*guarded
+
+	everyone                   bool
+	now                        func() time.Time
+	total, again, least, scout time.Duration // see searchTime
 }
 
 // Option customizes a Router.
@@ -86,6 +99,8 @@ type Option func(*options)
 
 type options struct {
 	policies map[string]Policy
+	lists    map[string]provider.Scout
+	everyone bool
 	now      func() time.Time
 }
 
@@ -100,22 +115,29 @@ func withClock(now func() time.Time) Option { return func(o *options) { o.now = 
 
 // NewRouter wires every Searcher in reg with its policy.
 func NewRouter(reg *provider.Registry, region provider.Region, logger *slog.Logger, opts ...Option) *Router {
-	o := options{policies: map[string]Policy{}, now: time.Now}
+	o := options{policies: map[string]Policy{}, lists: map[string]provider.Scout{}, now: time.Now}
 	for _, opt := range opts {
 		opt(&o)
 	}
-	r := &Router{logger: logger, region: region}
+	r := &Router{logger: logger, region: region, everyone: o.everyone, now: o.now, total: searchTime, again: againTime, least: leastTime, scout: scoutTime}
 	for _, s := range reg.Searchers() {
 		pol, ok := o.policies[s.Info().ID]
 		if !ok {
 			pol = DefaultPolicy
 		}
-		r.sources = append(r.sources, &guarded{s, newGuard(pol, o.now)})
+		r.sources = append(r.sources, &guarded{p: s, guard: newGuard(pol, o.now), asks: pol.Asks, list: o.lists[s.Info().ID], past: past{now: o.now}})
 	}
 	return r
 }
 
-// Search queries every provider in parallel. It returns an error only when
+// answer is what one source gave.
+type answer struct {
+	report SourceReport
+	offers []commerce.Offer
+}
+
+// Search queries in parallel the providers that may have what q asks for, and
+// then the others if those brought too little. It returns an error only when
 // the query itself is invalid; provider failures become SourceReports.
 func (r *Router) Search(ctx context.Context, q provider.SearchQuery) (Result, error) {
 	if q.Text == "" {
@@ -130,27 +152,30 @@ func (r *Router) Search(ctx context.Context, q provider.SearchQuery) (Result, er
 		q.Region = r.region
 	}
 
-	type answer struct {
-		report SourceReport
-		offers []commerce.Offer
-	}
+	start := time.Now()
+	var res Result
 	sources := r.sources
 	if q.Kept {
-		sources = slices.DeleteFunc(slices.Clone(sources), func(g *guarded) bool { return g.p.Info().Rule.NoStore })
+		sources = slices.DeleteFunc(slices.Clone(sources), func(g *guarded) bool {
+			i := g.p.Info()
+			if i.Rule.NoStore {
+				res.NotAsked = append(res.NotAsked, NotAsked{ProviderID: i.ID, Reason: ReasonNotKept})
+			}
+			return i.Rule.NoStore
+		})
 	}
-	answers := make([]answer, len(sources))
-	var wg sync.WaitGroup
-	for i, g := range sources {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			offers, rep := r.call(ctx, g, q)
-			answers[i] = answer{rep, offers}
-		}()
+	first, later := r.choose(ctx, sources, q)
+	answers := r.askAll(ctx, first, q)
+	if len(later) > 0 && !enough(answers, q) {
+		var more []answer
+		more, later = r.askAgain(ctx, start, later, q)
+		answers = append(answers, more...)
 	}
-	wg.Wait()
+	for _, l := range later {
+		res.NotAsked = append(res.NotAsked, l.why)
+	}
+	slices.SortFunc(res.NotAsked, func(a, b NotAsked) int { return strings.Compare(a.ProviderID, b.ProviderID) })
 
-	var res Result
 	for _, a := range answers {
 		res.Offers = append(res.Offers, a.offers...)
 		res.Sources = append(res.Sources, a.report)
@@ -160,6 +185,23 @@ func (r *Router) Search(ctx context.Context, q provider.SearchQuery) (Result, er
 	}
 	sort.SliceStable(res.Sources, func(i, j int) bool { return res.Sources[i].ProviderID < res.Sources[j].ProviderID })
 	return res, nil
+}
+
+// askAll asks each of these at the same time.
+func (r *Router) askAll(ctx context.Context, sources []*guarded, q provider.SearchQuery) []answer {
+	answers := make([]answer, len(sources))
+	var wg sync.WaitGroup
+	for i, g := range sources {
+		wg.Go(func() {
+			offers, rep := r.call(ctx, g, q)
+			answers[i] = answer{rep, offers}
+		})
+	}
+	wg.Wait()
+	for i, a := range answers {
+		sources[i].past.learn(a, q)
+	}
+	return answers
 }
 
 // withoutURL drops the request URL that net/http puts in its errors: it
@@ -211,6 +253,9 @@ func (r *Router) call(ctx context.Context, g *guarded, q provider.SearchQuery) (
 		// Not found is an answer: zero offers, provider healthy.
 	case errors.Is(err, context.DeadlineExceeded):
 		rep.Outcome, rep.Error = OutcomeTimeout, "no answer within "+g.timeout.String()
+		if ctx.Err() != nil {
+			rep.Error = "no answer in the time that was left"
+		}
 		return nil, rep
 	case errors.Is(err, provider.ErrRateLimited):
 		rep.Outcome, rep.Error = OutcomeRateLimited, "the provider refused the request rate"

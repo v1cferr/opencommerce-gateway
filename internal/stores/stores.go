@@ -81,7 +81,10 @@ type Store struct {
 	Status Status   `json:"status"`
 	Terms  Terms    `json:"terms"`
 	// Search is how the gateway finds its products: in its sitemap when empty.
-	Search   Search `json:"search,omitempty"`
+	Search Search `json:"search,omitempty"`
+	// ListToo: with a Search, a review found that its sitemap may be read as well,
+	// once a day. It tells which questions are not worth asking it.
+	ListToo  bool   `json:"list_too,omitempty"`
 	TermsURL string `json:"terms_url,omitempty"`
 	// Checked is the day of the last look at any of this.
 	Checked string `json:"checked"`
@@ -169,6 +172,9 @@ func parse(b []byte) ([]Store, error) {
 		}
 		if s.Search != "" && s.Search != Nuvemshop && s.Search != Tray {
 			bad("search %q is not known", s.Search)
+		}
+		if s.ListToo && (s.Search == "" || s.Why == "") {
+			bad("list_too is for a store with a search, and why says who allowed it")
 		}
 		switch s.Status {
 		case Live:
