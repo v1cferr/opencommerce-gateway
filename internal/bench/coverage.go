@@ -262,7 +262,7 @@ func askCoverage(ctx context.Context, svc *service.Service, q Question, mem *mem
 	}
 	x.Again = mem.count() - before
 	again.MaxPrice = q.Max
-	if serves, err := again.Serves(); err == nil {
+	if serves, err := svc.Serves(again); err == nil {
 		for _, o := range all.Offers {
 			if serves(o) {
 				x.Serving = append(x.Serving, o.ID)

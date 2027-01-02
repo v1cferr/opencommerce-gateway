@@ -169,9 +169,10 @@ func TestChoosingStoresLosesNoOffer(t *testing.T) {
 	}
 }
 
-// Without lists the gateway learns from what it asked: a question that narrows
-// another goes only to those that had something for the first.
-func TestANarrowerQuestionAsksFewer(t *testing.T) {
+// Without lists the gateway learns from what it asked: the same question goes
+// only to those that had something for it. One that is narrower is another
+// question, and may find what the first did not.
+func TestTheSameQuestionAsksFewer(t *testing.T) {
 	market, sitemaps, trays := town()
 	cfg := Config(append(slices.Clone(sitemaps), trays...), t.TempDir())
 	cfg.DiscoveryStores, cfg.AgentStores = sitemaps, map[stores.Search][]string{stores.Tray: trays}
@@ -191,7 +192,7 @@ func TestANarrowerQuestionAsksFewer(t *testing.T) {
 	if chosen.Serving != chosen.Known || chosen.Answered != everyone.Answered || chosen.Answered != len(chosen.Questions) {
 		t.Errorf("found %d of %d, %d recommendations", chosen.Serving, chosen.Known, chosen.Answered)
 	}
-	if chosen.Requests*4 > everyone.Requests*3 || chosen.Again*2 > everyone.Again {
+	if chosen.Requests > everyone.Requests || chosen.Again*2 > everyone.Again {
 		t.Errorf("%d requests instead of %d, and %d instead of %d", chosen.Requests, everyone.Requests, chosen.Again, everyone.Again)
 	}
 }

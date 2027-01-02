@@ -1,9 +1,11 @@
 package service
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
+	"github.com/v1cferr/opencommerce-gateway/internal/federation"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider"
 	"github.com/v1cferr/opencommerce-gateway/internal/resolve"
 )
@@ -11,16 +13,20 @@ import (
 // CaveatNotAsked goes with an answer that not every store was asked for.
 const CaveatNotAsked = "Not every shop was asked: not_asked says which were left out, and why. That a shop is not in this answer does not say that it does not sell the product."
 
-// aim says which offers are good for q: its title or its GTIN is of the product,
-// and its price and its stock are confirmed and within c. A router that gets few
-// of these asks more sources.
-func aim(q provider.SearchQuery, c resolve.Constraints) *provider.Aim {
+// aim says which offers are good for q. One may be of the product when its title
+// or its codes say so, or when they do not say. It serves when also its price and
+// its stock are confirmed, not too old, and within c. A router that gets few of
+// these asks more sources.
+func (s *Service) aim(q provider.SearchQuery, c resolve.Constraints) *provider.Aim {
 	ts, _, _ := terms(q.Text)
-	return &provider.Aim{
-		Words: ts,
+	is := func(o commerce.Offer) bool {
+		v := resolve.Check(o, resolve.Constraints{GTIN: c.GTIN, MPN: c.MPN})
+		return (c.GTIN != "" && strings.HasPrefix(o.VariantID, "gtin:") || c.MPN != "") && v.Verdict == resolve.Match
+	}
+	a := &provider.Aim{
 		Has: func(o commerce.Offer) bool {
-			if o.Title == nil || o.Title.Value == nil {
-				return true // it may
+			if o.Title == nil || o.Title.Value == nil || is(o) || titleRelevance(q.Text, o.Title) != relevanceOther {
+				return true
 			}
 			in := words(*o.Title.Value)
 			for i := range ts {
@@ -31,17 +37,33 @@ func aim(q provider.SearchQuery, c resolve.Constraints) *provider.Aim {
 			return true
 		},
 		Serves: func(o commerce.Offer) bool {
+			o = resolve.Freshen(o, s.now(), s.ttlOf(o))
 			if _, ok := trustedPrice(o); !ok || !inStock(o) || resolve.Check(o, c).Verdict != resolve.Match || c.NewOnly && titleSaysUsed(o.Title) {
 				return false
 			}
 			return c.GTIN != "" && strings.HasPrefix(o.VariantID, "gtin:") || titleRelevance(q.Text, o.Title) == relevanceMatch
 		},
 	}
+	if !s.Forgetful {
+		a.Question = fmt.Sprintf("%q %q %q %t", words(q.Text), c.GTIN, c.MPN, q.Brief)
+	}
+	return a
 }
 
 // Serves says if an offer could be recommended for in, by its words and what is
 // confirmed of it. It is what the gateway chooses stores by, for who measures it.
-func (in SearchInput) Serves() (func(commerce.Offer) bool, error) {
+func (s *Service) Serves(in SearchInput) (func(commerce.Offer) bool, error) {
 	q, c, err := in.parse()
-	return aim(q, c).Serves, err
+	return s.aim(q, c).Serves, err
+}
+
+// someSkipped reports whether a source was not asked that may have something. One
+// whose answers may not be kept is never part of an answer that is.
+func someSkipped(ns []federation.NotAsked) bool {
+	for _, n := range ns {
+		if n.Reason != federation.ReasonNotKept {
+			return true
+		}
+	}
+	return false
 }

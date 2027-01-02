@@ -88,6 +88,7 @@ func kept[In, Out any](op func(context.Context, In) (Out, error)) func(context.C
 func RemoteService(svc *service.Service) *service.Service {
 	out := *svc
 	out.Monitor, out.Quoter, out.Store = nil, nil, nil
+	out.Forgetful = true // one client would learn what another asked
 	if h, ok := svc.Store.(service.HistoryStore); ok {
 		out.Store = publicOffers{svc.Store, h} // does not have the deliveries
 	}

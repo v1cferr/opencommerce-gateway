@@ -869,7 +869,7 @@
               "shared_limit",
               "not_kept"
             ],
-            "description": "nothing_listed: no page in the shop's own list of products has these words. nothing_before: it was asked for these words, or for fewer of them, a short time ago and had nothing. shared_limit: its platform has one limit for all its shops, and others are more likely to have it. not_kept: its terms do not allow to keep the answer"
+            "description": "nothing_listed: no page in the shop's own list of products has these words. nothing_before: it was asked the same a short time ago and had nothing. shared_limit: its platform has one limit for all its shops, and others are more likely to have it. not_kept: its terms do not allow to keep the answer"
           },
           "as_of": {
             "type": "string",

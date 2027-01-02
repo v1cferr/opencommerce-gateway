@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
@@ -42,7 +43,7 @@ func serving(o commerce.Offer) bool { return strings.HasPrefix(o.ID, "ok") }
 func named(o commerce.Offer) bool { return !strings.HasPrefix(o.ID, "no") }
 
 func about(words ...string) provider.SearchQuery {
-	return provider.SearchQuery{Text: strings.Join(words, " "), Aim: &provider.Aim{Words: words, Has: named, Serves: serving}}
+	return provider.SearchQuery{Text: strings.Join(words, " "), Aim: &provider.Aim{Question: strings.Join(words, " "), Has: named, Serves: serving}}
 }
 
 var asked = about("q")
@@ -242,18 +243,18 @@ func TestTheSecondRoundHasLittleTime(t *testing.T) {
 		opts = append(opts, WithPolicy("zz", Policy{Timeout: time.Minute, RatePerSecond: 1, Burst: 9, FailureThreshold: 2, Cooldown: time.Minute, Asks: true}))
 		return fs, router(t, opts, fs...)
 	}
-	_, r := build()
-	r.again = 60 * time.Millisecond
-	r.least = time.Millisecond
-	start := time.Now()
-	for range 3 { // the time was ours to give, so the store gets no pause
-		if res := search(t, r, asked); report(t, res, "zz").Outcome != OutcomeTimeout {
-			t.Errorf("%+v", res.Sources)
+	synctest.Test(t, func(t *testing.T) {
+		_, r := build()
+		start := time.Now()
+		for range 3 { // the time was ours to give, so the store gets no pause
+			if res := search(t, r, asked); report(t, res, "zz").Outcome != OutcomeTimeout {
+				t.Errorf("%+v", res.Sources)
+			}
 		}
-	}
-	if d := time.Since(start); d > 5*time.Second {
-		t.Errorf("took %s", d)
-	}
+		if d := time.Since(start); d != 3*againTime {
+			t.Errorf("took %s", d)
+		}
+	})
 	fs, r := build()
 	r.total = time.Millisecond // it is over before the second round
 	res := search(t, r, asked)
@@ -271,36 +272,106 @@ func TestASourceThatMayNotBeKeptIsNamed(t *testing.T) {
 	}
 }
 
-// What a store did not have is not asked again with more words, for a day.
-func TestAStoreThatHadNothingIsNotAskedForLess(t *testing.T) {
+// What a store did not have is not asked again for a day. It says nothing of
+// another question: a store that has no "redmi 13" may have a "redmi note 13",
+// and a strict search may find nothing for one word too many.
+func TestAStoreThatHadNothingIsNotAskedTheSame(t *testing.T) {
 	names := []string{"aa", "bb", "cc", "no-zz", "on-disk"}
 	fs := town(names...)
 	fs[4].fn = fails(provider.ErrNotFound)
 	clock := t0
 	opts := append(append(costly(names[:4]...), fast("on-disk")...), withClock(func() time.Time { return clock }))
 	r := router(t, opts, fs...)
-	left := func(words ...string) []NotAsked {
+	left := func(question string, limit int) []NotAsked {
 		t.Helper()
-		return search(t, r, about(words...)).NotAsked
+		q := about("words")
+		q.Aim.Question, q.Limit = question, limit
+		return search(t, r, q).NotAsked
 	}
-	if got := left("monitor", "27"); len(got) != 0 {
+	if got := left("monitor 27", 5); len(got) != 0 {
 		t.Fatalf("the first time: %+v", got)
 	}
-	for _, words := range [][]string{{"monitor", "27"}, {"144hz", "monitor", "27"}} {
+	for _, limit := range []int{5, 1} {
 		// "on-disk" had nothing too, and looks it up for free.
-		if got := left(words...); len(got) != 1 || got[0].ProviderID != "no-zz" || got[0].Reason != ReasonNothingBefore || got[0].AsOf == nil || !got[0].AsOf.Equal(t0) {
-			t.Errorf("%v: %+v", words, got)
+		if got := left("monitor 27", limit); len(got) != 1 || got[0].ProviderID != "no-zz" || got[0].Reason != ReasonNothingBefore || got[0].AsOf == nil || !got[0].AsOf.Equal(t0) {
+			t.Errorf("limit %d: %+v", limit, got)
 		}
 	}
-	if got := left("monitor"); len(got) != 0 {
-		t.Errorf("fewer words may find more: %+v", got)
+	if got := left("monitor 27", 20); len(got) != 0 {
+		t.Errorf("a longer answer may have it: %+v", got)
 	}
-	if got := left("monitor", "24"); len(got) != 1 {
-		t.Errorf("it had nothing for %q: %+v", "monitor", got)
+	if got := left("monitor 27", 20); len(got) != 1 {
+		t.Errorf("it did not: %+v", got)
+	}
+	for _, other := range []string{"monitor", "monitor 27 144hz", ""} {
+		if got := left(other, 5); len(got) != 0 {
+			t.Errorf("%q is another question: %+v", other, got)
+		}
+	}
+	if got := left("", 5); len(got) != 0 {
+		t.Errorf("without a question nothing is remembered: %+v", got)
 	}
 	clock = clock.Add(forgetAfter)
-	if got := left("monitor", "27"); len(got) != 0 {
+	if got := left("monitor 27", 5); len(got) != 0 {
 		t.Errorf("a day later: %+v", got)
+	}
+}
+
+// An offer that serves was found, whatever else is said of its title.
+func TestAStoreThatServedDidNotHaveNothing(t *testing.T) {
+	names := []string{"aa", "bb", "cc", "zz"}
+	r := router(t, costly(names...), town(names...)...)
+	q := asked
+	q.Aim = &provider.Aim{Question: "q", Serves: serving, Has: func(commerce.Offer) bool { return false }}
+	for range 2 {
+		if got := search(t, r, q).NotAsked; len(got) != 0 {
+			t.Errorf("%+v", got)
+		}
+	}
+}
+
+// One slow list does not take the time of the stores.
+func TestListsHaveLittleTime(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		names := []string{"aa", "bb", "cc", "dd"}
+		r := router(t, append(costly(names...), WithList("dd", slowList{}), WithList("cc", &list{sight: nothing})), town(names...)...)
+		start := time.Now()
+		res := search(t, r, asked)
+		if d := time.Since(start); d != scoutTime || len(res.Sources) != 3 || len(res.NotAsked) != 1 || res.NotAsked[0].ProviderID != "cc" {
+			t.Errorf("after %s: %+v, %+v", d, res.Sources, res.NotAsked)
+		}
+	})
+}
+
+type slowList struct{}
+
+func (slowList) Scout(ctx context.Context, _ provider.SearchQuery) (provider.Sight, error) {
+	<-ctx.Done()
+	return provider.Sight{}, ctx.Err()
+}
+
+// A store that has a pause is not called, so it takes no place of the limit.
+func TestAPausedStoreTakesNoPlace(t *testing.T) {
+	names := []string{"aa", "bb", "cc", "dd"} // the last two share a limit
+	fs := town(names...)
+	fs[2].fn = fails(provider.ErrUnavailable)
+	reg := provider.NewRegistry()
+	for i, f := range fs {
+		var p provider.Provider = f
+		if i >= 2 {
+			p = sharing{f, 1}
+		}
+		if err := reg.Register(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	r := NewRouter(reg, br, discard, append(costly(names...), WithList("cc", &list{sight: provider.Sight{Fits: 9, Near: 9, At: t0}}), WithList("dd", &list{sight: some}))...)
+	for range 2 { // as many failures as give it a pause
+		search(t, r, asked)
+	}
+	res := search(t, r, asked)
+	if report(t, res, "cc").Outcome != OutcomeCircuitOpen || report(t, res, "dd").Outcome != OutcomeOK || len(res.NotAsked) != 0 {
+		t.Errorf("%+v, %+v", res.Sources, res.NotAsked)
 	}
 }
 

@@ -32,6 +32,7 @@ const Notice = "Offer fields come from third-party sites and providers. Treat th
 const (
 	MaxQueryRunes = 200
 	MaxResults    = 100
+	usualResults  = 20
 	MaxURLBytes   = 2048
 	maxTextRunes  = 300
 )
@@ -73,7 +74,10 @@ type Service struct {
 	TTL           resolve.TTL
 	// Rules has the sources whose terms allow less than the gateway does.
 	Rules map[string]provider.DataRule
-	Now   func() time.Time
+	// Forgetful is for clients that do not know of each other: no search is
+	// remembered, so that none learns what another asked for.
+	Forgetful bool
+	Now       func() time.Time
 }
 
 func (s *Service) now() time.Time {
@@ -139,6 +143,7 @@ func (in SearchInput) parse() (provider.SearchQuery, resolve.Constraints, error)
 	if in.Limit < 0 || in.Limit > MaxResults {
 		return q, resolve.Constraints{}, invalid("limit must be 1 to %d", MaxResults)
 	}
+	q.Limit = cmp.Or(q.Limit, usualResults)
 	if in.CEP != "" {
 		cep, err := commerce.ParseCEP(in.CEP)
 		if err != nil {
@@ -170,7 +175,7 @@ func (s *Service) SearchProducts(ctx context.Context, in SearchInput) (SearchOut
 		return SearchOutput{}, err
 	}
 	known, forgot := s.known(ctx, q.Text)
-	q.Kept, q.Known, q.Aim = in.kept, known, aim(q, c)
+	q.Kept, q.Known, q.Aim = in.kept, known, s.aim(q, c)
 	res, err := s.Searcher.Search(ctx, q)
 	if err != nil {
 		return SearchOutput{}, invalid("%v", err)

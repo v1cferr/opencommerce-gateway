@@ -15,8 +15,8 @@ const (
 	maxNothing  = 200
 )
 
-// past is what the searches of one source taught about it. It has the words that
-// people asked for, and nothing of what the source answered.
+// past is what the searches of one source taught about it. It has the questions
+// that people asked, and nothing of what the source answered.
 type past struct {
 	now func() time.Time
 
@@ -27,49 +27,51 @@ type past struct {
 	served int // searches with an offer that serves
 }
 
-// miss is a search that found no title with these words.
+// miss is a question that the source had nothing for, in an answer of up to
+// limit offers. It says nothing of any other question: with one word more, or
+// less, the search of a store may find other things.
 type miss struct {
-	words []string
-	at    time.Time
-}
-
-func within(words, of []string) bool {
-	return !slices.ContainsFunc(words, func(w string) bool { return !slices.Contains(of, w) })
+	question string
+	limit    int
+	at       time.Time
 }
 
 // learn takes in how a search went, when its answer was whole.
-func (p *past) learn(a answer, aim *provider.Aim) {
-	if aim == nil || len(aim.Words) == 0 || a.report.Outcome != OutcomeOK || a.report.Rejected > 0 {
+func (p *past) learn(a answer, q provider.SearchQuery) {
+	if q.Aim == nil || a.report.Outcome != OutcomeOK || a.report.Rejected > 0 {
 		return
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.asked++
-	if slices.ContainsFunc(a.offers, aim.Serves) {
+	serves := slices.ContainsFunc(a.offers, q.Aim.Serves)
+	if serves {
 		p.served++
 	}
-	has := slices.ContainsFunc(a.offers, aim.Has)
+	if q.Aim.Question == "" {
+		return
+	}
+	has := serves || slices.ContainsFunc(a.offers, q.Aim.Has)
 	p.misses = slices.DeleteFunc(p.misses, func(m miss) bool {
-		// What was found has the words of m too. What was not says so again.
-		return p.old(m) || has && within(m.words, aim.Words) || !has && within(aim.Words, m.words)
+		return p.old(m) || m.question == q.Aim.Question && (has || m.limit <= q.Limit)
 	})
 	if !has {
 		if len(p.misses) == maxNothing {
 			p.misses = p.misses[1:]
 		}
-		p.misses = append(p.misses, miss{slices.Clone(aim.Words), p.now()})
+		p.misses = append(p.misses, miss{q.Aim.Question, q.Limit, p.now()})
 	}
 }
 
 func (p *past) old(m miss) bool { return p.now().Sub(m.at) >= forgetAfter }
 
-// nothing reports whether the source had nothing for these words, or for some of
-// them, and when.
-func (p *past) nothing(words []string) (at time.Time, had bool) {
+// nothing reports whether the source had nothing for this very question, and
+// when. An answer of fewer offers than limit does not say so.
+func (p *past) nothing(question string, limit int) (at time.Time, had bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, m := range p.misses {
-		if !p.old(m) && within(m.words, words) && m.at.After(at) {
+		if question != "" && m.question == question && m.limit >= limit && !p.old(m) && m.at.After(at) {
 			at, had = m.at, true
 		}
 	}

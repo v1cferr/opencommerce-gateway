@@ -2,12 +2,16 @@ package service
 
 import (
 	"context"
+	"log/slog"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
 	"github.com/v1cferr/opencommerce-gateway/internal/federation"
+	"github.com/v1cferr/opencommerce-gateway/internal/monitor"
+	"github.com/v1cferr/opencommerce-gateway/internal/provider"
 )
 
 func TestWhatServesAQuestion(t *testing.T) {
@@ -44,7 +48,7 @@ func TestWhatServesAQuestion(t *testing.T) {
 			if _, err := s.SearchProducts(context.Background(), x.in); err != nil {
 				t.Fatal(err)
 			}
-			said, err := x.in.Serves()
+			said, err := s.Serves(x.in)
 			if err != nil || f.got.Aim.Serves(x.offer) != x.want || said(x.offer) != x.want {
 				t.Errorf("serves: %v, %v, want %v", f.got.Aim.Serves(x.offer), err, x.want)
 			}
@@ -83,5 +87,136 @@ func TestAvailabilitySaysThatShopsWereNotAsked(t *testing.T) {
 	got, err := s.SearchProducts(context.Background(), SearchInput{Query: "intel arc b580"})
 	if err != nil || !slices.Contains(got.Availability.Limits, "sources that were not asked: 1, see not_asked") {
 		t.Errorf("%+v %v", got.Availability, err)
+	}
+}
+
+// asks is a shop that takes a request for each search.
+type asks struct {
+	id    string
+	calls int
+	fn    func(q provider.SearchQuery) []commerce.Offer
+}
+
+func (s *asks) Info() provider.Info {
+	return provider.Info{ID: s.id, Name: s.id, Kind: provider.KindMCP}
+}
+
+func (s *asks) Search(_ context.Context, q provider.SearchQuery) ([]commerce.Offer, error) {
+	s.calls++
+	if of := s.fn(q); len(of) > 0 {
+		return of, nil
+	}
+	return nil, provider.ErrNotFound
+}
+
+// mall has three shops that have nothing, and zz.
+func mall(t *testing.T, zz func(q provider.SearchQuery) []commerce.Offer) (*Service, *asks) {
+	t.Helper()
+	none := func(provider.SearchQuery) []commerce.Offer { return nil }
+	last := &asks{id: "zz", fn: zz}
+	reg := provider.NewRegistry()
+	var opts []federation.Option
+	for _, s := range []*asks{{id: "on-disk", fn: none}, {id: "bb", fn: none}, {id: "cc", fn: none}, last} {
+		if err := reg.Register(s); err != nil {
+			t.Fatal(err)
+		}
+		opts = append(opts, federation.WithPolicy(s.id, federation.Policy{Timeout: time.Second, RatePerSecond: 1000, Burst: 1000, FailureThreshold: 3, Cooldown: time.Minute, Asks: s.id != "on-disk"}))
+	}
+	return &Service{Searcher: federation.NewRouter(reg, provider.Region{Country: "BR", Locale: "pt-BR"}, slog.New(slog.DiscardHandler), opts...), Now: func() time.Time { return now }}, last
+}
+
+// What was found once is found again. Each of these was lost the second time in
+// a review of 2027-01-02.
+func TestWhatAShopHasIsFoundAgain(t *testing.T) {
+	gives := func(title string) func(provider.SearchQuery) []commerce.Offer {
+		return func(provider.SearchQuery) []commerce.Offer {
+			o := titled(offer("zz", "gtin:7891234567895", "z.example", 50000, commerce.StatusVerified), title)
+			m := commerce.Known(commerce.StatusVerified, "90-GA5DZZ-00UANF", "e1")
+			o.MPN = &m
+			return []commerce.Offer{o}
+		}
+	}
+	strict := func(q provider.SearchQuery) []commerce.Offer {
+		for _, w := range strings.Fields(strings.ToLower(q.Text)) {
+			if !strings.Contains("notebook dell inspiron 15", w) {
+				return nil
+			}
+		}
+		return gives("Notebook Dell Inspiron 15")(q)
+	}
+	short := func(q provider.SearchQuery) []commerce.Offer {
+		if q.Limit == 1 {
+			return gives("Suporte articulado")(q)
+		}
+		return gives("Monitor LG 27 144hz")(q)
+	}
+	for name, x := range map[string]struct {
+		shop          func(provider.SearchQuery) []commerce.Offer
+		first, second SearchInput
+	}{
+		"a size without its unit": {gives("Smart TV 50 4K"), SearchInput{Query: "tv 50 polegadas"}, SearchInput{Query: "tv 50 polegadas"}},
+		"a GTIN as the words":     {gives("Furadeira Exemplo"), SearchInput{Query: "7891234567895", GTIN: "7891234567895"}, SearchInput{Query: "7891234567895", GTIN: "7891234567895"}},
+		"a part number":           {gives("Placa de Vídeo Exemplo"), SearchInput{Query: "90-GA5DZZ-00UANF", MPN: "90-GA5DZZ-00UANF"}, SearchInput{Query: "90-GA5DZZ-00UANF", MPN: "90-GA5DZZ-00UANF"}},
+		"after a price":           {strict, SearchInput{Query: "notebook até 3000 reais"}, SearchInput{Query: "notebook dell"}},
+		"after a sentence":        {strict, SearchInput{Query: "quero comprar um notebook barato"}, SearchInput{Query: "notebook dell"}},
+		"another model":           {gives("Xiaomi Redmi Note 13 256GB"), SearchInput{Query: "redmi 13"}, SearchInput{Query: "redmi note 13"}},
+		"after a short answer":    {short, SearchInput{Query: "monitor 27", Limit: 1}, SearchInput{Query: "monitor 27"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, zz := mall(t, x.shop)
+			for _, in := range []SearchInput{x.first, x.second} {
+				if _, err := s.SearchProducts(t.Context(), in); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if zz.calls != 2 {
+				t.Errorf("asked %d times", zz.calls)
+			}
+		})
+	}
+	s, zz := mall(t, gives("Outra coisa"))
+	s.Forgetful = true
+	for range 2 {
+		if out, err := s.SearchProducts(t.Context(), SearchInput{Query: "furadeira"}); err != nil || len(out.NotAsked) != 0 {
+			t.Errorf("a client learns what another asked: %+v, %v", out.NotAsked, err)
+		}
+	}
+	if zz.calls != 2 {
+		t.Errorf("asked %d times", zz.calls)
+	}
+}
+
+// What is too old to be a pick is not enough to ask nobody else.
+func TestAnOldOfferDoesNotServe(t *testing.T) {
+	old := titled(offer("lomadee", "x", "m.example", 90000, commerce.StatusVerified), "Furadeira Exemplo")
+	s, _ := svc(old)
+	serves, err := s.Serves(SearchInput{Query: "furadeira"})
+	if err != nil || !serves(old) {
+		t.Fatalf("a new one: %v", err)
+	}
+	old.ObservedAt = now.Add(-25 * time.Hour)
+	if serves(old) {
+		t.Error("an old one serves")
+	}
+}
+
+// A shop that was not asked may have it: nothing is sold out everywhere then,
+// and what is dearer elsewhere is no news.
+func TestAWatchKnowsWhoWasNotAsked(t *testing.T) {
+	for reason, sold := range map[federation.Reason]bool{federation.ReasonNothingBefore: false, federation.ReasonSharedLimit: false, federation.ReasonNotKept: true} {
+		o := titled(offer("store-a", "x", "a.example", 90000, commerce.StatusVerified), "Furadeira Exemplo")
+		o.Stock = commerce.Known(commerce.StatusVerified, commerce.StockOutOfStock, "e1")
+		s, f := svc(o)
+		f.res.Sources = []federation.SourceReport{{ProviderID: "store-a", Outcome: federation.OutcomeOK, Offers: 1}}
+		f.res.NotAsked = []federation.NotAsked{{ProviderID: "lomadee", Reason: reason}}
+		w := monitor.Watch{Kind: monitor.KindQuery, Target: "furadeira"}
+		w.Last.OfferID = "lomadee:b.example:1"
+		r, err := s.CheckWatch(t.Context(), w)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if told := r.Available != nil && !*r.Available; told != sold || r.Unseen == sold {
+			t.Errorf("%s: sold out %v, unseen %v", reason, told, r.Unseen)
+		}
 	}
 }

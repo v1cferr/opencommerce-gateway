@@ -89,9 +89,9 @@ type Router struct {
 	region  provider.Region
 	sources []*guarded
 
-	everyone            bool
-	now                 func() time.Time
-	total, again, least time.Duration // see searchTime
+	everyone                   bool
+	now                        func() time.Time
+	total, again, least, scout time.Duration // see searchTime
 }
 
 // Option customizes a Router.
@@ -119,7 +119,7 @@ func NewRouter(reg *provider.Registry, region provider.Region, logger *slog.Logg
 	for _, opt := range opts {
 		opt(&o)
 	}
-	r := &Router{logger: logger, region: region, everyone: o.everyone, now: o.now, total: searchTime, again: againTime, least: leastTime}
+	r := &Router{logger: logger, region: region, everyone: o.everyone, now: o.now, total: searchTime, again: againTime, least: leastTime, scout: scoutTime}
 	for _, s := range reg.Searchers() {
 		pol, ok := o.policies[s.Info().ID]
 		if !ok {
@@ -199,7 +199,7 @@ func (r *Router) askAll(ctx context.Context, sources []*guarded, q provider.Sear
 	}
 	wg.Wait()
 	for i, a := range answers {
-		sources[i].past.learn(a, q.Aim)
+		sources[i].past.learn(a, q)
 	}
 	return answers
 }

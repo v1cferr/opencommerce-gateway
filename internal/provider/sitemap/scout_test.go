@@ -61,4 +61,16 @@ func TestAListSaysWhatAStoreSellsWithoutARequest(t *testing.T) {
 	if _, err := scout("caderno"); err == nil {
 		t.Error("addresses without names say nothing of what is sold")
 	}
+
+	// The date is that of the list, and not of the look: a list that was wrong
+	// is known by it. What was read before counts, if the list has it or not.
+	list("papelaria", "papelaria/caneta-azul")
+	now = read.Add(time.Hour)
+	before := []provider.Listing{{URL: "https://www.loja.example/cozinha/panela", Title: "Panela"}, {URL: "https://outra.example/panela", Title: "Panela"}}
+	if got, err := st.Scout(context.Background(), provider.SearchQuery{Text: "panela", Known: before}); err != nil || got.Near != 1 || !got.At.Equal(read) {
+		t.Errorf("%+v, %v", got, err)
+	}
+	if _, err := scout("1 kg"); err == nil {
+		t.Error("a size alone says nothing, and takes long to look for")
+	}
 }

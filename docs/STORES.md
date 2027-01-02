@@ -124,7 +124,7 @@ To all that are on, when they are three or fewer. With more, a store may be left
 
 | `reason` in `not_asked` | What is known                                                                                             | Asked after all, when the others bring too little |
 | ----------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------- |
-| `nothing_before`        | It was asked for these words, or for fewer of them, in the last 24 hours, and no title had them           | Yes, unless that was in the last hour             |
+| `nothing_before`        | It was asked the very same in the last 24 hours, and had nothing of it                                    | Yes, unless that was in the last hour             |
 | `nothing_listed`        | No address in its list of products has the words                                                          | Yes                                               |
 | `shared_limit`          | Its platform has one limit for all of its stores, and others list more that fits, or had more in the past | Yes                                               |
 | `not_kept`              | The question is for a watch, which keeps prices, and its terms do not allow that                          | No                                                |

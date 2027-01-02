@@ -108,10 +108,11 @@ type SearchQuery struct {
 
 // Aim tells the offers that are good for a search from the others.
 type Aim struct {
-	// Words are those of the product in Text. A search with more of them asks for
-	// less.
-	Words []string
-	// Has says if the title of an offer has all of Words, whatever it is of.
+	// Question is the same for searches that ask a source for the same thing, and
+	// empty when what it had is not to be remembered.
+	Question string
+	// Has says if an offer may be of what was asked for, whatever it costs and if
+	// it is there or not.
 	Has func(commerce.Offer) bool
 	// Serves says if an offer is what was asked for, and can be bought for what
 	// it may cost.

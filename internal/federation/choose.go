@@ -20,6 +20,9 @@ const (
 	searchTime = 20 * time.Second
 	againTime  = 5 * time.Second
 	leastTime  = 2 * time.Second
+	// scoutTime is for all lists together. Of one that takes longer nothing is
+	// known, as if it were not there.
+	scoutTime = time.Second
 )
 
 // repeatAfter is how long a source that had nothing stays out of the second
@@ -32,8 +35,7 @@ type Reason string
 const (
 	// ReasonNothingListed: no page in its own list of products has the words.
 	ReasonNothingListed Reason = "nothing_listed"
-	// ReasonNothingBefore: it was asked for these words, or for fewer of them, a
-	// short time ago, and had nothing.
+	// ReasonNothingBefore: it was asked the same a short time ago, and had nothing.
 	ReasonNothingBefore Reason = "nothing_before"
 	// ReasonSharedLimit: its platform has one limit for all of its stores, and
 	// others have more that fits.
@@ -45,7 +47,7 @@ const (
 // NotAsked is a source that could have been asked, and was not.
 type NotAsked struct {
 	ProviderID string `json:"provider_id"`
-	Reason     Reason `json:"reason" jsonschema:"nothing_listed: no page in the shop's own list of products has these words; nothing_before: it was asked for these words, or for fewer of them, a short time ago and had nothing; shared_limit: its platform has one limit for all its shops, and others are more likely to have it; not_kept: its terms do not allow to keep the answer"`
+	Reason     Reason `json:"reason" jsonschema:"nothing_listed: no page in the shop's own list of products has these words; nothing_before: it was asked the same a short time ago and had nothing; shared_limit: its platform has one limit for all its shops, and others are more likely to have it; not_kept: its terms do not allow to keep the answer"`
 	// AsOf is when what the reason says was seen.
 	AsOf *time.Time `json:"as_of,omitempty" jsonschema:"when the list was read, or the shop was asked"`
 }
@@ -75,10 +77,12 @@ func (r *Router) choose(ctx context.Context, sources []*guarded, q provider.Sear
 	}
 	sights := make([]provider.Sight, len(sources)) // the zero value knows nothing
 	var wg sync.WaitGroup
+	look, cancel := context.WithTimeout(ctx, r.scout)
+	defer cancel()
 	for i, g := range sources {
 		if g.asks && g.list != nil {
 			wg.Go(func() {
-				if s, err := g.list.Scout(ctx, q); err == nil && !g.past.wrong(s.At) {
+				if s, err := g.list.Scout(look, q); err == nil && !g.past.wrong(s.At) {
 					sights[i] = s
 				}
 			})
@@ -99,11 +103,12 @@ func (r *Router) choose(ctx context.Context, sources []*guarded, q provider.Sear
 			leave(g, ReasonNothingListed, s.At)
 			continue
 		}
-		if at, had := g.past.nothing(q.Aim.Words); g.asks && had {
+		if at, had := g.past.nothing(q.Aim.Question, q.Limit); g.asks && had {
 			leave(g, ReasonNothingBefore, at)
 			continue
 		}
-		if s, ok := g.p.(provider.Sharer); ok {
+		// One that has a pause is not called, and takes no place from another.
+		if s, ok := g.p.(provider.Sharer); ok && !g.breaker.paused() {
 			limit, n := s.Shared(q)
 			shared[limit], room[limit] = append(shared[limit], i), n
 			continue
