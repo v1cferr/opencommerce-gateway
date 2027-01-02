@@ -68,9 +68,9 @@ touch your testbed.
 - **`security`, with no change of yours:** a new vulnerability was published.
   Update the dependency in its own pull request.
 
-- **`nix`, "hash mismatch":** the Go modules changed. Put the hash that it got
-  in `vendorHash` of `nix/package.nix`. Pull requests of Dependabot need this
-  too.
+- **`nix`, "hash mismatch":** the Go modules changed, or the code imports
+  more of one. Put the hash that it got in `vendorHash` of `nix/package.nix`.
+  Pull requests of Dependabot need this too.
 
 ## Dependency updates
 

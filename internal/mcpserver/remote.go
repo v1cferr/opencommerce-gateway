@@ -2,10 +2,12 @@ package mcpserver
 
 import (
 	"context"
+	"errors"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
+	"github.com/v1cferr/opencommerce-gateway/internal/provider"
 	"github.com/v1cferr/opencommerce-gateway/internal/service"
 )
 
@@ -61,6 +63,17 @@ type publicOffers struct {
 
 // RecordOffers keeps nothing: what an outside client asked for is not stored.
 func (publicOffers) RecordOffers(context.Context, []commerce.Offer) error { return nil }
+
+// kept says why an offer is not found, to a client whose searches leave none.
+func kept[In, Out any](op func(context.Context, In) (Out, error)) func(context.Context, In) (Out, error) {
+	return func(ctx context.Context, in In) (Out, error) {
+		out, err := op(ctx, in)
+		if errors.Is(err, provider.ErrNotFound) {
+			err = service.ErrNotKept
+		}
+		return out, err
+	}
+}
 
 // RemoteService is svc without what is personal or changes something: watches,
 // alerts, quotes, and what is kept about deliveries. Nothing is recorded.
@@ -133,16 +146,16 @@ func NewRemote(svc *service.Service, version string, allowed func(tool string) b
 	if allowed("get_offer") && svc.Store != nil {
 		mcp.AddTool(s, &mcp.Tool{
 			Name:        "get_offer",
-			Description: "Return the latest stored observation of an offer, by id, if the gateway has one. It does not contact the source: fields past their freshness window come back stale; use verify_offer to re-read the page.",
+			Description: "Return the latest stored observation of an offer, by id, if the gateway has one. What the tools here find is not stored, so an offer that you have just seen is usually not there. It does not contact the source: fields past their freshness window come back stale; use verify_offer to re-read the page.",
 			Annotations: note("Get offer", false),
-		}, adapt(svc.GetOffer))
+		}, adapt(kept(svc.GetOffer)))
 	}
 	if allowed("price_history") && svc.Store != nil {
 		mcp.AddTool(s, &mcp.Tool{
 			Name:        "price_history",
-			Description: "How an offer's price and stock changed over time, newest first, if the gateway has seen it. Each point is one set of values, seen from 'since' to 'observed_at'; old points come back stale. 'deliveries' is always empty here.",
+			Description: "How an offer's price and stock changed over time, newest first, if the gateway has seen it. What the tools here find is not stored, so there is a history only of offers that the owner of the gateway searched or watches. Each point is one set of values, seen from 'since' to 'observed_at'; old points come back stale. 'deliveries' is always empty here.",
 			Annotations: note("Price history", false),
-		}, adapt(svc.PriceHistory))
+		}, adapt(kept(svc.PriceHistory)))
 	}
 	return s
 }

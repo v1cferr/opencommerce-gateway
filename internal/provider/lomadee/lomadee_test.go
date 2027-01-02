@@ -68,6 +68,9 @@ func TestSearchMapsTheAnswer(t *testing.T) {
 	}
 
 	white := offers[1]
+	if white.SKU == nil || *white.SKU.Value != "42" {
+		t.Errorf("sku = %+v", white.SKU)
+	}
 	if white.VariantID != "lomadee:loja.example:42" || *white.Stock.Value != commerce.StockOutOfStock || white.Merchant.Name != "loja.example" {
 		t.Errorf("white = %q %+v %+v", white.VariantID, white.Stock, white.Merchant)
 	}

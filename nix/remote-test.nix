@@ -4,7 +4,10 @@ self:
   name = "opencommerce-gateway-remote";
   nodes.machine = {
     imports = [ self.nixosModules.remote ];
-    services.opencommerce-gateway-remote.enable = true;
+    services.opencommerce-gateway-remote = {
+      enable = true;
+      catalogStores = [ "kabum" ];
+    };
     specialisation.off.configuration.services.opencommerce-gateway-remote.enable = self.inputs.nixpkgs.lib.mkForce false;
   };
   nodes.other = { };
@@ -33,10 +36,14 @@ self:
         token = machine.succeed("cat /root/phone.token").strip()
         code, text = ask(token, "tools/list")
         names = sorted(t["name"] for t in json.loads(text)["result"]["tools"])
-        assert code == 200 and names == ["compare_offers", "plan_basket", "recommend_products", "search_products"], text
+        assert code == 200 and names == ["compare_offers", "plan_basket", "recommend_products", "search_products", "verify_offer"], text
         code, text = ask(token, "tools/call", {"name": "search_products", "arguments": {"query": "mouse"}})
         assert code == 200 and "run_id" in text, text
         machine.succeed("opencommerce-remote list | grep '^phone: '")
+
+    with subtest("a store of the catalog is turned on by its name"):
+        journal = machine.succeed(f"journalctl -u {unit} -o cat")
+        assert "store-kabum-com-br" in journal and '"egress_domains":["kabum.com.br"]' in journal, journal
 
     with subtest("the log has the call and not the words"):
         journal = machine.succeed(f"journalctl -u {unit} -o cat")

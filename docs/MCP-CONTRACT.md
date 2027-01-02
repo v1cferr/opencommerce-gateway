@@ -6,15 +6,15 @@ through a reverse proxy or a tunnel of their own. How an agent should use the
 answers is in [Integrating agents and applications](INTEGRATIONS.md). Why it is
 like this is in [ADR 0027](adr/0027-mcp-contract.md).
 
-Contract version: **1.0** ([`api/mcp/gateway.json`](../api/mcp/gateway.json)).
+Contract version: **1.1** ([`api/mcp/gateway.json`](../api/mcp/gateway.json)).
 The project is pre-alpha and has no release yet: pin a commit.
 
 ## Two servers
 
 | Server           | For                              | Tools                       | Access                        | Contract                                      |
 | ---------------- | -------------------------------- | --------------------------- | ----------------------------- | --------------------------------------------- |
-| `gateway`        | Your own agents, on this machine | All, with watches and a CEP | One token for everything      | [`gateway.json`](../api/mcp/gateway.json) 1.0 |
-| `gateway remote` | **Agents on other machines**     | Seven, which only read      | A token and limits per client | [`remote.json`](../api/mcp/remote.json) 1.0   |
+| `gateway`        | Your own agents, on this machine | All, with watches and a CEP | One token for everything      | [`gateway.json`](../api/mcp/gateway.json) 1.1 |
+| `gateway remote` | **Agents on other machines**     | Seven, which only read      | A token and limits per client | [`remote.json`](../api/mcp/remote.json) 1.1   |
 
 Through a tunnel or a portal, use `gateway remote`. Its address, settings, tools,
 access and limits are in [Agents on other machines](REMOTE-MCP.md). What this page
@@ -196,8 +196,7 @@ The least that a gateway needs to be used through a proxy, in `.env` for Compose
 OCG_VERSION=<the commit that you run>
 OCG_API_TOKEN_FILE=./secrets/api_token
 # Read the terms of each store first.
-OCG_EGRESS_ALLOWED_DOMAINS=<stores>
-OCG_DISCOVERY_STORES=<hosts of these stores>
+OCG_STORES=<names from `gateway stores`>
 ```
 
 The rest is set by `compose.yaml`: PostgreSQL, the port on loopback only, a

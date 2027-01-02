@@ -741,3 +741,27 @@ func TestMicrodataPriceWithAnEnd(t *testing.T) {
 		t.Errorf("list price = %+v", o.ListPrice)
 	}
 }
+
+// Who makes the item, and the store's own code for it, tell products apart
+// where titles do not.
+func TestBrandAndSKU(t *testing.T) {
+	const offers = `"offers":{"@type":"Offer","price":"1.00","priceCurrency":"BRL"}`
+	for name, body := range map[string]string{
+		"JSON-LD": `<script type="application/ld+json">{"@type":"Product","name":"X","brand":{"@type":"Brand","name":"Zentro"},"sku":"4711",` + offers + `}</script>`,
+		"two blocks": `<script type="application/ld+json">[{"@type":"Product","name":"X","sku":"4711","url":"/p/fone-exemplo",` + offers + `},
+			{"@type":"Product","brand":"Zentro","sku":"4711",` + offers + `}]</script>`,
+		"microdata": `<div itemscope itemtype="https://schema.org/Product"><span itemprop="name">X</span><span itemprop="brand">Zentro</span>
+			<div itemprop="offers" itemscope itemtype="https://schema.org/Offer"><meta itemprop="price" content="1.00"><meta itemprop="priceCurrency" content="BRL"></div></div>`,
+	} {
+		o := lookupPage(t, body)
+		if o.Brand == nil || *o.Brand.Value != "Zentro" {
+			t.Errorf("%s: brand %+v", name, o.Brand)
+		}
+		if name != "microdata" && (o.SKU == nil || *o.SKU.Value != "4711") {
+			t.Errorf("%s: sku %+v", name, o.SKU)
+		}
+	}
+	if o := lookupPage(t, `<script type="application/ld+json">{"@type":"Product","name":"X",`+offers+`}</script>`); o.Brand != nil || o.SKU != nil {
+		t.Errorf("made up: brand %+v, sku %+v", o.Brand, o.SKU)
+	}
+}
