@@ -220,3 +220,70 @@ func TestAWatchKnowsWhoWasNotAsked(t *testing.T) {
 		}
 	}
 }
+
+// A store may have nothing for some words, and the product for others that mean
+// the same here: what it was asked is what counts.
+func TestOtherWordsAreAnotherQuestion(t *testing.T) {
+	for name, x := range map[string]struct{ first, then, title string }{
+		"synonym": {"mouse wireless", "mouse sem fio", "Mouse Sem Fio Exemplo"},
+		"plural":  {"cadernos", "caderno", "Caderno Universitário"},
+		"accent":  {"tenis corrida", "tênis corrida", "Tênis Corrida"},
+		"hyphen":  {"wi-fi roteador", "wi fi roteador", "Roteador Wi Fi"},
+		"size":    {"panela 5 litros", "panela 5l", "Panela 5L"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, zz := mall(t, func(q provider.SearchQuery) []commerce.Offer {
+				if q.Text != x.then {
+					return nil
+				}
+				return []commerce.Offer{titled(offer("zz", "x", "z.example", 50000, commerce.StatusVerified), x.title)}
+			})
+			for _, q := range []string{x.first, x.then} {
+				if _, err := s.SearchProducts(t.Context(), SearchInput{Query: q}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if zz.calls != 2 {
+				t.Errorf("asked %d times", zz.calls)
+			}
+		})
+	}
+}
+
+// Who asks by a part number gets products whose titles do not have it, and many
+// stores do not state it. Only a store that gave nothing had nothing.
+func TestAPartNumberThatNoTitleHas(t *testing.T) {
+	const code = "90-GA5DZZ-00UANF"
+	for name, in := range map[string]SearchInput{
+		"as words":     {Query: code},
+		"as both":      {Query: code, MPN: code},
+		"with a name":  {Query: "placa exemplo", MPN: code},
+		"as a barcode": {Query: "placa exemplo", GTIN: "7891234567895"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s, zz := mall(t, func(provider.SearchQuery) []commerce.Offer {
+				return []commerce.Offer{titled(offer("zz", "x", "z.example", 50000, commerce.StatusVerified), "Placa de Vídeo 12GB")}
+			})
+			for range 2 {
+				if _, err := s.SearchProducts(t.Context(), in); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if zz.calls != 2 {
+				t.Errorf("asked %d times", zz.calls)
+			}
+		})
+	}
+}
+
+// An agent searches, and then asks for a recommendation, which takes more
+// offers. A store that had fewer than it could give has no more.
+func TestARecommendationAfterASearchAsksFewer(t *testing.T) {
+	s, zz := mall(t, func(provider.SearchQuery) []commerce.Offer { return nil })
+	if _, err := s.SearchProducts(t.Context(), SearchInput{Query: "Furadeira  exemplo"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RecommendProducts(t.Context(), RecommendInput{Query: "furadeira exemplo"}); err != nil || zz.calls != 1 {
+		t.Errorf("asked %d times, %v", zz.calls, err)
+	}
+}

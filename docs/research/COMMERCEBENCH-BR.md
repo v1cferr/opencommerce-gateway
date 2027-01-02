@@ -125,7 +125,7 @@ An offer serves when its title has the words, and its price and stock are confir
 
 - **No question lost its recommendation, and no offer that serves was lost.** The five that only "chosen" found are SSDs of three stores on Tray. Everyone asked these stores too, but got a partial answer: eight searches at once leave too little of the limit for the confirmations.
 - **The gain is in the shared limit, and not in the number of requests.** The stores on Tray answered in full 53 of 64 times instead of 54 of 104. So the same work gave an answer without failures, and the median time went back to that of 7 stores.
-- **A question that comes again costs less than half.** That is an agent that searches, and then asks for a recommendation.
+- **A question that comes again costs less than half.** (Measured before the rule was made stricter: what a store had nothing for now counts for the very same question only.) That is an agent that searches, and then asks for a recommendation.
 - **A new question costs as much as before.** The limits of the review do not allow to read the lists of the stores on Tray, so nothing says in advance what they sell, and most of what they answer still does not fit. Stores were left out 41 times of 299: 31 for the shared limit, and 10 because they had nothing before.
 - **The second round** is why some questions took more requests than before, and the school notebook 15.0 s instead of 10.4 s.
 

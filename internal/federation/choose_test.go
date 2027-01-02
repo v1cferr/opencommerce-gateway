@@ -288,20 +288,21 @@ func TestAStoreThatHadNothingIsNotAskedTheSame(t *testing.T) {
 		q.Aim.Question, q.Limit = question, limit
 		return search(t, r, q).NotAsked
 	}
-	if got := left("monitor 27", 5); len(got) != 0 {
+	if got := left("monitor 27", 1); len(got) != 0 {
 		t.Fatalf("the first time: %+v", got)
 	}
-	for _, limit := range []int{5, 1} {
+	if got := left("monitor 27", 1); len(got) != 1 {
+		t.Errorf("the same: %+v", got)
+	}
+	if got := left("monitor 27", 5); len(got) != 0 {
+		t.Errorf("it gave as many as it was asked for, and may have more: %+v", got)
+	}
+	// Now it gave fewer, so that was all.
+	for _, limit := range []int{5, 1, 20} {
 		// "on-disk" had nothing too, and looks it up for free.
 		if got := left("monitor 27", limit); len(got) != 1 || got[0].ProviderID != "no-zz" || got[0].Reason != ReasonNothingBefore || got[0].AsOf == nil || !got[0].AsOf.Equal(t0) {
 			t.Errorf("limit %d: %+v", limit, got)
 		}
-	}
-	if got := left("monitor 27", 20); len(got) != 0 {
-		t.Errorf("a longer answer may have it: %+v", got)
-	}
-	if got := left("monitor 27", 20); len(got) != 1 {
-		t.Errorf("it did not: %+v", got)
 	}
 	for _, other := range []string{"monitor", "monitor 27 144hz", ""} {
 		if got := left(other, 5); len(got) != 0 {

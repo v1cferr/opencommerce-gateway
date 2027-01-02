@@ -23,9 +23,11 @@ func (s *Service) aim(q provider.SearchQuery, c resolve.Constraints) *provider.A
 		v := resolve.Check(o, resolve.Constraints{GTIN: c.GTIN, MPN: c.MPN})
 		return (c.GTIN != "" && strings.HasPrefix(o.VariantID, "gtin:") || c.MPN != "") && v.Verdict == resolve.Match
 	}
+	// Few titles have a code, and many stores do not state it.
+	byCode := c.GTIN != "" || c.MPN != "" || resolve.Constraints{MPN: q.Text}.Validate() == nil
 	a := &provider.Aim{
 		Has: func(o commerce.Offer) bool {
-			if o.Title == nil || o.Title.Value == nil || is(o) || titleRelevance(q.Text, o.Title) != relevanceOther {
+			if byCode || o.Title == nil || o.Title.Value == nil || is(o) || titleRelevance(q.Text, o.Title) != relevanceOther {
 				return true
 			}
 			in := words(*o.Title.Value)
@@ -45,7 +47,9 @@ func (s *Service) aim(q provider.SearchQuery, c resolve.Constraints) *provider.A
 		},
 	}
 	if !s.Forgetful {
-		a.Question = fmt.Sprintf("%q %q %q %t", words(q.Text), c.GTIN, c.MPN, q.Brief)
+		// As the store gets it: one that has nothing for a word may have the
+		// product under another that means the same here.
+		a.Question = fmt.Sprintf("%q %q %q %t", strings.Fields(strings.ToLower(q.Text)), c.GTIN, c.MPN, q.Brief)
 	}
 	return a
 }
