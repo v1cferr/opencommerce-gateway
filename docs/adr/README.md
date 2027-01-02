@@ -38,5 +38,6 @@ supersedes it.
 | [0029](0029-search-of-the-store.md)            | Ask the store, when it answers agents                   | Proposed |
 | [0030](0030-versions-and-sources.md)           | Unknown names stay open, and a page is one offer        | Proposed |
 | [0031](0031-stores-on-tray.md)                 | Ask Tray twice, under one limit for all of its stores   | Proposed |
+| [0033](0033-a-rule-for-each-source.md)         | Each source says what may be kept, and for how long     | Proposed |
 
 Template: Context, Decision, Alternatives considered, Consequences.

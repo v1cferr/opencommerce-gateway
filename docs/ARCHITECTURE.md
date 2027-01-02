@@ -34,7 +34,7 @@ Parse intent and mandatory constraints; expand query in pt-BR; federate search; 
 
 ## Provider architecture
 
-Capability-specific ports (search, lookup, verify, shipping, history), versioned contracts, timeout, bounded concurrency, circuit breakers, rate limiting, backoff and provider health. Prefer official integrations and respect access restrictions. Browser automation is fallback, not a bypass. External MCP servers are untrusted integrations.
+Capability-specific ports (search, lookup, verify, shipping, history), versioned contracts, timeout, bounded concurrency, circuit breakers, rate limiting, backoff and provider health. Prefer official integrations and respect access restrictions. Browser automation is fallback, not a bypass. External MCP servers are untrusted integrations. A provider may state that its data is not stored, or is current for less time ([ADR 0033](adr/0033-a-rule-for-each-source.md), proposed).
 
 ## Runtime AI
 
