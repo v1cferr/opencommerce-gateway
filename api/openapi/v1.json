@@ -981,7 +981,12 @@
           "sold_out_left_out": {
             "type": "integer",
             "minimum": 1,
-            "description": "Sold-out offers that in_stock left out"
+            "description": "Sold-out listings that in_stock or max_price left out"
+          },
+          "over_max_price": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Listings for sale that max_price left out"
           },
           "limits": {
             "type": "array",
@@ -1007,6 +1012,10 @@
           },
           "title": {
             "type": "string"
+          },
+          "unconfirmed": {
+            "type": "boolean",
+            "description": "It does not confirm all that was asked for, such as the part number, and may be another model"
           },
           "url": {
             "type": "string",

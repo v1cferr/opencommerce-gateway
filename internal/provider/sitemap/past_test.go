@@ -2,6 +2,7 @@ package sitemap
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -170,5 +171,141 @@ func TestAsksTheSearchPageWhenTheListHasLittle(t *testing.T) {
 	st.cfg.SearchPage = base + "/busca/{words}"
 	if got, err := search(st, "viper m3"); err != nil || !slices.Equal(got, []string{black}) {
 		t.Errorf("got %v, %v", got, err)
+	}
+}
+
+// leave puts pages on the list, and takes them off a day later.
+func leave(t *testing.T, s *shop, listed, gone []string) *Store {
+	t.Helper()
+	s.files[base+"/produtos.xml.gz"] = gz(urlset(slices.Concat(listed, gone)...))
+	st := open(t, s, t.TempDir())
+	if err := st.Refresh(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	nextDay(t, s, st, 2, listed...)
+	s.asked = nil
+	return st
+}
+
+func (s *shop) products() (n int) {
+	for _, a := range s.asked {
+		if strings.Contains(a, "/produto/") {
+			n++
+		}
+	}
+	return n
+}
+
+// Pages that are gone for good cost a few requests, once.
+func TestDeadPastListingsAreNotAskedAgain(t *testing.T) {
+	for name, moved := range map[string]bool{"not there": false, "sent to the home page": true} {
+		t.Run(name, func(t *testing.T) {
+			s := newShop()
+			s.moved = map[string]string{}
+			var dead []string
+			for i := range 6 {
+				u := fmt.Sprintf("%s/produto/%d/viper-m3", base, 100+i)
+				if dead = append(dead, u); moved {
+					s.moved[u] = base + "/"
+				}
+			}
+			alive := base + "/produto/900/mouse-gamer-exemplo-viper-m3-branco"
+			s.files[alive] = soldOutPage("Mouse Gamer Exemplo Viper M3 Branco", "350.00")
+			st := leave(t, s, []string{pro}, append(dead, alive))
+
+			// Not all of them fit in one search, and it says so.
+			got, err := search(st, "viper m3")
+			var unread provider.Unread
+			if len(got) != 0 || !errors.As(err, &unread) || unread != 3 || s.products() != maxTriesPast {
+				t.Errorf("first: %v, %v, %d requests", got, err, s.products())
+			}
+			if got, err := search(st, "viper m3"); err != nil || !slices.Equal(got, []string{alive}) {
+				t.Errorf("second: %v, %v", got, err)
+			}
+			n := s.products()
+			st.cfg.Now = func() time.Time { return clock.AddDate(0, 0, 3) } // nothing is remembered as read
+			if _, err := search(st, "viper m3"); err != nil || s.products() != n+1 {
+				t.Errorf("third: %v, %d requests more", err, s.products()-n)
+			}
+			nextDay(t, s, st, 4, pro)
+			if c := st.Coverage(); c.Past != 1 {
+				t.Errorf("%d past listings are kept", c.Past)
+			}
+		})
+	}
+}
+
+// A list to buy has many searches, and nothing sold out can fill it.
+func TestBriefSearchesLeaveThePastAlone(t *testing.T) {
+	s := newShop()
+	s.files[black] = soldOutPage("Mouse Gamer Exemplo Viper M3 Preto", "389.99")
+	st := leave(t, s, []string{pro}, []string{black})
+	got, err := st.Search(context.Background(), provider.SearchQuery{Text: "viper m3", Brief: true})
+	if err != nil || len(got) != 0 || s.products() != 0 {
+		t.Errorf("%v, %v, %d requests", got, err, s.products())
+	}
+}
+
+// The exact item is read first, whatever the search page of the store shows.
+func TestThePartNumberComesBeforeTheSearchPage(t *testing.T) {
+	const mpn = "AB01-04640100"
+	for name, listed := range map[string][]string{"listed": {pro, black}, "known from before": {pro}} {
+		t.Run(name, func(t *testing.T) {
+			s := newShop()
+			s.files[black] = soldOutPage("Mouse Gamer Exemplo Viper M3 Preto AB01-04640100", "389.99")
+			var items []string
+			for i := range 6 {
+				u := fmt.Sprintf("%s/produto/9%d/mouse-exemplo-viper-m3", base, i)
+				s.files[u] = productPage("Mouse Exemplo Viper M3", "150.00")
+				items = append(items, fmt.Sprintf(`{"@type":"Product","name":"mouse exemplo viper m3","url":"%s","offers":{"price":150,"priceCurrency":"BRL"}}`, u))
+			}
+			s.files[base+"/busca/viper%20m3"] = `<script type="application/ld+json">[` + strings.Join(items, ",") + `]</script>`
+			s.files[base+"/produtos.xml.gz"] = gz(urlset(listed...))
+			st := open(t, s, t.TempDir())
+			st.cfg.SearchPage = base + "/busca/{words}"
+			if err := st.Refresh(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			got, err := st.Search(context.Background(), provider.SearchQuery{Text: "viper m3", MPN: mpn, Known: []provider.Listing{{URL: black, Title: "mouse gamer exemplo viper m3 preto AB01-04640100"}}})
+			if len(got) == 0 || got[0].URL != black {
+				t.Errorf("got %v, %v", got, err)
+			}
+		})
+	}
+}
+
+// One old listing of the part number does not mean that the list has no more.
+func TestAKnownListingDoesNotHideWhatWasNotRead(t *testing.T) {
+	s := newShop()
+	var now []string
+	for i := range 30 {
+		u := fmt.Sprintf("%s/produto/9%d/mouse-exemplo-viper-m3-cor-%d", base, i, i)
+		now = append(now, u)
+		s.files[u] = productPage("Mouse Exemplo Viper M3", "300.00")
+	}
+	st := leave(t, s, now, []string{black})
+	for name, known := range map[string][]provider.Listing{
+		"left the list": nil,
+		"still on it":   {{URL: now[29], Title: "mouse exemplo viper m3 AB01-04640100"}},
+	} {
+		_, err := st.Search(context.Background(), provider.SearchQuery{Text: "viper m3", MPN: "AB01-04640100", Known: known})
+		var unread provider.Unread
+		if !errors.As(err, &unread) || unread < 20 {
+			t.Errorf("%s: %v", name, err)
+		}
+		if known != nil && s.times(now[29]) != 1 {
+			t.Errorf("%s: the page with the part number was not read", name)
+		}
+	}
+}
+
+// Words that say nothing to an address would compare all that was ever listed.
+func TestThePastIsNotComparedWithoutWords(t *testing.T) {
+	s := newShop()
+	s.files[black] = soldOutPage("Mouse Gamer Exemplo Viper M3 Preto", "389.99")
+	st := leave(t, s, []string{pro}, []string{black})
+	st.cfg.Terms = func(string) []string { return nil }
+	if got, err := search(st, "viper m3"); err != nil || len(got) != 0 {
+		t.Errorf("%v, %v", got, err)
 	}
 }

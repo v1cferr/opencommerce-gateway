@@ -281,7 +281,10 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 		case confirmed(o.Stock.Status) && o.Stock.Value != nil && !inStock(o):
 			out.Unavailable++
 			if isSoldOut(o) {
-				out.SoldOut = append(out.SoldOut, soldOutOf(o))
+				x := soldOutOf(o)
+				a, ok := res.Assessments[o.ID]
+				x.Unconfirmed = match != relevanceMatch || ok && a.Verdict != resolve.Match
+				out.SoldOut = append(out.SoldOut, x)
 			}
 			continue
 		}
@@ -478,7 +481,10 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 		return !c.disputed && others > n
 	})
 
-	bySoldOut(out.SoldOut, res.Assessments)
+	if a := &out.Availability; out.Pick != nil && a.Conclusion != FoundAvailable {
+		a.Conclusion, a.Meaning = FoundAvailable, meanings[FoundAvailable] // only a model saw that it is the product
+	}
+	bySoldOut(out.SoldOut)
 	out.SoldOut = out.SoldOut[:min(len(out.SoldOut), n)]
 	unread := slices.ContainsFunc(out.Sources, func(r federation.SourceReport) bool { return r.Unread > 0 })
 	switch {

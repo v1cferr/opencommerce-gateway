@@ -167,7 +167,8 @@ func (s *Service) SearchProducts(ctx context.Context, in SearchInput) (SearchOut
 	if err != nil {
 		return SearchOutput{}, err
 	}
-	q.Kept, q.Known = in.kept, s.known(ctx, q.Text)
+	known, forgot := s.known(ctx, q.Text)
+	q.Kept, q.Known = in.kept, known
 	res, err := s.Searcher.Search(ctx, q)
 	if err != nil {
 		return SearchOutput{}, invalid("%v", err)
@@ -195,7 +196,7 @@ func (s *Service) SearchProducts(ctx context.Context, in SearchInput) (SearchOut
 			a := resolve.Check(o, c)
 			if a.Verdict == resolve.Reject || c.NewOnly && titleSaysUsed(o.Title) {
 				out.Rejected++
-				if c.InStock && leftOutAsSoldOut(o, c) {
+				if leftOut(o, c) {
 					left = append(left, o)
 				}
 				cheap := c
@@ -210,6 +211,9 @@ func (s *Service) SearchProducts(ctx context.Context, in SearchInput) (SearchOut
 		out.Offers = append(out.Offers, o)
 	}
 	out.Availability = availabilityOf(in.Query, c, out.Offers, left, out.Sources)
+	if forgot != nil {
+		out.Availability.Limits = append(out.Availability.Limits, limitNoMemory)
+	}
 	s.record(ctx, out.Offers, q.CEP)
 	return out, nil
 }

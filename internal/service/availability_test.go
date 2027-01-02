@@ -157,3 +157,69 @@ func TestTheConclusionIsOfThePartNumber(t *testing.T) {
 		}
 	}
 }
+
+// What is left out for its price or its stock is still a listing of the product.
+func TestTheConclusionDoesNotForgetWhatIsLeftOut(t *testing.T) {
+	priced := func(o commerce.Offer, minor int64) commerce.Offer {
+		o.ListPrice = commerce.Known(commerce.StatusVerified, brl(minor), "e1")
+		return o
+	}
+	dear, out := card("loja-norte.example", steel, commerce.StockInStock), card("loja-sul.example", steel, commerce.StockOutOfStock)
+	withGTIN := dear
+	withGTIN.VariantID = "gtin:7891234567895"
+	other := card("loja-norte.example", "Smartphone Samsung Galaxy S24 Enterprise 256GB", commerce.StockInStock)
+	plain := card("loja-sul.example", "Smartphone Samsung Galaxy S24 256GB", commerce.StockOutOfStock)
+	for name, c := range map[string]struct {
+		in         SearchInput
+		offers     []commerce.Offer
+		want       string
+		over, gone int
+	}{
+		"for sale over the limit, and a cheap one that is gone": {SearchInput{MaxPrice: "1000.00"}, []commerce.Offer{dear, priced(out, 90000)}, FoundAvailable, 1, 0},
+		"only over the limit":                 {SearchInput{MaxPrice: "1000.00"}, []commerce.Offer{dear}, FoundAvailable, 1, 0},
+		"gone, and its last price was higher": {SearchInput{MaxPrice: "1000.00"}, []commerce.Offer{out}, FoundSoldOut, 0, 1},
+		"gone and dear, with in_stock":        {SearchInput{MaxPrice: "1000.00", InStock: true}, []commerce.Offer{out}, FoundSoldOut, 0, 1},
+		"to order in advance, with in_stock":  {SearchInput{InStock: true}, []commerce.Offer{card("loja-norte.example", steel, commerce.StockPreorder)}, FoundUnknown, 0, 0},
+		"the GTIN says more than the title":   {SearchInput{Query: "intel arc b580 graphics card", GTIN: "7891234567895"}, []commerce.Offer{withGTIN}, FoundAvailable, 0, 0},
+		"another version is for sale":         {SearchInput{Query: "galaxy s24"}, []commerce.Offer{other, plain}, FoundSoldOut, 0, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if c.in.Query == "" {
+				c.in.Query = "intel arc b580"
+			}
+			s, _ := svc(c.offers...)
+			got, err := s.SearchProducts(context.Background(), c.in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if a := got.Availability; a.Conclusion != c.want || a.OverMaxPrice != c.over || a.SoldOutLeftOut != c.gone {
+				t.Errorf("%+v", a)
+			}
+		})
+	}
+	s, _ := svc(dear, priced(out, 90000))
+	got, err := s.RecommendProducts(context.Background(), RecommendInput{Query: "intel arc b580", MaxPrice: "1000.00"})
+	if err != nil || got.OverBudget == nil || slices.Contains(got.Caveats, CaveatSoldOut) {
+		t.Errorf("%+v %v", got.Caveats, err)
+	}
+}
+
+// A sold-out listing that does not state the part number may be of another model.
+func TestSoldOutListingsSayIfTheyAreUnconfirmed(t *testing.T) {
+	s, _ := svc(card("loja-sul.example", "Placa de Vídeo ASRock Intel Arc B580 Challenger 12GB", commerce.StockOutOfStock))
+	got, err := s.RecommendProducts(context.Background(), RecommendInput{Query: "asrock arc b580", MPN: "90-GA5CZZ-00UANF"})
+	if err != nil || len(got.SoldOut) != 1 || !got.SoldOut[0].Unconfirmed {
+		t.Errorf("%+v %v", got.SoldOut, err)
+	}
+}
+
+func TestTheAnswerSaysWhenItCouldNotLookBack(t *testing.T) {
+	s, _ := svc()
+	store := &listingStore{}
+	store.err = context.DeadlineExceeded
+	s.Store = store
+	got, err := s.SearchProducts(context.Background(), SearchInput{Query: "intel arc b580"})
+	if err != nil || !slices.Contains(got.Availability.Limits, limitNoMemory) {
+		t.Errorf("%+v %v", got.Availability, err)
+	}
+}

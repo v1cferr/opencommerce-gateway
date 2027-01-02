@@ -2,10 +2,13 @@ package sitemap
 
 import (
 	"bufio"
+	"cmp"
+	"context"
 	"errors"
 	"fmt"
 	"hash/maphash"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,6 +26,10 @@ const (
 	keepPast = 180
 	// maxPast bounds how many, the latest first.
 	maxPast = 200_000
+	// maxTriesPast is how many of them one search reads.
+	maxTriesPast = 4
+	// goneFor is how long a page that is not there any more is not asked again.
+	goneFor = 30 * 24 * time.Hour
 )
 
 func (s *Store) past() string { return filepath.Join(s.cfg.Dir, s.cfg.Host+".past") }
@@ -73,7 +80,7 @@ func (s *Store) keep(newList string) error {
 	w, n := bufio.NewWriter(tmp), 0
 	write := func(day, address string) bool {
 		h := pageHash(address)
-		if _, ok := there[h]; !ok && !isSearch(address) {
+		if _, ok := there[h]; !ok && !isSearch(address) && !s.isGone(address) {
 			there[h] = struct{}{}                          // once
 			_, _ = io.WriteString(w, day+" "+address+"\n") // Flush has the error
 			n++
@@ -108,31 +115,60 @@ func (s *Store) forget() error {
 	return errors.Join(errs...)
 }
 
-// earlier are the pages that fit q and are not on the list: those that left it,
-// and those that the gateway read before.
-func (s *Store) earlier(q provider.SearchQuery, must []string, judge func(address, title string) (candidate, bool)) ([]candidate, error) {
+// How a page is known that is not on the list.
+const (
+	onList = iota
+	readBefore
+	leftTheList
+)
+
+// earlier are the pages that fit q and are not on the list: those that the
+// gateway read before, and those that left it.
+func (s *Store) earlier(ctx context.Context, q provider.SearchQuery, must []string, judge func(address, title string) (candidate, bool)) ([]candidate, error) {
 	var out []candidate
-	add := func(address, title string) {
-		if c, ok := judge(address, title); ok {
-			c.past = true
+	add := func(address, title string, past int) {
+		if c, ok := judge(address, title); ok && !s.isGone(address) {
+			c.past = past
 			out = append(out, c)
 		}
 	}
 	for _, k := range q.Known {
 		if address, ok := s.own(k.URL); ok {
-			add(address, k.Title)
+			add(address, k.Title, readBefore)
 		}
 	}
+	// Without words for the cheap filter, each address would be compared in
+	// full, which takes longer than a search has.
+	if s.cfg.Terms != nil && len(must) == 0 {
+		return out, nil
+	}
+	n := 0
 	err := eachLine(s.past(), func(l string) bool {
 		if _, address, ok := strings.Cut(l, " "); ok && hasAll(address, must) {
-			add(address, words(address))
+			add(address, words(address), leftTheList)
 		}
-		return true
+		n++
+		return n%checkEvery != 0 || ctx.Err() == nil
 	})
-	if err != nil {
+	if err = cmp.Or(err, ctx.Err()); err != nil {
 		return nil, fmt.Errorf("sitemap: %w", err)
 	}
 	return out, nil
+}
+
+// bury remembers that a page is not there any more.
+func (s *Store) bury(address string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.cfg.Now()
+	maps.DeleteFunc(s.gone, func(_ uint64, until time.Time) bool { return !now.Before(until) })
+	s.gone[pageHash(address)] = now.Add(goneFor)
+}
+
+func (s *Store) isGone(address string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg.Now().Before(s.gone[pageHash(address)])
 }
 
 // Coverage says what the lists have. Counting them again is for when they

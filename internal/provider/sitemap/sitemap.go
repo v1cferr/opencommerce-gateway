@@ -140,6 +140,7 @@ type Store struct {
 	next   time.Time // when the store may be asked again
 	paused time.Time // the store said it is asked too much
 	cache  map[string]cached
+	gone   map[uint64]time.Time // past pages that are not there, and until when to believe it
 	// counted is how long the lists of that time are.
 	counted struct {
 		at           time.Time
@@ -178,7 +179,7 @@ func New(cfg Config) (*Store, error) {
 	if err := os.MkdirAll(cfg.Dir, 0o700); err != nil {
 		return nil, fmt.Errorf("sitemap: %w", err)
 	}
-	return &Store{cfg: cfg, room: timeToRead, turn: make(chan struct{}, 1), waiting: make(chan struct{}, maxWaiting), cache: map[string]cached{}}, nil
+	return &Store{cfg: cfg, room: timeToRead, turn: make(chan struct{}, 1), waiting: make(chan struct{}, maxWaiting), cache: map[string]cached{}, gone: map[uint64]time.Time{}}, nil
 }
 
 // ProviderID is the provider ID of a store.
@@ -560,8 +561,8 @@ type candidate struct {
 	counts bool // it fits everything that addresses can tell
 	shelf  int  // its place in the category that was read, from 1; 0 is none
 	price  int64
-	serves int  // see provider.SearchQuery.Prefer
-	past   bool // it is not on the list of the store
+	serves int // see provider.SearchQuery.Prefer
+	past   int // how it is known, when it is not on the list of the store
 }
 
 // Search reads the pages whose addresses fit q best. When some of them could
@@ -597,15 +598,27 @@ func (s *Store) Search(parent context.Context, q provider.SearchQuery) ([]commer
 		}
 	}
 	fit := countFits(found)
-	found = found[:min(len(found), tries)]
 	var out []commerce.Offer
 	var failed error
-	failures := 0
+	failures, past := 0, 0
 	for _, c := range found {
-		if len(out) == pages || failures == maxPages {
+		if len(out) == pages || failures == maxPages || tries == 0 && c.past == onList {
 			break
 		}
+		if c.past != onList {
+			if past == maxTriesPast {
+				fit++ // there is room for it, and no time
+				continue
+			}
+			past++
+		} else {
+			tries--
+		}
 		o, err := s.page(ctx, c.url, q.CEP)
+		if c.past != onList && (errors.Is(err, provider.ErrNotFound) || errors.Is(err, jsonld.ErrRedirectedAway)) {
+			s.bury(c.url)
+			continue
+		}
 		if c.counts && (err == nil || errors.Is(err, provider.ErrNotFound)) {
 			fit--
 		}
@@ -752,8 +765,9 @@ func (s *Store) fromShelf(ctx context.Context, q provider.SearchQuery, category 
 			found = append(found, candidate{url: p.URL, serves: serves(q, name)})
 		}
 		f := &found[j]
+		f.number = f.number || q.MPN != "" && resolve.StatesPartNumber(name, q.MPN)
 		f.fit, f.shelf = max(f.fit, fit), i+1
-		f.counts, f.past = f.fit == Fits, false
+		f.counts, f.past = f.fit == Fits, onList
 		if p.Price != nil {
 			f.price = p.Price.AmountMinor
 		}
@@ -768,7 +782,7 @@ func (s *Store) fromShelf(ctx context.Context, q provider.SearchQuery, category 
 		return 2
 	}
 	slices.SortStableFunc(found, func(a, b candidate) int {
-		return cmp.Or(cmp.Compare(b.fit, a.fit), pastLast(a, b), cmp.Compare(b.serves, a.serves), cmp.Compare(rank(a), rank(b)), cmp.Compare(a.price, b.price), cmp.Compare(a.shelf, b.shelf))
+		return cmp.Or(numberFirst(a, b), cmp.Compare(b.fit, a.fit), cmp.Compare(a.past, b.past), cmp.Compare(b.serves, a.serves), cmp.Compare(rank(a), rank(b)), cmp.Compare(a.price, b.price), cmp.Compare(a.shelf, b.shelf))
 	})
 	return found, nil
 }
@@ -788,12 +802,11 @@ func serves(q provider.SearchQuery, title string) int {
 	return q.Prefer(title)
 }
 
-// pastLast puts what the store lists now before what it does not.
-func pastLast(a, b candidate) int {
+func numberFirst(a, b candidate) int {
 	switch {
-	case a.past == b.past:
+	case a.number == b.number:
 		return 0
-	case b.past:
+	case a.number:
 		return -1
 	}
 	return 1
@@ -817,6 +830,9 @@ func pricesKnown(cs []candidate) bool {
 	}
 	return true
 }
+
+// checkEvery is after how many addresses a scan asks if there is time left.
+const checkEvery = 1_000
 
 // candidates scans the list for the addresses that fit q, the best first, and
 // for the category that fits it best. Those with the part number are all that
@@ -842,7 +858,7 @@ func (s *Store) candidates(ctx context.Context, q provider.SearchQuery) (best []
 	lines := bufio.NewScanner(f)
 	lines.Buffer(nil, 1<<20)
 	for n := 0; lines.Scan(); n++ {
-		if n%10_000 == 0 && ctx.Err() != nil {
+		if n%checkEvery == 0 && ctx.Err() != nil {
 			return nil, "", ctx.Err()
 		}
 		line := lines.Text()
@@ -859,11 +875,25 @@ func (s *Store) candidates(ctx context.Context, q provider.SearchQuery) (best []
 	if err := lines.Err(); err != nil {
 		return nil, "", fmt.Errorf("sitemap: %w", err)
 	}
-	earlier, err := s.earlier(q, must, judge)
-	if err != nil {
-		return nil, "", err
+	// When no address has the part number, it may be in any page that fits.
+	known := slices.ContainsFunc(best, func(c candidate) bool { return c.number })
+	if !q.Brief { // nothing sold out fills a list to buy
+		earlier, err := s.earlier(ctx, q, must, judge)
+		if err != nil {
+			return nil, "", err
+		}
+		at := map[string]int{}
+		for i, c := range best {
+			at[samePage(c.url)] = i
+		}
+		for _, c := range earlier {
+			if i, ok := at[samePage(c.url)]; ok { // a title may say more than the address
+				best[i].number = best[i].number || c.number
+				continue
+			}
+			best = append(best, c)
+		}
 	}
-	best = append(best, earlier...)
 	ownHost := func(a, b string) int { // the address the store was named by comes first
 		is := func(u string) bool { return strings.HasPrefix(u, "https://"+s.cfg.Host+"/") }
 		switch {
@@ -875,13 +905,7 @@ func (s *Store) candidates(ctx context.Context, q provider.SearchQuery) (best []
 		return 1
 	}
 	slices.SortStableFunc(best, func(a, b candidate) int {
-		if a.number != b.number {
-			if a.number {
-				return -1
-			}
-			return 1
-		}
-		return cmp.Or(cmp.Compare(b.fit, a.fit), pastLast(a, b), cmp.Compare(b.serves, a.serves), ownHost(a.url, b.url), cmp.Compare(len(a.url), len(b.url)), strings.Compare(a.url, b.url))
+		return cmp.Or(numberFirst(a, b), cmp.Compare(b.fit, a.fit), cmp.Compare(a.past, b.past), cmp.Compare(b.serves, a.serves), ownHost(a.url, b.url), cmp.Compare(len(a.url), len(b.url)), strings.Compare(a.url, b.url))
 	})
 	// Stores list a page in several files, with and without "www.".
 	seen := map[string]bool{}
@@ -891,11 +915,9 @@ func (s *Store) candidates(ctx context.Context, q provider.SearchQuery) (best []
 		seen[page] = true
 		return was
 	})
-	// When no address has the part number, it may be in any page that fits.
-	known := slices.ContainsFunc(best, func(c candidate) bool { return c.number })
 	for i := range best {
 		c := &best[i]
-		c.counts = c.fit == Fits && (c.number || !known) && !c.past
+		c.counts = c.fit == Fits && (c.number || !known) && c.past == onList
 	}
 	if known {
 		category = ""
