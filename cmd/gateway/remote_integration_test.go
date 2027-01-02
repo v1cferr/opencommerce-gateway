@@ -139,10 +139,11 @@ func TestRemoteReadsWithItsOwnRole(t *testing.T) {
 	}
 }
 
-// soldOutShop has two pages that are sold out, and that its list leaves out.
-type soldOutShop struct{}
+// soldOutShop has two pages of a model that are sold out, and that its list
+// leaves out. The model is another one in each run: the database may not be new.
+type soldOutShop struct{ model string }
 
-func (soldOutShop) Get(_ context.Context, raw string, _ egress.RedirectCheck) (egress.Response, error) {
+func (s soldOutShop) Get(_ context.Context, raw string, _ egress.RedirectCheck) (egress.Response, error) {
 	u, err := url.Parse(raw)
 	if err != nil {
 		return egress.Response{}, err
@@ -154,10 +155,10 @@ func (soldOutShop) Get(_ context.Context, raw string, _ egress.RedirectCheck) (e
 	switch u.Path {
 	case "/sitemap.xml":
 		r.Body = []byte("<urlset><url><loc>https://loja.example/produto/teclado-exemplo</loc></url></urlset>")
-	case "/produto/placa-exemplo-q580-aurora":
-		page("Placa de Vídeo Exemplo Q580 Aurora 12GB", "77-EX5AAA-00")
-	case "/produto/placa-exemplo-q580-boreal":
-		page("Placa de Vídeo Exemplo Q580 Boreal 12GB", "77-EX5BBB-00")
+	case "/produto/placa-exemplo-" + s.model + "-aurora":
+		page("Placa de Vídeo Exemplo "+s.model+" Aurora 12GB", "77-EX5AAA-00")
+	case "/produto/placa-exemplo-" + s.model + "-boreal":
+		page("Placa de Vídeo Exemplo "+s.model+" Boreal 12GB", "77-EX5BBB-00")
 	default:
 		r.StatusCode = http.StatusNotFound
 	}
@@ -170,9 +171,10 @@ func (soldOutShop) Get(_ context.Context, raw string, _ egress.RedirectCheck) (e
 func remembers(t *testing.T, local, reader *postgres.OfferStore) {
 	t.Helper()
 	ctx := t.Context()
+	shop := soldOutShop{fmt.Sprintf("q%d", time.Now().UnixMilli())}
 	gateway := func(store service.Store) *service.Service {
 		cfg := config.Config{DiscoveryStores: []string{"loja.example"}, EgressAllowedDomains: []string{"loja.example"}, DiscoveryDir: t.TempDir()}
-		svc, lists, err := app.NewService(cfg, discardLogger(), app.Options{Fetcher: func(egress.Config) jsonld.Fetcher { return soldOutShop{} }, Gap: -1})
+		svc, lists, err := app.NewService(cfg, discardLogger(), app.Options{Fetcher: func(egress.Config) jsonld.Fetcher { return shop }, Gap: -1})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -192,20 +194,20 @@ func remembers(t *testing.T, local, reader *postgres.OfferStore) {
 		}
 		return out
 	}
-	if out := ask(service.SearchInput{Query: "placa q580"}); len(out.Offers) != 0 {
+	if out := ask(service.SearchInput{Query: "placa " + shop.model}); len(out.Offers) != 0 {
 		t.Fatalf("found before anybody read it: %+v", out.Offers)
 	}
 	for _, name := range []string{"aurora", "boreal"} {
 		// A remote client reads the page too, and that is not kept.
-		if _, err := remote.VerifyOffer(ctx, service.VerifyInput{URL: "https://loja.example/produto/placa-exemplo-q580-" + name}); err != nil {
+		if _, err := remote.VerifyOffer(ctx, service.VerifyInput{URL: "https://loja.example/produto/placa-exemplo-" + shop.model + "-" + name}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if out := ask(service.SearchInput{Query: "placa q580"}); len(out.Offers) != 0 {
+	if out := ask(service.SearchInput{Query: "placa " + shop.model}); len(out.Offers) != 0 {
 		t.Errorf("a remote client added to what is known: %+v", out.Offers)
 	}
 	for _, name := range []string{"aurora", "boreal"} {
-		if _, err := mine.VerifyOffer(ctx, service.VerifyInput{URL: "https://loja.example/produto/placa-exemplo-q580-" + name}); err != nil {
+		if _, err := mine.VerifyOffer(ctx, service.VerifyInput{URL: "https://loja.example/produto/placa-exemplo-" + shop.model + "-" + name}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -213,10 +215,10 @@ func remembers(t *testing.T, local, reader *postgres.OfferStore) {
 		in     service.SearchInput
 		offers int
 	}{
-		"both by their name": {service.SearchInput{Query: "Exemplo Q580"}, 2},
-		"one by its name":    {service.SearchInput{Query: "Exemplo Q580 Aurora"}, 1},
-		"one by its number":  {service.SearchInput{Query: "Exemplo Q580", MPN: "77-EX5BBB-00"}, 1},
-		"only in stock":      {service.SearchInput{Query: "Exemplo Q580", InStock: true}, 0},
+		"both by their name": {service.SearchInput{Query: "Exemplo " + shop.model}, 2},
+		"one by its name":    {service.SearchInput{Query: "Exemplo " + shop.model + " Aurora"}, 1},
+		"one by its number":  {service.SearchInput{Query: "Exemplo " + shop.model, MPN: "77-EX5BBB-00"}, 1},
+		"only in stock":      {service.SearchInput{Query: "Exemplo " + shop.model, InStock: true}, 0},
 	} {
 		out := ask(x.in)
 		fit := 0
@@ -229,7 +231,7 @@ func remembers(t *testing.T, local, reader *postgres.OfferStore) {
 			t.Errorf("%s: %d offers, %+v", name, fit, out.Availability)
 		}
 	}
-	if best, err := remote.RecommendProducts(ctx, service.RecommendInput{Query: "Exemplo Q580"}); err != nil || best.Pick != nil || len(best.SoldOut) != 2 {
+	if best, err := remote.RecommendProducts(ctx, service.RecommendInput{Query: "Exemplo " + shop.model}); err != nil || best.Pick != nil || len(best.SoldOut) != 2 {
 		t.Errorf("recommended %+v, sold out %d, %v", best.Pick, len(best.SoldOut), err)
 	}
 }
