@@ -33,7 +33,7 @@ In NixOS the same names go in `services.opencommerce-gateway-remote.catalogStore
 | `limits`   | Nothing against it was found. Keep the limits under `why`: most are what the gateway does, and the use is yours    |
 | `ask`      | Get the permission of the store first. Then put its host in `OCG_DISCOVERY_STORES` and its domain in the allowlist |
 | `no`       | Do not turn it on                                                                                                  |
-| `-`        | Nobody reviewed it                                                                                                 |
+| `-`        | Nobody reviewed it yet, so it cannot be named                                                                      |
 
 | Terms          | Meaning                                                            |
 | -------------- | ------------------------------------------------------------------ |
@@ -82,4 +82,4 @@ gateway stores check -dir data/discovery www.store.example  # or any other, by i
 
 It reads robots.txt and the sitemap, and then up to 20 product pages, one at a time. It ends at the first refusal. The answer says how many pages had an offer and what they stated. The list of a large store takes minutes.
 
-To add a store, put its entry in the catalog with that answer under `shows`, where its terms are and the day. The tests refuse a store that is `live` with terms that forbid it, that nobody read, or without an `advice`.
+To add a store, put its entry in the catalog with that answer under `shows`, where its terms are and the day. The tests refuse a store that is `live` with terms that forbid it, or that nobody read. Without an `advice` it cannot be turned on by name.

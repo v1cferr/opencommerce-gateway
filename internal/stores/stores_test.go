@@ -24,20 +24,19 @@ func TestWhatACatalogMayNotSay(t *testing.T) {
 		t.Fatalf("%+v, %v", all, err)
 	}
 	for name, change := range map[string][2]string{
-		"live though its terms forbid it":        {`"silent"`, `"forbidden"`},
-		"live and never read":                    {`,"shows":{"offers":5,"price":5}`, ``},
-		"live without a price":                   {`"price":5`, `"price":0`},
-		"terms read at no address":               {`"terms_url":"https://www.loja.example/termos",`, ``},
-		"not live, and no reason":                {`"live"`, `"blocked"`},
-		"no day":                                 {`2027-01-01`, `yesterday`},
-		"live and nobody said if it may be used": {`"advice":"activate",`, ``},
-		"an advice nobody knows":                 {`"activate"`, `"maybe"`},
-		"limits that it does not name":           {`"activate"`, `"limits"`},
-		"to ask first, and not why":              {`"activate"`, `"ask"`},
-		"advised though its terms forbid it":     {`"live","terms":"silent"`, `"blocked","note":"no","terms":"forbidden"`},
-		"a field nobody knows":                   {`"name"`, `"nome"`},
-		"a search nobody made":                   {`"terms":`, `"search":"magic","terms":`},
-		"a host with a path":                     {`www.loja.example","sells`, `www.loja.example/x","sells`},
+		"live though its terms forbid it":    {`"silent"`, `"forbidden"`},
+		"live and never read":                {`,"shows":{"offers":5,"price":5}`, ``},
+		"live without a price":               {`"price":5`, `"price":0`},
+		"terms read at no address":           {`"terms_url":"https://www.loja.example/termos",`, ``},
+		"not live, and no reason":            {`"live"`, `"blocked"`},
+		"no day":                             {`2027-01-01`, `yesterday`},
+		"an advice nobody knows":             {`"activate"`, `"maybe"`},
+		"limits that it does not name":       {`"activate"`, `"limits"`},
+		"to ask first, and not why":          {`"activate"`, `"ask"`},
+		"advised though its terms forbid it": {`"live","terms":"silent"`, `"blocked","note":"no","terms":"forbidden"`},
+		"a field nobody knows":               {`"name"`, `"nome"`},
+		"a search nobody made":               {`"terms":`, `"search":"magic","terms":`},
+		"a host with a path":                 {`www.loja.example","sells`, `www.loja.example/x","sells`},
 	} {
 		bad := strings.Replace(good, change[0], change[1], 1)
 		if bad == good {
@@ -63,14 +62,15 @@ func TestOnlyStoresThatWorkAndMayBeUsedAreTurnedOn(t *testing.T) {
 		return strings.NewReplacer(`"id":"loja"`, `"id":"`+id+`"`, "www.loja.example\",\"sells", id+`.example","sells`,
 			`"live"`, `"`+status+`","note":"why not"`, `"activate"`, `"`+advice+`","why":"a reason"`).Replace(good)
 	}
+	unreviewed := strings.NewReplacer(`"advice":"no","why":"a reason",`, "").Replace(store("h", "live", "no"))
 	all, err := parse([]byte("[" + strings.Join([]string{
 		store("a", "live", "activate"), store("b", "live", "limits"), store("c", "live", "ask"), store("d", "live", "no"),
-		store("e", "candidate", "activate"), store("f", "blocked", "no"),
+		store("e", "candidate", "activate"), store("f", "blocked", "no"), unreviewed,
 	}, ",") + "]"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	for id, says := range map[string]string{"a": "", "b": "", "c": "a reason", "d": "a reason", "e": "why not", "f": "why not", "g": "catalog"} {
+	for id, says := range map[string]string{"a": "", "b": "", "c": "a reason", "d": "a reason", "e": "why not", "f": "why not", "g": "catalog", "h": "reviewed"} {
 		got, err := find(all, []string{id})
 		if says == "" && (err != nil || len(got) != 1) || says != "" && (err == nil || len(got) != 0 || !strings.Contains(err.Error(), says)) {
 			t.Errorf("%s: %v, %v", id, got, err)

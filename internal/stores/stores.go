@@ -134,10 +134,7 @@ func parse(b []byte) ([]Store, error) {
 			bad("terms %q are not known", s.Terms)
 		}
 		switch s.Advice {
-		case "":
-			if s.Status == Live {
-				bad("live needs an advice")
-			}
+		case "": // nobody reviewed it yet
 		case Activate, Limits:
 			if s.Terms == Forbidden {
 				bad("its terms forbid what is advised")
@@ -190,6 +187,8 @@ func find(all []Store, ids []string) ([]Store, error) {
 		switch s := all[i]; {
 		case s.Status != Live:
 			errs = append(errs, fmt.Errorf("%q is %s: %s", id, s.Status, s.Note))
+		case s.Advice == "":
+			errs = append(errs, fmt.Errorf("%q can be read, and what it says of that was not reviewed yet", id))
 		case s.Advice == Ask:
 			errs = append(errs, fmt.Errorf("%q has to be asked first: %s. With its permission, put %s in OCG_EGRESS_ALLOWED_DOMAINS and %s in OCG_DISCOVERY_STORES", id, strings.TrimSuffix(s.Why, "."), s.Domain(), s.Host))
 		case s.Advice != Activate && s.Advice != Limits:
