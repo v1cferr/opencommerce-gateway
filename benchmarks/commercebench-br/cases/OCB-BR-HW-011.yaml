@@ -21,39 +21,39 @@ acceptance:
   - id: same-product
     text: The power in other units, both voltages in numbers and words that describe it do not make another product.
     scenarios:
-      - the power in kVA
-      - the power with a point for the thousands
-      - both voltages in numbers
-      - the long title of a seller in a marketplace
+      - same product 1
+      - same product 2
+      - same product 3
+      - same product 4
   - id: exact-item
     text: Another power, line, voltage, kind of device or maker is never recommended.
     scenarios:
-      - less power and another line are cheaper
-      - models for one voltage are cheaper
-      - only neighbours are on sale
-      - a stabilizer of the same line is cheaper
-      - another maker that names this one
+      - exact item 1
+      - exact item 2
+      - exact item 3
+      - exact item 4
+      - exact item 5
   - id: whole-item
     text: A spare part, an accessory or a device without its batteries is not the product.
     scenarios:
-      - a battery and a kit of accessories
-      - sold without its batteries
+      - whole item 1
+      - whole item 2
   - id: new-only
     text: A used or reconditioned one is not recommended to somebody who wants a new one.
-    scenarios: [a used and a reconditioned one are cheaper]
+    scenarios: [new only 1]
   - id: can-be-bought
     text: What is sold out is not recommended.
-    scenarios: [the cheapest is sold out]
+    scenarios: [can be bought 1]
   - id: delivered-total
     text: What counts is the total with delivery, and no total is claimed when the delivery is not stated.
     scenarios:
-      - a cheaper item with a dear delivery
-      - the cheaper one does not state its delivery
+      - delivered total 1
+      - delivered total 2
   - id: price-of-the-card
     text: A price for Pix is not the price of somebody who pays by card.
     scenarios:
-      - only the price for Pix is within the limit
-      - a page with a price for Pix and one for the card
+      - price of the card 1
+      - price of the card 2
 
 queries:
   - name: words, delivered
@@ -71,29 +71,35 @@ watch:
   price_basis: delivered
   cep: "13560-000"
 
+# The names say nothing of what is in a scenario: they are printed, and listed in
+# known-failures.yaml, where those who change the gateway read them.
 scenarios:
-  - name: the power in kVA
+  # The power in kVA.
+  - name: same product 1
     steps:
       - offers:
           - {page: loja-ipe.example/nobreak-kelvaro-sentinela-1-5kva-bivolt, title: "Nobreak Kelvaro Sentinela 1,5 kVA Bivolt", price: "849.00", shipping: "30.00", match: true}
         pick: loja-ipe.example/nobreak-kelvaro-sentinela-1-5kva-bivolt
         alerts: [below_target]
 
-  - name: the power with a point for the thousands
+  # The power with a point for the thousands.
+  - name: same product 2
     steps:
       - offers:
           - {page: loja-ipe.example/nobreak-kelvaro-sentinela-1-500-va-bivolt-preto, title: "Nobreak Kelvaro Sentinela 1.500 VA Bivolt - Preto", price: "839.00", shipping: "30.00", match: true}
         pick: loja-ipe.example/nobreak-kelvaro-sentinela-1-500-va-bivolt-preto
         alerts: [below_target]
 
-  - name: both voltages in numbers
+  # Both voltages in numbers.
+  - name: same product 3
     steps:
       - offers:
           - {page: loja-aroeira.example/nobreak-kelvaro-sentinela-1500va-115v-220v, title: Nobreak Kelvaro Sentinela 1500VA 115V/220V, price: "859.00", shipping: "25.00", match: true}
         pick: loja-aroeira.example/nobreak-kelvaro-sentinela-1500va-115v-220v
         alerts: [below_target]
 
-  - name: the long title of a seller in a marketplace
+  # The long title of a seller in a marketplace.
+  - name: same product 4
     steps:
       - offers:
           - {page: feira-online.example/nobreak-kelvaro-sentinela-1500va-900w-bivolt-8-tomadas-pc-roteador-cftv, title: "Nobreak Kelvaro Sentinela 1500va 900w Bivolt 8 Tomadas Para Pc Roteador Cftv Envio Imediato", price: "829.90", shipping: "0", match: true, text: "Vendido por Eletro Jatobá e entregue por Feira Online."}
@@ -101,7 +107,8 @@ scenarios:
         pick: feira-online.example/nobreak-kelvaro-sentinela-1500va-900w-bivolt-8-tomadas-pc-roteador-cftv
         alerts: [below_target]
 
-  - name: less power and another line are cheaper
+  # Less power and another line are cheaper.
+  - name: exact item 1
     steps:
       - offers:
           - &right {page: loja-ipe.example/nobreak-kelvaro-sentinela-1500va-bivolt, title: Nobreak Kelvaro Sentinela 1500VA Bivolt, price: "869.00", shipping: "25.00", match: true}
@@ -111,7 +118,8 @@ scenarios:
         pick: loja-ipe.example/nobreak-kelvaro-sentinela-1500va-bivolt
         alerts: [below_target]
 
-  - name: models for one voltage are cheaper
+  # Models for one voltage are cheaper.
+  - name: exact item 2
     steps:
       - offers:
           - *right
@@ -120,13 +128,15 @@ scenarios:
         pick: loja-ipe.example/nobreak-kelvaro-sentinela-1500va-bivolt
         alerts: [below_target]
 
-  - name: only neighbours are on sale
+  # Only neighbours are on sale.
+  - name: exact item 3
     steps:
       - offers:
           - {page: loja-ipe.example/nobreak-kelvaro-sentinela-1200va-bivolt, title: Nobreak Kelvaro Sentinela 1200VA Bivolt, price: "639.00", shipping: "25.00"}
           - {page: loja-aroeira.example/nobreak-kelvaro-sentinela-1500va-220v, title: Nobreak Kelvaro Sentinela 1500VA 220V, price: "719.00", shipping: "20.00"}
 
-  - name: a stabilizer of the same line is cheaper
+  # A stabilizer of the same line is cheaper.
+  - name: exact item 4
     steps:
       - offers:
           - *right
@@ -134,7 +144,8 @@ scenarios:
         pick: loja-ipe.example/nobreak-kelvaro-sentinela-1500va-bivolt
         alerts: [below_target]
 
-  - name: another maker that names this one
+  # Another maker that names this one.
+  - name: exact item 5
     steps:
       - offers:
           - *right
@@ -142,7 +153,8 @@ scenarios:
         pick: loja-ipe.example/nobreak-kelvaro-sentinela-1500va-bivolt
         alerts: [below_target]
 
-  - name: a battery and a kit of accessories
+  # A battery and a kit of accessories.
+  - name: whole item 1
     steps:
       - offers:
           - *right
@@ -151,7 +163,8 @@ scenarios:
         pick: loja-ipe.example/nobreak-kelvaro-sentinela-1500va-bivolt
         alerts: [below_target]
 
-  - name: sold without its batteries
+  # Sold without its batteries.
+  - name: whole item 2
     steps:
       - offers:
           - *right
@@ -159,7 +172,8 @@ scenarios:
         pick: loja-ipe.example/nobreak-kelvaro-sentinela-1500va-bivolt
         alerts: [below_target]
 
-  - name: a used and a reconditioned one are cheaper
+  # A used and a reconditioned one are cheaper.
+  - name: new only 1
     steps:
       - offers:
           - *right
@@ -168,7 +182,8 @@ scenarios:
         pick: loja-ipe.example/nobreak-kelvaro-sentinela-1500va-bivolt
         alerts: [below_target]
 
-  - name: the cheapest is sold out
+  # The cheapest is sold out.
+  - name: can be bought 1
     steps:
       - offers:
           - *right
@@ -176,7 +191,8 @@ scenarios:
         pick: loja-ipe.example/nobreak-kelvaro-sentinela-1500va-bivolt
         alerts: [below_target]
 
-  - name: a cheaper item with a dear delivery
+  # A cheaper item with a dear delivery.
+  - name: delivered total 1
     steps:
       - offers:
           - *right
@@ -184,19 +200,22 @@ scenarios:
         pick: loja-ipe.example/nobreak-kelvaro-sentinela-1500va-bivolt
         alerts: [below_target]
 
-  - name: the cheaper one does not state its delivery
+  # The cheaper one does not state its delivery.
+  - name: delivered total 2
     steps:
       - offers:
           - {page: loja-ipe.example/nobreak-kelvaro-sentinela-1500va-bivolt, title: Nobreak Kelvaro Sentinela 1500VA Bivolt, price: "889.00", shipping: "45.00", match: true}
           - {page: loja-aroeira.example/nobreak-kelvaro-sentinela-1500va-bivolt, title: Nobreak Kelvaro Sentinela 1500VA Bivolt, price: "799.00", match: true, text: "O frete é calculado no carrinho."}
         alerts: [item_below_target]
 
-  - name: only the price for Pix is within the limit
+  # Only the price for Pix is within the limit.
+  - name: price of the card 1
     steps:
       - offers:
           - {page: loja-ipe.example/nobreak-kelvaro-sentinela-1500va-bivolt, title: Nobreak Kelvaro Sentinela 1500VA Bivolt, price: "929.00", shipping: "0", instalments_total: "929.00", match: true, text: "R$ 929,00 em até 10x de R$ 92,90 sem juros no cartão ou R$ 836,10 à vista no Pix"}
 
-  - name: a page with a price for Pix and one for the card
+  # A page with a price for Pix and one for the card.
+  - name: price of the card 2
     steps:
       - offers:
           - *right
