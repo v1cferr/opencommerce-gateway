@@ -54,8 +54,7 @@ const maxSeller = 80
 // addVisible completes o with what the page shows next to the price that its
 // structured data states: whether that is the Pix price, an interest-free
 // plan, who sells, and the warranty. It never takes a price from the text.
-func addVisible(o *commerce.Offer, page []byte, sellerKnown bool) {
-	texts := visibleText(page)
+func addVisible(o *commerce.Offer, texts []string, sellerKnown bool) {
 	all := strings.Join(texts, " ")
 	used := false
 	if o.ListPrice.Status == commerce.StatusVerified && o.ListPrice.Value != nil {
@@ -98,18 +97,41 @@ func addVisible(o *commerce.Offer, page []byte, sellerKnown bool) {
 
 // hideRegional leaves out the prices of o when the page shows none of them, and
 // asks for a postal code or a login first: for whom they are, nobody said.
-func hideRegional(o *commerce.Offer, page []byte) {
-	all := strings.Join(visibleText(page), " ")
-	if !hidden.MatchString(all) {
-		return
-	}
+func hideRegional(o *commerce.Offer, texts []string) {
+	all := strings.Join(texts, " ")
 	for _, f := range []commerce.Field[commerce.Money]{o.ListPrice, o.PixPrice} {
 		if f.Value != nil && len(mentions(all, *f.Value)) > 0 {
 			return
 		}
 	}
+	if !asksFirst(strings.ToLower(all)) {
+		return
+	}
 	o.ListPrice, o.PixPrice = commerce.Unknown[commerce.Money](), commerce.Unknown[commerce.Money]()
 	o.Installments = commerce.Unknown[commerce.InstallmentPlan]()
+}
+
+// asksFirst reports whether the text says that prices come after a postal code
+// or a login. It looks only around the first mentions of a price, because the
+// expression is slow on a long text.
+func asksFirst(low string) bool {
+	const before, after, most = 120, 80, 200
+	for at, n := 0, 0; n < most; n++ {
+		i := strings.Index(low[at:], "pre")
+		for i >= 0 && !strings.HasPrefix(low[at+i:], "preço") && !strings.HasPrefix(low[at+i:], "preco") {
+			at += i + len("pre")
+			i = strings.Index(low[at:], "pre")
+		}
+		if i < 0 {
+			return false
+		}
+		at += i
+		if hidden.MatchString(strings.ToValidUTF8(low[max(0, at-before):min(len(low), at+after)], " ")) {
+			return true
+		}
+		at += len("preço") - 1
+	}
+	return false
 }
 
 // labelledPix reports whether the text after price says that it is the Pix

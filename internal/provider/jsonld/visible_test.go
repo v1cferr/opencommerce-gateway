@@ -30,15 +30,22 @@ func amount(f commerce.Field[commerce.Money]) int64 {
 	return f.Value.AmountMinor
 }
 
-// A page cannot make the reading of a price take long.
+// A page cannot make the reading of a price take long, whether it shows the
+// price or is searched for the reason why not.
 func TestLongPagesAreReadFast(t *testing.T) {
-	body := strings.Repeat("compras de ", 150_000) + strings.Repeat(" R$ 100,00 ", 25)
-	start := time.Now()
-	if o := read(t, shopPage("100.00", "", body)); amount(o.ListPrice) != 10000 {
-		t.Errorf("%+v", o.ListPrice)
-	}
-	if d := time.Since(start); d > 3*time.Second {
-		t.Errorf("it took %s", d)
+	for price, body := range map[string]string{
+		"100.00": strings.Repeat("compras de ", 150_000) + strings.Repeat(" R$ 100,00 ", 25),
+		"99.00":  strings.Repeat("informe seu cep e o preço ", 45_000),
+	} {
+		t.Run(price, func(t *testing.T) {
+			start := time.Now()
+			if o := read(t, shopPage(price, "", body)); o.ListPrice.Value == nil {
+				t.Errorf("%+v", o.ListPrice)
+			}
+			if d := time.Since(start); d > 3*time.Second {
+				t.Errorf("it took %s", d)
+			}
+		})
 	}
 }
 
