@@ -24,6 +24,7 @@ See [Development](docs/DEVELOPMENT.md). In short: generate the two password file
 - [Roadmap](docs/ROADMAP.md)
 - [CommerceBench-BR](docs/research/COMMERCEBENCH-BR.md)
 - [Provider audit](docs/research/PROVIDER-AUDIT.md)
+- [Groceries](docs/research/GROCERIES.md)
 - [Integrating agents and applications (MCP and REST)](docs/INTEGRATIONS.md)
 - [The contract for MCP clients: connecting, limits, upgrades](docs/MCP-CONTRACT.md)
 - [Agents on other machines](docs/REMOTE-MCP.md): a few tools that only read
