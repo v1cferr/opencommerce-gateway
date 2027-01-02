@@ -38,7 +38,8 @@ const (
 	CaveatNoConfirmed  = "No offer has both a confirmed price and confirmed stock; see to_check."
 	CaveatOverBudget   = "Nothing confirmed fits max_price. over_budget is the cheapest that was found: say what it costs, and do not present it as within the budget."
 	CaveatNoneFits     = "Offers were found, and none can be recommended: see unavailable, other_products and rejected_by_constraints."
-	CaveatNothing      = "The shops that answered have nothing whose address or title has these words. Ask again with fewer: the brand and model, or the kind of product and one or two features."
+	CaveatSoldOut      = "The product exists, and every listing of it that was found is sold out: see sold_out, which has the links. Say so, and do not present any of them as something to buy now."
+	CaveatNothing      = "The shops that answered have nothing for sale or seen before whose address or title has these words. This does not say that no store has the product: see availability. Ask again with fewer: the brand and model, or the kind of product and one or two features."
 	CaveatRelevance    = "The product is matched by the words in the offer's title. Check that the pick is the product itself and not an accessory, a part or another model."
 	CaveatMeaning      = "A model matched the offers to the product by their titles, and it can be wrong. Prices, stock and identifiers do not come from it."
 	CaveatNoMeaning    = "The model that matches offers to the product did not answer, so the words in the titles were used."
@@ -142,6 +143,11 @@ type RecommendOutput struct {
 	// worth checking, so they are not listed.
 	Unavailable   int `json:"unavailable"`
 	OtherProducts int `json:"other_products"`
+	// SoldOut are the listings of the product that are sold out. None is
+	// recommended: they are what to say when there is nothing to buy.
+	SoldOut []SoldOut `json:"sold_out,omitempty"`
+	// Availability is that of the search behind the recommendation.
+	Availability Availability `json:"availability"`
 	// OverBudget is set when there is no pick.
 	OverBudget *OverBudget `json:"over_budget,omitempty"`
 
@@ -182,7 +188,7 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 	}
 	out := RecommendOutput{
 		Notice: Notice, Method: RecommendMethod, PriceBasis: basis, Alternatives: []Choice{}, ToCheck: []ToCheck{},
-		Sources: res.Sources, Partial: res.Partial, Rejected: res.Rejected,
+		Sources: res.Sources, Partial: res.Partial, Rejected: res.Rejected, Availability: res.Availability,
 		Caveats: []string{CaveatPriceOnly, CaveatNoShipping}, seen: map[string]bool{}, priced: map[string][2]commerce.Money{},
 	}
 	var budget *commerce.Money
@@ -274,6 +280,9 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 			continue
 		case confirmed(o.Stock.Status) && o.Stock.Value != nil && !inStock(o):
 			out.Unavailable++
+			if isSoldOut(o) {
+				out.SoldOut = append(out.SoldOut, soldOutOf(o))
+			}
 			continue
 		}
 		versions = versions || match == relevanceVersion
@@ -469,6 +478,8 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 		return !c.disputed && others > n
 	})
 
+	bySoldOut(out.SoldOut, res.Assessments)
+	out.SoldOut = out.SoldOut[:min(len(out.SoldOut), n)]
 	unread := slices.ContainsFunc(out.Sources, func(r federation.SourceReport) bool { return r.Unread > 0 })
 	switch {
 	case out.OverBudget != nil:
@@ -482,6 +493,9 @@ func (s *Service) RecommendProducts(ctx context.Context, in RecommendInput) (Rec
 		out.Caveats = append(out.Caveats, CaveatNoneFits)
 	case !unread:
 		out.Caveats = append(out.Caveats, CaveatNothing)
+	}
+	if out.Pick == nil && out.Availability.Conclusion == FoundSoldOut && len(out.SoldOut) > 0 {
+		out.Caveats = append(out.Caveats, CaveatSoldOut)
 	}
 	if out.lead != nil {
 		out.Caveats = append(out.Caveats, CaveatNoDelivery)

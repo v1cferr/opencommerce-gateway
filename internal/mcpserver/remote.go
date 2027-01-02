@@ -61,6 +61,14 @@ type publicOffers struct {
 	service.HistoryStore
 }
 
+// KnownListings only reads, and gives the addresses of public pages.
+func (p publicOffers) KnownListings(ctx context.Context, terms []string, limit int) ([]provider.Listing, error) {
+	if l, ok := p.Store.(service.ListingStore); ok {
+		return l.KnownListings(ctx, terms, limit)
+	}
+	return nil, nil
+}
+
 // RecordOffers keeps nothing: what an outside client asked for is not stored.
 func (publicOffers) RecordOffers(context.Context, []commerce.Offer) error { return nil }
 
@@ -101,7 +109,7 @@ func NewRemote(svc *service.Service, version string, allowed func(tool string) b
 	if allowed("search_products") {
 		mcp.AddTool(s, &mcp.Tool{
 			Name:        "search_products",
-			Description: "Search Brazilian offers across configured providers. Returns offers with field-level evidence, one outcome per provider, and, when max_price, in_stock or gtin are given, a verdict per offer (match or unverified; ruled-out offers are only counted). Prices are without delivery.",
+			Description: "Search Brazilian offers across configured providers. Returns offers with field-level evidence, one outcome per provider, and, when max_price, in_stock or gtin are given, a verdict per offer (match or unverified; ruled-out offers are only counted). Read availability before you say that nobody has the product: it tells sold out from not found, and limits has what the sources cannot show. Prices are without delivery.",
 			Annotations: note("Search products", true),
 		}, adapt(func(ctx context.Context, in remoteSearch) (service.SearchOutput, error) {
 			return svc.SearchProducts(ctx, service.SearchInput{Query: in.Query, Limit: in.Limit, MaxPrice: in.MaxPrice, InStock: in.InStock, GTIN: in.GTIN, MPN: in.MPN, NewOnly: in.NewOnly})
@@ -119,7 +127,7 @@ func NewRemote(svc *service.Service, version string, allowed func(tool string) b
 	if allowed("recommend_products") {
 		mcp.AddTool(s, &mcp.Tool{
 			Name:        "recommend_products",
-			Description: "Find the best options for a product across configured providers. Returns one pick (the lowest price that is confirmed, with confirmed stock), ranked alternatives, cheaper offers that still need checking, and caveats. Give mpn, the manufacturer part number, when the exact model matters. Ranking weighs confirmed price only, never delivery, specifications or seller reputation; each option lists what its source does not state under uncertain. Tell the user so.",
+			Description: "Find the best options for a product across configured providers. Returns one pick (the lowest price that is confirmed, with confirmed stock), ranked alternatives, cheaper offers that still need checking, listings that are sold out (never recommended), and caveats. Read availability before you say that nobody has the product: it tells sold out from not found, and limits has what the sources cannot show. Give mpn, the manufacturer part number, when the exact model matters. Ranking weighs confirmed price only, never delivery, specifications or seller reputation; each option lists what its source does not state under uncertain. Tell the user so.",
 			Annotations: note("Recommend products", true),
 		}, adapt(func(ctx context.Context, in remoteRecommend) (service.RecommendOutput, error) {
 			return svc.RecommendProducts(ctx, service.RecommendInput{Query: in.Query, MaxPrice: in.MaxPrice, MPN: in.MPN, NewOnly: in.NewOnly, GTIN: in.GTIN, Alternatives: in.Alternatives})

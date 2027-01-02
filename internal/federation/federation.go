@@ -42,6 +42,8 @@ type SourceReport struct {
 	// Unread counts the pages that fit the search too, and were not read.
 	Unread int    `json:"unread,omitempty"`
 	Error  string `json:"error,omitempty"`
+	// Coverage is what the source can find, when it knows.
+	Coverage *provider.Coverage `json:"coverage,omitempty"`
 }
 
 // Result is a possibly partial answer. Partial is true when any provider
@@ -179,6 +181,10 @@ func withoutURL(err error) error {
 func (r *Router) call(ctx context.Context, g *guarded, q provider.SearchQuery) (offers []commerce.Offer, rep SourceReport) {
 	id := g.p.Info().ID
 	rep.ProviderID = id
+	if c, ok := g.p.(provider.Coverer); ok {
+		x := c.Coverage()
+		rep.Coverage = &x
+	}
 	start := time.Now()
 	defer func() { rep.Duration = time.Since(start) }()
 
