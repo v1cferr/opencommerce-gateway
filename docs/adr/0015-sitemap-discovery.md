@@ -57,3 +57,31 @@ the list of pages that a store publishes for robots to read.
   one. Until then the store answers `error`.
 - Coverage is what stores allow. Several of the largest refuse robots or AI
   agents, and stay out.
+
+## Amendment (2027-01-01, proposed): a category says what to read first
+
+A question without an exact model fits dozens of pages of one store, and four of
+them were read in an order that knows nothing of prices (#67).
+
+- **When more than 4 pages fit, and no address has the part number,** one
+  category of the store is read first: the page in its list whose address has
+  the most words of the query and the fewest others. Its structured data, or its
+  links, say which products are for sale now, and often what they cost.
+- **The cheapest that it shows are read first.** What a category says is never
+  an offer: the page of the product decides, as before.
+- **When nothing says which are cheap, 8 pages are read and not 4.** Running out
+  of time after the fourth is not a failure. The searches of a shopping list
+  stay at 4, because there are many of them.
+- **`Crawl-delay` is kept** when the group of robots.txt that applies to the
+  gateway has one and it is longer than a second. `verify_offer` and watches do
+  not read it yet.
+
+What is known of the pace: with 10 seconds between requests, 11 stores answered
+up to 42 of them in a run on 2026-12-31, and none asked for a pause. On
+2027-01-01 one of them did, in another run. None of the 12 stores read on that
+day has a `Crawl-delay` for robots like this one. The pace stays at one page a
+second, and a search asks at most 15 pages of a store, mostly 9 or fewer.
+
+It costs time. The same question to six stores at the real pace took 14.4
+seconds instead of 6.5, and found one for R$ 1,820.00 instead of R$ 2,099.99.
+One run of each, on 2027-01-01.

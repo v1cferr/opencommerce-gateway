@@ -47,10 +47,16 @@ const (
 	// than maxTries: lists keep products that the store no longer sells.
 	maxPages = 4
 	maxTries = 10
+	// When more fit, nothing says which are cheap, and the search is not one
+	// of many, it reads morePages.
+	morePages = 8
+	moreTries = 14
 	// maxWaiting searches may want a page of the store at the same time.
 	maxWaiting = 4
 	// pageTTL lets searches that follow each other share a page read.
 	pageTTL = 10 * time.Minute
+	// shelfTTL is longer, as a category only says which pages to read first.
+	shelfTTL = time.Hour
 	// timeToRead is what a page may take. With less than that left it is not
 	// asked for: it would be a request for nothing, and look like a slow store.
 	timeToRead = 3 * time.Second
@@ -87,6 +93,10 @@ type Pages interface {
 	provider.OfferLookup
 	Allowed(ctx context.Context, u *url.URL) error
 	Sitemaps(ctx context.Context, origin *url.URL) ([]string, error)
+	// Listing reads a page of many products, such as a category.
+	Listing(ctx context.Context, u *url.URL) ([]jsonld.Listed, error)
+	// Pace is the time between two requests that the store asks for, or 0.
+	Pace(u *url.URL) time.Duration
 }
 
 // Config describes one store.
@@ -102,6 +112,10 @@ type Config struct {
 	// has when Fits accepts it, if only with other characters between their
 	// letters. They spare the comparison of all the other addresses.
 	Terms func(query string) []string
+	// Lists says how well an address fits as the category of what is asked
+	// for, from the words of its path and those of its last part. 0 is not at
+	// all. Without it no category is read.
+	Lists func(query, path, last string) int
 	Now   func() time.Time
 	Gap   time.Duration // between two requests; 0 is one second
 	// Patient searches wait for the end of a pause that the store asked for.
@@ -125,6 +139,7 @@ type Store struct {
 
 type cached struct {
 	offer commerce.Offer
+	shelf []jsonld.Listed
 	err   error
 	until time.Time
 }
@@ -167,16 +182,26 @@ func (s *Store) Info() provider.Info {
 	}
 }
 
+// gap is the time between two requests: ours, or that of the store's
+// robots.txt when it is longer.
+func (s *Store) gap() time.Duration {
+	if s.cfg.Gap <= 0 {
+		return s.cfg.Gap
+	}
+	return max(s.cfg.Gap, s.cfg.Pages.Pace(&url.URL{Scheme: "https", Host: s.cfg.Host}))
+}
+
 // wait keeps the gap between two requests to the store. Running out of time
 // here is this gateway's doing, not the store's.
 func (s *Store) wait(ctx context.Context) error {
+	gap := s.gap()
 	s.mu.Lock()
 	if !s.cfg.Patient && s.cfg.Now().Before(s.paused) {
 		s.mu.Unlock()
 		return fmt.Errorf("%w: %s asked for a pause", provider.ErrRateLimited, s.cfg.Host)
 	}
 	start := time.Now()
-	if s.cfg.Gap > 0 && s.next.After(start) {
+	if gap > 0 && s.next.After(start) {
 		start = s.next
 	}
 	if s.cfg.Patient && s.paused.After(start) {
@@ -184,9 +209,9 @@ func (s *Store) wait(ctx context.Context) error {
 	}
 	if d, ok := ctx.Deadline(); ok && start.Add(s.room).After(d) {
 		s.mu.Unlock()
-		return fmt.Errorf("%w: no turn at %s in time", provider.ErrRateLimited, s.cfg.Host)
+		return fmt.Errorf("%w at %s", errNoTime, s.cfg.Host)
 	}
-	s.next = start.Add(s.cfg.Gap)
+	s.next = start.Add(gap)
 	s.mu.Unlock()
 	t := time.NewTimer(time.Until(start))
 	defer t.Stop()
@@ -299,6 +324,9 @@ func (s *Store) Refresh(ctx context.Context) error {
 
 // errHole says that the store did not serve some of its files.
 var errHole = errors.New("sitemap: files are missing")
+
+// errNoTime is this gateway's doing: others wait for the store too.
+var errNoTime = fmt.Errorf("%w: no turn in time", provider.ErrRateLimited)
 
 // errRefused is a file that the store refuses though its robots.txt allows it.
 var errRefused = fmt.Errorf("%w: refused", provider.ErrUnavailable)
@@ -513,6 +541,8 @@ type candidate struct {
 	number bool // it has the part number asked for
 	fit    Fit
 	counts bool // it fits everything that addresses can tell
+	shelf  int  // its place in the category that was read, from 1; 0 is none
+	price  int64
 }
 
 // Search reads the pages whose addresses fit q best. When some of them could
@@ -529,15 +559,26 @@ func (s *Store) Search(parent context.Context, q provider.SearchQuery) ([]commer
 		ctx, cancel = context.WithDeadline(parent, d.Add(-time.Until(d)/10))
 		defer cancel()
 	}
-	found, fit, err := s.candidates(ctx, q)
+	found, category, err := s.candidates(ctx, q)
 	if err != nil {
 		return nil, err
 	}
+	pages, tries := maxPages, maxTries
+	if countFits(found) > maxPages {
+		if found, err = s.fromShelf(ctx, q.Text, category, found); err != nil {
+			return nil, err
+		}
+		if !q.Brief && !pricesKnown(found) {
+			pages, tries = morePages, moreTries
+		}
+	}
+	fit := countFits(found)
+	found = found[:min(len(found), tries)]
 	var out []commerce.Offer
 	var failed error
 	failures := 0
 	for _, c := range found {
-		if len(out) == maxPages || failures == maxPages {
+		if len(out) == pages || failures == maxPages {
 			break
 		}
 		o, err := s.page(ctx, c.url, q.CEP)
@@ -550,6 +591,9 @@ func (s *Store) Search(parent context.Context, q provider.SearchQuery) ([]commer
 		}
 		if errors.Is(err, provider.ErrNotFound) {
 			continue
+		}
+		if len(out) >= maxPages && errors.Is(err, errNoTime) {
+			break // what is beyond the usual is read if there is time
 		}
 		s.cfg.Logger.WarnContext(ctx, "store page not read", "store", s.cfg.Host, "error", err)
 		failed = err
@@ -600,60 +644,161 @@ func (s *Store) queue(ctx context.Context) error {
 	return fmt.Errorf("%w: other searches wait for %s", provider.ErrRateLimited, s.cfg.Host)
 }
 
-// page reads one page, or repeats what it said a moment ago. The store gets
-// one request for a page at a time.
+// page reads one page, or repeats what it said a moment ago.
 func (s *Store) page(ctx context.Context, raw string, cep commerce.CEP) (commerce.Offer, error) {
-	key := raw + " " + string(cep)
+	c := s.ask(ctx, raw+" "+string(cep), pageTTL, func() (c cached) {
+		c.offer, c.err = s.cfg.Pages.LookupOffer(ctx, provider.OfferRef{URL: raw, CEP: cep})
+		return c
+	})
+	return c.offer, c.err
+}
+
+// ask gets what read gives, or gave a moment ago. The store gets one request
+// for a page at a time.
+func (s *Store) ask(ctx context.Context, key string, ttl time.Duration, read func() cached) cached {
 	if c, ok := s.cached(key); ok {
-		return c.offer, c.err
+		return c
 	}
 	if err := s.queue(ctx); err != nil {
-		return commerce.Offer{}, err
+		return cached{err: err}
 	}
 	defer func() { <-s.waiting }()
 	select {
 	case s.turn <- struct{}{}:
 		defer func() { <-s.turn }()
 	case <-ctx.Done():
-		return commerce.Offer{}, fmt.Errorf("%w: no turn at %s in time", provider.ErrRateLimited, s.cfg.Host)
+		return cached{err: fmt.Errorf("%w at %s", errNoTime, s.cfg.Host)}
 	}
 	if c, ok := s.cached(key); ok { // read while this one waited
-		return c.offer, c.err
+		return c
 	}
 	if err := s.wait(ctx); err != nil {
-		return commerce.Offer{}, err
+		return cached{err: err}
 	}
-	o, err := s.cfg.Pages.LookupOffer(ctx, provider.OfferRef{URL: raw, CEP: cep})
-	if ctx.Err() != nil && err != nil {
-		return commerce.Offer{}, ctx.Err()
+	c := read()
+	if ctx.Err() != nil && c.err != nil {
+		return cached{err: ctx.Err()}
 	}
-	s.pause(err)
+	s.pause(c.err)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.cache[key] = cached{o, err, s.cfg.Now().Add(pageTTL)}
-	return o, err
+	c.until = s.cfg.Now().Add(ttl)
+	s.cache[key] = c
+	return c
 }
 
-// candidates scans the list for the addresses that fit q best, and counts all
-// that fit: those with the part number, when any address has it.
-func (s *Store) candidates(ctx context.Context, q provider.SearchQuery) ([]candidate, int, error) {
+// fromShelf reads the store's category, which says what is for sale now and
+// often what it costs, and puts first the products that fit and seem cheapest.
+// Their own pages still decide. Without the category the order stays.
+func (s *Store) fromShelf(ctx context.Context, query, category string, found []candidate) ([]candidate, error) {
+	u, err := url.Parse(category)
+	if category == "" || err != nil {
+		return found, nil
+	}
+	c := s.ask(ctx, "shelf "+category, shelfTTL, func() (c cached) {
+		c.shelf, c.err = s.cfg.Pages.Listing(ctx, u)
+		return c
+	})
+	if c.err != nil {
+		if errors.Is(c.err, provider.ErrRateLimited) || ctx.Err() != nil {
+			return nil, c.err
+		}
+		if !errors.Is(c.err, provider.ErrNotFound) {
+			s.cfg.Logger.WarnContext(ctx, "store category not read", "store", s.cfg.Host, "error", c.err)
+		}
+		return found, nil
+	}
+	at := map[string]int{}
+	for i, f := range found {
+		at[samePage(f.url)] = i
+	}
+	for i, p := range c.shelf {
+		name := p.Name
+		if name == "" {
+			name = words(p.URL)
+		}
+		fit := s.cfg.Fits(query, name)
+		if fit == Other {
+			continue
+		}
+		j, known := at[samePage(p.URL)]
+		if !known {
+			j = len(found)
+			at[samePage(p.URL)] = j
+			found = append(found, candidate{url: p.URL})
+		}
+		f := &found[j]
+		f.fit, f.shelf = max(f.fit, fit), i+1
+		f.counts = f.fit == Fits
+		if p.Price != nil {
+			f.price = p.Price.AmountMinor
+		}
+	}
+	rank := func(c candidate) int {
+		switch {
+		case c.price > 0:
+			return 0
+		case c.shelf > 0:
+			return 1
+		}
+		return 2
+	}
+	slices.SortStableFunc(found, func(a, b candidate) int {
+		return cmp.Or(cmp.Compare(b.fit, a.fit), cmp.Compare(rank(a), rank(b)), cmp.Compare(a.price, b.price), cmp.Compare(a.shelf, b.shelf))
+	})
+	return found, nil
+}
+
+// samePage is an address without what does not change the page in any store
+// seen so far.
+func samePage(raw string) string {
+	raw, _, _ = strings.Cut(raw, "?")
+	return strings.TrimSuffix(strings.TrimPrefix(strings.TrimPrefix(raw, "https://"), "www."), "/")
+}
+
+func countFits(cs []candidate) (n int) {
+	for _, c := range cs {
+		if c.counts {
+			n++
+		}
+	}
+	return n
+}
+
+// pricesKnown reports whether the first that are read are known to be cheap.
+func pricesKnown(cs []candidate) bool {
+	for _, c := range cs[:min(len(cs), maxPages)] {
+		if c.price == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+// candidates scans the list for the addresses that fit q, the best first, and
+// for the category that fits it best. Those with the part number are all that
+// counts, when any address has it, and then no category is given.
+func (s *Store) candidates(ctx context.Context, q provider.SearchQuery) (best []candidate, category string, err error) {
 	f, err := os.Open(s.index())
 	if err != nil {
-		return nil, 0, fmt.Errorf("%w: %w", provider.ErrUnavailable, err)
+		return nil, "", fmt.Errorf("%w: %w", provider.ErrUnavailable, err)
 	}
 	defer func() { _ = f.Close() }()
 	var must []string
 	if s.cfg.Terms != nil {
 		must = s.cfg.Terms(q.Text)
 	}
-	var best []candidate
+	most := 0
 	lines := bufio.NewScanner(f)
 	lines.Buffer(nil, 1<<20)
 	for n := 0; lines.Scan(); n++ {
 		if n%10_000 == 0 && ctx.Err() != nil {
-			return nil, 0, ctx.Err()
+			return nil, "", ctx.Err()
 		}
 		line := lines.Text()
+		if n := s.lists(q.Text, line); n > most || n == most && n > 0 && len(line) < len(category) {
+			category, most = line, n
+		}
 		if !hasAll(line, must) || isSearch(line) {
 			continue
 		}
@@ -664,7 +809,7 @@ func (s *Store) candidates(ctx context.Context, q provider.SearchQuery) ([]candi
 		}
 	}
 	if err := lines.Err(); err != nil {
-		return nil, 0, fmt.Errorf("sitemap: %w", err)
+		return nil, "", fmt.Errorf("sitemap: %w", err)
 	}
 	ownHost := func(a, b string) int { // the address the store was named by comes first
 		is := func(u string) bool { return strings.HasPrefix(u, "https://"+s.cfg.Host+"/") }
@@ -695,14 +840,30 @@ func (s *Store) candidates(ctx context.Context, q provider.SearchQuery) ([]candi
 	})
 	// When no address has the part number, it may be in any page that fits.
 	known := slices.ContainsFunc(best, func(c candidate) bool { return c.number })
-	fit := 0
 	for i := range best {
 		c := &best[i]
-		if c.counts = c.fit == Fits && (c.number || !known); c.counts {
-			fit++
-		}
+		c.counts = c.fit == Fits && (c.number || !known)
 	}
-	return best[:min(len(best), maxTries)], fit, nil
+	if known {
+		category = ""
+	}
+	return best, category, nil
+}
+
+// maxCategoryWords is how many words the last part of a category's address
+// has at most. A product's has more, and is not compared.
+const maxCategoryWords = 4
+
+func (s *Store) lists(query, address string) int {
+	if s.cfg.Lists == nil {
+		return 0
+	}
+	path := strings.TrimSuffix(address, "/")
+	last := path[strings.LastIndexByte(path, '/')+1:]
+	if len(last) < 2 || strings.ContainsAny(last, "?%") || strings.Count(last, "-")+strings.Count(last, "_") >= maxCategoryWords || isSearch(address) {
+		return 0
+	}
+	return s.cfg.Lists(query, words(address), words("/"+last))
 }
 
 // hasAll is a cheap filter before the full comparison: a list has up to
