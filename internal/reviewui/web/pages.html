@@ -19,10 +19,22 @@
 </html>
 {{end}}
 
+{{define "left"}}<p class="total"><progress id="bar" value="{{.Done}}" max="{{.Of}}" aria-hidden="true"></progress> <span id="left">{{.Left}}</span></p>{{end}}
+
+{{define "guide"}}
+<summary>{{.W.GuideTitle}}</summary>
+<ul>
+{{- range .W.Guide}}
+<li>{{.}}</li>
+{{- end}}
+</ul>
+</details>{{end}}
+
 {{define "list"}}{{template "top" .}}
 <h1>{{.Title}}</h1>
 <p>{{.W.ListIntro}}</p>
-<p class="total"><progress value="{{.Done}}" max="{{.Of}}" aria-hidden="true"></progress> {{printf .W.AnsweredOf .Done .Of}}</p>
+<details class="guide"{{if not .Done}} open{{end}}>{{template "guide" .}}
+{{template "left" .}}
 <p>{{if .Next}}<a class="button main" href="/q?id={{.Next}}">{{if .Done}}{{.W.Continue}}{{else}}{{.W.Start}}{{end}}</a>{{else}}<a class="button main" href="/done">{{.W.SeeEnd}}</a>{{end}}</p>
 <ol class="queries">
 {{- range .Queries}}
@@ -34,7 +46,7 @@
 
 {{define "done"}}{{template "top" .}}
 <h1>{{.Title}}</h1>
-<p>{{.W.AllSaved}} {{printf .W.AnsweredOf .Done .Of}}.</p>
+<p>{{.W.AllSaved}} {{.Left}}.</p>
 {{if .Next -}}
 <p>{{.W.Missing}}</p>
 <ul class="queries">
@@ -49,6 +61,7 @@
 <h2>{{.W.NextSteps}}</h2>
 <ol>
 <li>{{.W.CloseStep}}</li>
+<li>{{.W.OtherSets}}</li>
 <li>{{.W.RunStep}} <code>commercebench pilot score</code></li>
 </ol>
 {{- end}}
@@ -64,6 +77,7 @@
 
 {{define "query"}}{{template "top" .}}
 <p class="quiet">{{printf .W.RequestOf .Number .Count}}</p>
+{{template "left" .}}
 <h1 lang="pt-BR">{{.Query.Request}}</h1>
 {{- with .Query.Rules}}
 <p id="rules">{{$.W.Rules}}:</p>
@@ -73,12 +87,13 @@
 {{- end}}
 </ul>
 {{- end}}
+<details class="guide">{{template "guide" .}}
 <details id="keys" hidden>
 <summary>{{.W.KeysTitle}}</summary>
 <p>{{.W.KeysText}}</p>
 <label><input type="checkbox" checked> {{.W.KeysOn}}</label>
 </details>
-<form id="answers" method="post" action="/q?id={{.Query.ID}}" autocomplete="off" data-saving="{{.W.Saving}}" data-saved="{{.W.Saved}}" data-failed="{{.W.SaveFailed}}">
+<form id="answers" method="post" action="/q?id={{.Query.ID}}" autocomplete="off" data-saving="{{.W.Saving}}" data-saved="{{.W.Saved}}" data-failed="{{.W.SaveFailed}}" data-others="{{.Others}}" data-of="{{.Of}}" data-left="{{.W.LeftOf}}" data-one="{{.W.LeftOne}}" data-none="{{.W.NothingLeft}}">
 <input type="hidden" name="csrf" value="{{.Token}}">
 <h2>{{.W.Offers}}</h2>
 {{- range $i, $o := .Offers}}
@@ -127,7 +142,7 @@
 {{template "bottom"}}{{end}}
 
 {{define "choice" -}}
-<fieldset>
+<fieldset{{if .Counts}} data-counts{{end}}>
 <legend>{{.Legend}}{{with .Help}} <span class="quiet">({{.}})</span>{{end}}</legend>
 <input type="hidden" name="was.{{.Name}}" value="{{.Value}}">
 <div class="options">
