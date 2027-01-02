@@ -122,6 +122,8 @@ type SearchOutput struct {
 	Partial     bool                          `json:"partial"`
 	Assessments map[string]resolve.Assessment `json:"assessments,omitempty"`
 	Rejected    int                           `json:"rejected_by_constraints"`
+	// Availability says what was found in words that cannot be taken for more.
+	Availability Availability `json:"availability"`
 
 	// dear are offers that were rejected for their price alone.
 	dear []commerce.Offer
@@ -165,7 +167,8 @@ func (s *Service) SearchProducts(ctx context.Context, in SearchInput) (SearchOut
 	if err != nil {
 		return SearchOutput{}, err
 	}
-	q.Kept = in.kept
+	known, forgot := s.known(ctx, q.Text)
+	q.Kept, q.Known = in.kept, known
 	res, err := s.Searcher.Search(ctx, q)
 	if err != nil {
 		return SearchOutput{}, invalid("%v", err)
@@ -186,12 +189,16 @@ func (s *Service) SearchProducts(ctx context.Context, in SearchInput) (SearchOut
 	for _, o := range res.Offers {
 		offers = append(offers, resolve.Freshen(o, now, s.ttlOf(o)))
 	}
+	var left []commerce.Offer
 	for _, o := range resolve.Merge(offers) {
 		o = sanitize(o)
 		if constrained {
 			a := resolve.Check(o, c)
 			if a.Verdict == resolve.Reject || c.NewOnly && titleSaysUsed(o.Title) {
 				out.Rejected++
+				if leftOut(o, c) {
+					left = append(left, o)
+				}
 				cheap := c
 				cheap.MaxPrice = nil
 				if c.MaxPrice != nil && resolve.Check(o, cheap).Verdict == resolve.Match && (!c.NewOnly || !titleSaysUsed(o.Title)) {
@@ -202,6 +209,10 @@ func (s *Service) SearchProducts(ctx context.Context, in SearchInput) (SearchOut
 			out.Assessments[o.ID] = a
 		}
 		out.Offers = append(out.Offers, o)
+	}
+	out.Availability = availabilityOf(in.Query, c, out.Offers, left, out.Sources)
+	if forgot != nil {
+		out.Availability.Limits = append(out.Availability.Limits, limitNoMemory)
 	}
 	s.record(ctx, out.Offers, q.CEP)
 	return out, nil

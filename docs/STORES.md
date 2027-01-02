@@ -45,6 +45,13 @@ In NixOS the same names go in `services.opencommerce-gateway-remote.catalogStore
 
 `silent` and `not-found` are not permission. They mean that nothing was found against it on the day in `checked`. Whether to read a store is your decision, and the gateway still obeys its robots.txt on each page. This is not legal advice.
 
+Two more things, when somebody looked:
+
+- `"lists": "for-sale"`: its sitemap leaves out what is sold out. Each answer says so, and the gateway looks for what it knew before ([ADR 0034](adr/0034-listings-that-are-known.md)).
+- `search_page`: the address of its own search, with `{words}`. Only if its robots.txt and its terms allow it. It is read when the sitemap has little of what is searched for.
+
+To teach the gateway a listing that no list has, read its page once with `verify_offer` at the local gateway. Searches find it from then on, those of remote agents too, when both use the same database.
+
 ## Live on 2027-01-02
 
 What the offers of a few pages stated, from all over the list of each store. A small sample shows what a store can state, and not how often.

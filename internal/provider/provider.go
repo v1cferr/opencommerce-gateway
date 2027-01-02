@@ -97,7 +97,28 @@ type SearchQuery struct {
 	// size of the pack. A source that reads only some of what fits reads those
 	// with the most first. It leaves nothing out.
 	Prefer func(title string) int
+	// Known are pages of products that the gateway read before, of any store. A
+	// source that reads pages reads its own again, if they fit and there is room.
+	Known []Listing
 }
+
+// Listing is the page of a product at a store, and the title it had.
+type Listing struct{ URL, Title string }
+
+// Coverage says what a source can find, whatever was asked. Without it, an empty
+// answer looks the same as a product that does not exist.
+type Coverage struct {
+	// Listed is how many pages the store lists, and ListedAt when that was read.
+	Listed   int        `json:"listed,omitempty"`
+	ListedAt *time.Time `json:"listed_at,omitempty"`
+	// Past is how many pages the store took off its list, and may still have.
+	Past int `json:"past_listed,omitempty"`
+	// ForSaleOnly is a store that lists nothing that is sold out.
+	ForSaleOnly bool `json:"for_sale_only,omitempty"`
+}
+
+// Coverer is a source that knows its coverage.
+type Coverer interface{ Coverage() Coverage }
 
 // Searcher finds offers for free text.
 type Searcher interface {

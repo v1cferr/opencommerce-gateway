@@ -2,7 +2,7 @@
 
 Research question: does a regionalized multi-provider, evidence-grounded pipeline improve useful commercial search precision over generalist systems in Brazil?
 
-It is not answered yet. There are five product cases and two lists to buy, no comparison with other systems and no human review. What exists shows that the path works from a person's words to an alert, and measures it. Why it is built like this: [ADR 0017](../adr/0017-commercebench.md) and [ADR 0018](../adr/0018-benchmark-cases.md).
+It is not answered yet. There are six product cases and two lists to buy, no comparison with other systems and no human review. What exists shows that the path works from a person's words to an alert, and measures it. Why it is built like this: [ADR 0017](../adr/0017-commercebench.md) and [ADR 0018](../adr/0018-benchmark-cases.md).
 
 ## Cases
 
@@ -17,6 +17,8 @@ A ready case has the ways to ask for the product, invented markets with a known 
 **OCB-BR-HW-010** asks for a mouse by its name alone, where the maker gives the versions names of their own. The maker and the names are invented, so that nothing can be learned by heart.
 
 **OCB-BR-HW-011** is for validation, in a category that no other ready case has. An assistant that had not read the matching code wrote it, and committed the right answers before the gateway ran on it. On 2027-01-01 it passed 12 of 17 scenarios. The other five are known failures. Whoever changes the gateway should not open the case: its scenarios have names that do not say what is in them.
+
+**OCB-BR-HW-012** asks for a graphics card that exists and is sold out, after a real mistake: a store had it, and the answer read as if nobody did. Its days take the page off the list of the store and bring it back. A step can say which pages have to be shown as sold out, whatever the way to ask.
 
 **OCB-BR-GROCERY-001** is a list: condensed milk, cream in a can, milk, eggs, sugar and Nescau, for a frozen dessert. The gateway plans in which market to buy all of it for the least money, with pack sizes, delivery, minimum orders and coupons. The amounts are of a real recipe. Spoons of sugar and Nescau are turned into grams with the table of household measures of IBGE, and cream in a carton waits for the person to agree. **OCB-BR-GROCERY-009** is another list, for validation, written before the gateway ran on it. Lists run in invented markets only: no real one tells us its fees yet ([ADR 0021](../adr/0021-baskets.md)).
 

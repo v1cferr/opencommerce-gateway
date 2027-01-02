@@ -40,5 +40,6 @@ supersedes it.
 | [0031](0031-stores-on-tray.md)                 | Ask Tray twice, under one limit for all of its stores   | Proposed |
 | [0032](0032-what-a-vtex-page-says.md)          | On VTEX, the page says what each price is               | Proposed |
 | [0033](0033-a-rule-for-each-source.md)         | Each source says what may be kept, and for how long     | Proposed |
+| [0034](0034-listings-that-are-known.md)        | Sold out is found again, and not found has limits       | Proposed |
 
 Template: Context, Decision, Alternatives considered, Consequences.

@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -265,5 +266,59 @@ func TestHistoryIgnoresWhatIsNotAChange(t *testing.T) {
 	}
 	if n := rows(); n != 2 {
 		t.Errorf("a late observation of a known state added a row: %d rows", n)
+	}
+}
+
+// Pages that were read before are found by the words of their titles.
+func TestKnownListings(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	n := time.Now().UnixNano()
+	title := func(text string) *commerce.Field[string] {
+		f := commerce.Known(commerce.StatusVerified, text, "e1")
+		return &f
+	}
+	now := time.Now().UTC().Truncate(time.Microsecond)
+	var all []commerce.Offer
+	for i, c := range []struct {
+		title string
+		age   time.Duration
+	}{
+		{"Placa de Vídeo ASRock Arc B580 Steel Legend", time.Hour},
+		{"Placa de Vídeo ASRock Arc B-580 Challenger", 48 * time.Hour},
+		{"Placa de Vídeo ASRock Arc B580 antiga", listingAge + time.Hour},
+		{"Placa de Vídeo ASRock Arc A380", time.Hour},
+	} {
+		o := observed(fmt.Sprintf("known:%d:%d", n, i), now.Add(-c.age), 189990, commerce.StockOutOfStock)
+		o.URL, o.Title = fmt.Sprintf("https://loja.example/known/%d/%d", n, i), title(c.title)
+		all = append(all, o)
+	}
+	// The same page again, later and with another price, is one listing.
+	again := all[1]
+	again.ObservedAt = now.Add(-24 * time.Hour)
+	again.PixPrice = commerce.Unknown[commerce.Money]()
+	if err := errors.Join(s.RecordOffers(ctx, all), s.RecordOffers(ctx, []commerce.Offer{again})); err != nil {
+		t.Fatal(err)
+	}
+	mine := func(ls []provider.Listing) (out []string) {
+		for _, l := range ls {
+			if strings.Contains(l.URL, fmt.Sprintf("/known/%d/", n)) {
+				out = append(out, l.Title)
+			}
+		}
+		return out
+	}
+	got, err := s.KnownListings(ctx, []string{"video", "arc", "b580"}, 1000)
+	if want := []string{*all[0].Title.Value, *all[1].Title.Value}; err != nil || !slices.Equal(mine(got), want) {
+		t.Errorf("got %q, %v", mine(got), err)
+	}
+	// What a caller writes is text, and not a pattern.
+	for _, terms := range [][]string{{"%"}, {"_"}, {`\\`}, nil} {
+		if got, err := s.KnownListings(ctx, terms, 10); err != nil || len(got) != 0 {
+			t.Errorf("%q: %v, %v", terms, got, err)
+		}
+	}
+	if got, err := s.KnownListings(ctx, []string{"asrock"}, 1); err != nil || len(got) != 1 {
+		t.Errorf("limit: %v, %v", got, err)
 	}
 }

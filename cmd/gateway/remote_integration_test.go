@@ -15,6 +15,7 @@ import (
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
 	"github.com/v1cferr/opencommerce-gateway/internal/config"
+	"github.com/v1cferr/opencommerce-gateway/internal/mcpserver"
 	"github.com/v1cferr/opencommerce-gateway/internal/postgres"
 	"github.com/v1cferr/opencommerce-gateway/internal/postgres/pgtest"
 	"github.com/v1cferr/opencommerce-gateway/internal/service"
@@ -57,10 +58,11 @@ func TestRemoteReadsWithItsOwnRole(t *testing.T) {
 	})
 
 	price, _ := commerce.New(34990, commerce.BRL)
+	title := commerce.Known(commerce.StatusVerified, "Fone Exemplo ZX-900", "e1")
 	at := time.Now().UTC().Truncate(time.Second)
 	store := postgres.NewOfferStore(admin)
 	o := commerce.Offer{
-		SchemaVersion: commerce.SchemaVersion, ID: "remote:1", URL: "https://loja.example/p/1", ObservedAt: at,
+		SchemaVersion: commerce.SchemaVersion, ID: "remote:1", URL: "https://loja.example/p/1", ObservedAt: at, Title: &title,
 		Merchant:  commerce.Merchant{ID: "loja.example", Name: "Loja", Domain: "loja.example"},
 		ListPrice: commerce.Known(commerce.StatusVerified, price, "e1"), PixPrice: commerce.Unknown[commerce.Money](),
 		Installments: commerce.Unknown[commerce.InstallmentPlan](), Stock: commerce.Unknown[commerce.StockState](),
@@ -102,6 +104,14 @@ func TestRemoteReadsWithItsOwnRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reader.Close()
+	// Its searches look again at what the local gateway read, and keep nothing.
+	known, ok := mcpserver.RemoteService(&service.Service{Store: postgres.NewOfferStore(reader)}).Store.(service.ListingStore)
+	if !ok {
+		t.Fatal("remote searches cannot ask for known listings")
+	}
+	if got, err := known.KnownListings(ctx, []string{"zx900"}, 5); err != nil || len(got) != 1 || got[0].URL != o.URL {
+		t.Errorf("known listings: %v, %v", got, err)
+	}
 	for _, table := range []string{"watches", "alerts", "delivery_observations"} {
 		if _, err := reader.Exec(ctx, `SELECT count(*) FROM commerce.`+table); err == nil || !strings.Contains(err.Error(), "permission denied") {
 			t.Errorf("%s: %v", table, err)

@@ -603,16 +603,11 @@ func TestCallsAtTheSameTime(t *testing.T) {
 func TestACallEnds(t *testing.T) {
 	p := start(t, func(l *Limits) { l.Timeout = 50 * time.Millisecond })
 	p.shop.search = func(ctx context.Context) error {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-time.After(10 * time.Second):
-			return nil
-		}
+		<-ctx.Done() // without a limit it would wait for ever
+		return ctx.Err()
 	}
-	begin := time.Now()
-	if r := call(t, p.as(p.add("a")), "search_products", mouse); !r.IsError || time.Since(begin) > 5*time.Second {
-		t.Errorf("after %v: %s", time.Since(begin), text(r))
+	if r := call(t, p.as(p.add("a")), "search_products", mouse); !r.IsError {
+		t.Error(text(r))
 	}
 }
 

@@ -108,7 +108,9 @@ type Verdict struct {
 	GotPick    string              `json:"got_pick"`
 	WantAlerts []monitor.AlertKind `json:"want_alerts"`
 	GotAlerts  []monitor.AlertKind `json:"got_alerts"`
-	Pass       bool                `json:"pass"`
+	// NotShown are sold-out pages that a way to ask did not show.
+	NotShown []string `json:"not_shown,omitempty"`
+	Pass     bool     `json:"pass"`
 }
 
 // ScenarioStart is the first day of every scenario: runs are repeatable.
@@ -171,6 +173,12 @@ func (r *Result) scenario(ctx context.Context, c Case, s Scenario, m *inference.
 	for i, st := range s.Steps {
 		clock = ScenarioStart.Add(time.Duration(i) * Day)
 		market.Set(st)
+		// As a gateway does each day. A store that is down keeps its list.
+		for _, l := range stores {
+			if err := l.Refresh(ctx); err != nil {
+				return err
+			}
+		}
 		var truth []Truth
 		for _, o := range st.Offers {
 			t := o.truth()
@@ -190,6 +198,11 @@ func (r *Result) scenario(ctx context.Context, c Case, s Scenario, m *inference.
 			if qi == 0 && a.Output.Pick != nil {
 				v.GotPick = a.Output.Pick.Offer.URL
 			}
+			for _, page := range st.SoldOut {
+				if !slices.ContainsFunc(a.Output.SoldOut, func(x service.SoldOut) bool { return x.URL == "https://"+page }) {
+					v.NotShown = append(v.NotShown, q.Name+": "+page)
+				}
+			}
 			r.Answers = append(r.Answers, a)
 		}
 		if _, err := sched.Tick(ctx); err != nil {
@@ -200,7 +213,7 @@ func (r *Result) scenario(ctx context.Context, c Case, s Scenario, m *inference.
 			v.GotAlerts = append(v.GotAlerts, a.Kind)
 		}
 		seen = len(all)
-		v.Pass = v.GotPick == v.WantPick && slices.Equal(v.GotAlerts, v.WantAlerts)
+		v.Pass = v.GotPick == v.WantPick && slices.Equal(v.GotAlerts, v.WantAlerts) && len(v.NotShown) == 0
 		r.Verdicts = append(r.Verdicts, v)
 	}
 	r.Requests += market.Requests()

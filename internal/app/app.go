@@ -10,6 +10,7 @@ import (
 	"log/slog"
 	"math"
 	"net/url"
+	"slices"
 	"time"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/config"
@@ -226,8 +227,16 @@ func Store(host string, domains []string, dir string, logger *slog.Logger, o Opt
 func discovery(cfg config.Config, logger *slog.Logger, o Options) ([]*sitemap.Store, error) {
 	var out []*sitemap.Store
 	pages, files := clients(cfg.EgressAllowedDomains, o)
+	catalog, err := stores.Catalog()
+	if err != nil {
+		return nil, err
+	}
 	for _, h := range cfg.DiscoveryStores {
-		st, err := sitemap.New(sitemap.Config{Host: h, Dir: cfg.DiscoveryDir, Pages: pages, Files: files, Fits: service.AddressFit, Terms: service.AddressTerms, Lists: service.CategoryFit, Logger: logger, Now: o.Now, Gap: o.Gap, Patient: o.Patient})
+		var about stores.Store // empty for a store that is not in the catalog
+		if i := slices.IndexFunc(catalog, func(s stores.Store) bool { return s.Host == h }); i >= 0 {
+			about = catalog[i]
+		}
+		st, err := sitemap.New(sitemap.Config{Host: h, SearchPage: about.SearchPage, ForSaleOnly: about.Lists == stores.ForSale, Dir: cfg.DiscoveryDir, Pages: pages, Files: files, Fits: service.AddressFit, Terms: service.AddressTerms, Lists: service.CategoryFit, Logger: logger, Now: o.Now, Gap: o.Gap, Patient: o.Patient})
 		if err != nil {
 			return nil, err
 		}
