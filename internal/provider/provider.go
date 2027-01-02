@@ -93,6 +93,10 @@ type SearchQuery struct {
 	// Kept is a search whose answer is kept, as for a watch. Sources that do not
 	// allow it are not asked.
 	Kept bool
+	// Prefer, when set, says how well a title serves beyond Text, such as the
+	// size of the pack. A source that reads only some of what fits reads those
+	// with the most first. It leaves nothing out.
+	Prefer func(title string) int
 }
 
 // Searcher finds offers for free text.

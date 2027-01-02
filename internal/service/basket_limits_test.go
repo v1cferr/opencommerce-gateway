@@ -246,3 +246,30 @@ func TestTheSearchesOfAListAreBrief(t *testing.T) {
 		t.Errorf("brief = %v", brief)
 	}
 }
+
+// A store reads a few pages of each thing, so it is told which to read first.
+func TestTheSearchesOfAListSayWhatServes(t *testing.T) {
+	var got provider.SearchQuery
+	s := &Service{Searcher: searcher(func(_ context.Context, q provider.SearchQuery) federation.Result {
+		got = q
+		return sells(q)
+	})}
+	need := BasketNeed{Name: "coffee", BasketWant: BasketWant{Query: "café", Amount: "500 g", Not: []string{"solúvel"}}}
+	if _, err := s.PlanBasket(context.Background(), BasketInput{Needs: []BasketNeed{need}}); err != nil || got.Prefer == nil {
+		t.Fatalf("no preference, %v", err)
+	}
+	order := []string{"cafe soluvel serra 500g", "cafe serra 50g", "cafe serra 250g", "cafe serra 500g"}
+	for i := range order[1:] {
+		if a, b := got.Prefer(order[i]), got.Prefer(order[i+1]); a >= b {
+			t.Errorf("%q has %d, and %q %d", order[i], a, order[i+1], b)
+		}
+	}
+	for _, same := range []string{"7881796 cafe serra 500g", "cafe serra 500g 16864", "cafe serra 500 g tipo 1"} {
+		if a, b := got.Prefer(same), got.Prefer("cafe serra 500g"); a != b {
+			t.Errorf("%q has %d, not %d", same, a, b)
+		}
+	}
+	if _, err := s.SearchProducts(context.Background(), SearchInput{Query: "café"}); err != nil || got.Prefer != nil {
+		t.Errorf("a search alone prefers nothing, %v", err)
+	}
+}

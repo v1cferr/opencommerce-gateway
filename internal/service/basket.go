@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -298,6 +299,32 @@ func (w BasketWant) queries() []string {
 		qs = append(qs, q)
 	}
 	return qs
+}
+
+// code is a number that stores put at either end of an address.
+var code = regexp.MustCompile(`^\d{3,} | \d{3,}$`)
+
+// prefers tells a source which pages to read first, from the words of their
+// addresses: packs of the size that is wanted, then those near it, and last
+// what the list does not want. What an address says decides nothing else.
+func (w BasketWant) prefers() func(title string) int {
+	want, err := basket.ParseAmount(w.Amount)
+	return func(title string) int {
+		title = code.ReplaceAllString(title, "")
+		in := words(title)
+		size, ok := basket.SizeOf(title)
+		switch {
+		case slices.ContainsFunc(w.Not, func(n string) bool { return follows(in, words(n)) }):
+			return -1
+		case err != nil || !ok || size.Unit != want.Unit:
+			return 0
+		case size == want:
+			return 2
+		case size.N >= want.N/2 && size.N <= 2*want.N:
+			return 1
+		}
+		return 0
+	}
 }
 
 // short refuses a text of the caller that is longer than it can need to be.
@@ -691,7 +718,7 @@ func (s *Service) basketOffers(ctx context.Context, need string, w BasketWant, c
 		res := SearchOutput{Partial: true}
 		if ctx.Err() == nil {
 			var err error
-			if res, err = s.SearchProducts(ctx, SearchInput{Query: q, CEP: cep, Limit: MaxResults, NewOnly: true, brief: true}); err != nil {
+			if res, err = s.SearchProducts(ctx, SearchInput{Query: q, CEP: cep, Limit: MaxResults, NewOnly: true, brief: true, prefer: w.prefers()}); err != nil {
 				return nil, err
 			}
 		}

@@ -108,8 +108,10 @@ type SearchInput struct {
 	MPN      string `json:"mpn,omitempty" jsonschema:"optional manufacturer part number, e.g. AB01-04640100"`
 	NewOnly  bool   `json:"new_only,omitempty" jsonschema:"leave out offers stated as used or refurbished"`
 
-	brief bool // see provider.SearchQuery
-	kept  bool // the answer will be kept, so only offers that may be
+	// See provider.SearchQuery.
+	brief  bool
+	kept   bool
+	prefer func(title string) int
 }
 
 // SearchOutput is a possibly partial, evidence-backed answer.
@@ -126,7 +128,7 @@ type SearchOutput struct {
 }
 
 func (in SearchInput) parse() (provider.SearchQuery, resolve.Constraints, error) {
-	q := provider.SearchQuery{Text: strings.TrimSpace(in.Query), Limit: in.Limit, Brief: in.brief}
+	q := provider.SearchQuery{Text: strings.TrimSpace(in.Query), Limit: in.Limit, Brief: in.brief, Prefer: in.prefer}
 	if n := utf8.RuneCountInString(q.Text); n == 0 || n > MaxQueryRunes {
 		return q, resolve.Constraints{}, invalid("query must have 1 to %d characters", MaxQueryRunes)
 	}
