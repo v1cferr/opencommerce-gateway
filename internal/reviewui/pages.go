@@ -1,6 +1,7 @@
 package reviewui
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 )
@@ -14,6 +15,7 @@ type view struct {
 	// The list and the last page.
 	Queries  []row
 	Done, Of int
+	Others   int    // questions without an answer on the other pages
 	Next     string // ID of the first query with something to answer
 	Path     string
 
@@ -40,9 +42,21 @@ type offer struct {
 	Note       note
 }
 
+// Left is how much there is still to answer.
+func (v view) Left() string {
+	switch v.Of - v.Done {
+	case 0:
+		return fmt.Sprintf(v.W.NothingLeft, v.Of)
+	case 1:
+		return fmt.Sprintf(v.W.LeftOne, v.Of)
+	}
+	return fmt.Sprintf(v.W.LeftOf, v.Of-v.Done, v.Of)
+}
+
 // choice is a question with its radio buttons.
 type choice struct {
 	W            words
+	Counts       bool // it is part of the progress: the others are optional
 	Name, Value  string
 	Legend, Help string
 	Yes, No      string
@@ -92,10 +106,13 @@ func (s *server) show(w http.ResponseWriter, r *http.Request) {
 	about := now.Queries[q.ID]
 	v := view{
 		W: words, Title: q.Request, Query: q, Number: i + 1, Count: len(s.sheet.Queries), Token: s.token,
-		Clear:         choice{words, "clear", about.Clear, words.Clear, words.ClearHelp, words.ClearYes, words.ClearNo},
-		MissingBetter: choice{words, "missing_better", about.MissingBetter, words.MissingBetter, words.Optional, words.Yes, words.No},
+		Clear:         choice{words, true, "clear", about.Clear, words.Clear, words.ClearHelp, words.ClearYes, words.ClearNo},
+		MissingBetter: choice{words, false, "missing_better", about.MissingBetter, words.MissingBetter, words.Optional, words.Yes, words.No},
 		Note:          note{words, "note", about.Note, words.Note, "", maxNote},
 	}
+	v.Done, v.Of = now.Progress(s.sheet)
+	done, of := now.progress(q)
+	v.Others = v.Of - v.Done - (of - done)
 	for _, it := range q.Items {
 		a := now.Items[it.ID]
 		legend := words.Matches
@@ -108,8 +125,8 @@ func (s *server) show(w http.ResponseWriter, r *http.Request) {
 		}
 		v.Offers = append(v.Offers, offer{
 			Item: it, Link: link, Shop: shop,
-			Matches:  choice{words, "matches." + it.ID, a.Matches, legend, "", words.Yes, words.No},
-			WouldBuy: choice{words, "would_buy." + it.ID, a.WouldBuy, words.WouldBuy, words.Optional, words.Yes, words.No},
+			Matches:  choice{words, true, "matches." + it.ID, a.Matches, legend, "", words.Yes, words.No},
+			WouldBuy: choice{words, false, "would_buy." + it.ID, a.WouldBuy, words.WouldBuy, words.Optional, words.Yes, words.No},
 			Note:     note{words, "note." + it.ID, a.Note, words.Note, it.Title, maxNote},
 		})
 	}

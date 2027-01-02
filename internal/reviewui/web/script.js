@@ -11,6 +11,16 @@
   // A page kept by the browser shows what was there before the last save.
   addEventListener('pageshow', (e) => { if (e.persisted) location.reload(); });
 
+  // How much is left, as the server counts it. Only for what was saved.
+  const left = () => {
+    const open = [...form.querySelectorAll('fieldset[data-counts]')].filter((f) => f.querySelector('input:checked').value === '').length;
+    const n = Number(form.dataset.others) + open;
+    const of = Number(form.dataset.of);
+    const text = n > 1 ? form.dataset.left.replace('%d', n) : form.dataset[n ? 'one' : 'none'];
+    document.querySelector('#left').textContent = text.replace('%d', of);
+    document.querySelector('#bar').value = of - n;
+  };
+
   let dirty = false;
   let leaving = false;
   let running = null;
@@ -41,6 +51,7 @@
       }
     }
     say('saved');
+    left();
   };
 
   const save = () => {

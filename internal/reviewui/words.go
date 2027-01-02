@@ -12,6 +12,9 @@ type words struct {
 
 	ListTitle, ListIntro, Start, Continue, SeeEnd string
 	AnsweredOf, Finished                          string // printf: done, of
+	LeftOf, LeftOne, NothingLeft                  string // printf: left, of; and only of
+	GuideTitle                                    string
+	Guide                                         []string
 
 	RequestOf, Rules                    string // RequestOf is printf: number, count
 	NothingFound, Offers, NoTitle       string
@@ -30,6 +33,7 @@ type words struct {
 	DoneTitle, AllSaved, Missing        string
 	Later, ThankYou, NextSteps          string
 	CloseStep, RunStep, ToList, KeptIn  string
+	OtherSets                           string
 
 	Problem, OldPage, BadForm, NotFound, NotSaved string
 }
@@ -44,6 +48,22 @@ var portuguese = words{
 	SeeEnd:     "Ver o que fazer agora",
 	AnsweredOf: "Respostas: %d de %d",
 	Finished:   "Pronto",
+
+	LeftOf:      "Faltam %d de %d respostas",
+	LeftOne:     "Falta 1 de %d respostas",
+	NothingLeft: "Todas as %d respostas foram dadas",
+	GuideTitle:  "Como classificar cada oferta",
+	Guide: []string{
+		"Sim: é o produto pedido, com o que \"A oferta precisa ter\" diz sobre ele.",
+		"Não: é outro produto, ou falta nele pelo menos um desses pontos, mesmo que seja uma boa oferta.",
+		"Não sei: use só se nem a página da loja esclarece. Uma oferta sem sim ou não pode deixar o pedido inteiro fora da conta.",
+		"Pontos sobre como mostrar o preço, as parcelas ou o frete falam da resposta do programa, e não da oferta. Não responda \"não\" por causa deles.",
+		"Lista de compras: uma embalagem menor que o pedido serve, porque dá para levar mais de uma.",
+		"Preço e estoque: valem os que estão aqui, lidos na data mostrada. A loja pode mostrar outros hoje. Uma oferta esgotada é \"sim\" quando é o produto certo, a não ser que \"A oferta precisa ter\" peça que esteja disponível.",
+		"Limite de preço: se o pedido tem um e ele não está em \"A oferta precisa ter\", não responda \"não\" só por causa do preço. O programa confere o limite sozinho.",
+		"Opção melhor: responda \"sim\" só se você conhece uma de verdade que não está na página.",
+		"Ninguém diz aqui quem sugeriu cada oferta, e a ordem não significa nada. Julgue cada uma por si.",
+	},
 
 	RequestOf:     "Pedido %d de %d",
 	Rules:         "A oferta precisa ter",
@@ -88,7 +108,8 @@ var portuguese = words{
 	ThankYou:  "Você respondeu tudo. Obrigado!",
 	NextSteps: "O que fazer agora",
 	CloseStep: "Volte ao terminal e aperte Ctrl+C para fechar esta página.",
-	RunStep:   "Para ver o resultado, rode com a mesma pasta:",
+	OtherSets: "Se houver outro conjunto para avaliar, avalie antes de ver o resultado: ele mostra como cada estratégia foi, e isso influencia quem ainda vai julgar.",
+	RunStep:   "Depois de todos os conjuntos, para ver o resultado, rode com a pasta de cada um:",
 	ToList:    "Voltar para a lista",
 	KeptIn:    "Arquivo das respostas:",
 
@@ -109,6 +130,22 @@ var english = words{
 	SeeEnd:     "See what to do next",
 	AnsweredOf: "Answers: %d of %d",
 	Finished:   "Done",
+
+	LeftOf:      "%d of %d answers left",
+	LeftOne:     "1 of %d answers left",
+	NothingLeft: "All %d answers were given",
+	GuideTitle:  "How to judge each offer",
+	Guide: []string{
+		"Yes: it is the product that was asked for, with what \"The offer must have\" says about it.",
+		"No: it is another product, or misses at least one of those points, even if it is a good offer.",
+		"Not sure: only when not even the page of the store makes it clear. An offer without a yes or a no can leave the whole request out of the count.",
+		"Points about how to show the price, the instalments or the delivery are about the answer of the program, and not about the offer. Do not say \"no\" because of them.",
+		"Shopping list: a pack smaller than what was asked for fits, because one can take more than one.",
+		"Price and stock: the ones here count, as read on the date shown. The store may show others today. An offer that is sold out is a \"yes\" when it is the right product, unless \"The offer must have\" asks for it to be available.",
+		"Price limit: if the request has one that is not under \"The offer must have\", do not say \"no\" only because of the price. The program checks the limit by itself.",
+		"Better option: say \"yes\" only if you really know one that is not on the page.",
+		"Nothing here says who proposed an offer, and the order means nothing. Judge each by itself.",
+	},
 
 	RequestOf:     "Request %d of %d",
 	Rules:         "The offer must have",
@@ -153,7 +190,8 @@ var english = words{
 	ThankYou:  "You answered everything. Thank you!",
 	NextSteps: "What to do now",
 	CloseStep: "Go back to the terminal and press Ctrl+C to close this page.",
-	RunStep:   "To see the result, run this with the same folder:",
+	OtherSets: "If there is another set to judge, judge it before you see the result: it shows how each strategy did, which sways whoever still has to judge.",
+	RunStep:   "After all sets, to see the result, run this with the folder of each:",
 	ToList:    "Back to the list",
 	KeptIn:    "File of the answers:",
 

@@ -1,0 +1,83 @@
+# yaml-language-server: $schema=../schema/v1/case.schema.json
+schema_version: commercebench/v1
+id: OCB-BR-HW-010
+version: 1
+status: ready
+domain: goods
+category: peripherals
+split: development
+title: A mouse whose maker gives its versions names of their own
+request: Quero o mouse Zentro Falco V3, e não outra versão dele.
+assumptions:
+  - "The maker, the mouse and its versions are invented: no list can have their names."
+
+acceptance:
+  - id: exact-version
+    text: Another version is never recommended, also when only its maker uses its name and the person gives no part number.
+    scenarios: [versions are cheaper, only another version is sold, the name of the version is further on, a later generation is cheaper]
+  - id: same-product
+    text: Colours, how it connects, words that describe it, its part number and its maker do not make another product.
+    scenarios: [words that describe the product]
+  - id: same-item
+    text: A name that nobody knows does not matter when the GTIN is the one of the product.
+    scenarios: [an unknown word and the GTIN of the product]
+
+queries:
+  - name: words, item price
+    query: mouse zentro falco v3
+    alternatives: 20
+
+watch:
+  query: mouse zentro falco v3
+  target_price: "300.00"
+
+scenarios:
+  - name: versions are cheaper
+    regression_of: "OCB-BR-HW-001, 2026-12-31. Without a part number, a version passed for the model when its name was one that only its maker uses."
+    steps:
+      - offers:
+          - &falco {page: loja-norte.example/mouse-zentro-falco-v3-preto, title: "Mouse Gamer Zentro Falco V3, 30.000 DPI, Preto", price: "389.00", match: true}
+          - {page: loja-norte.example/mouse-zentro-falco-v3-hyperglide, title: Mouse Gamer Zentro Falco V3 HyperGlide, price: "199.00"}
+          - {page: loja-sul.example/mouse-zentro-falco-v3-wireless-hyperglide, title: Mouse Zentro Falco V3 Wireless HyperGlide, price: "189.00"}
+          - {page: loja-sul.example/mouse-zentro-falco-v3-basilar, title: Mouse Zentro Falco V3 Basilar com fio, price: "99.00"}
+          - {page: loja-sul.example/mouse-zentro-falco-v3-pro, title: Mouse Zentro Falco V3 Pro, price: "250.00"}
+          - {page: loja-sul.example/mouse-zentro-falco-v2, title: Mouse Zentro Falco V2, price: "120.00"}
+        pick: loja-norte.example/mouse-zentro-falco-v3-preto
+
+  - name: only another version is sold
+    steps:
+      - offers:
+          - {page: loja-norte.example/mouse-zentro-falco-v3-hyperglide, title: Mouse Gamer Zentro Falco V3 HyperGlide, price: "199.00"}
+
+  - name: the name of the version is further on
+    steps:
+      - offers:
+          - *falco
+          - {page: loja-sul.example/mouse-zentro-falco-v3-hyperglide, title: Mouse Zentro Falco V3 HyperGlide, price: "199.00"}
+          - {page: loja-leste.example/mouse-zentro-falco-v3-sem-fio-hyperglide, title: "Mouse Zentro Falco V3, sem fio, HyperGlide", price: "179.00"}
+        pick: loja-norte.example/mouse-zentro-falco-v3-preto
+
+  - name: a later generation is cheaper
+    steps:
+      - offers:
+          - *falco
+          - {page: loja-sul.example/mouse-zentro-falco-v3-ii, title: Mouse Zentro Falco V3 II, price: "199.00"}
+          - {page: loja-leste.example/mouse-zentro-falco-v3-2a-geracao, title: Mouse Zentro Falco V3 2ª Geração, price: "179.00"}
+        pick: loja-norte.example/mouse-zentro-falco-v3-preto
+
+  - name: words that describe the product
+    steps:
+      - offers:
+          - {page: loja-norte.example/mouse-zentro-falco-v3-ultraleve-branco, title: Mouse Zentro Falco V3 Ultraleve Branco, price: "279.00", match: true}
+          - {page: loja-sul.example/zentro-falco-v3-mouse-gamer-com-fio, title: Zentro Falco V3 Mouse Gamer com fio, price: "289.00", match: true}
+          - {page: loja-leste.example/mouse-zentro-falco-v3-zf01-0300100, title: Mouse Zentro Falco V3 ZF01-0300100, price: "299.00", match: true}
+        pick: loja-norte.example/mouse-zentro-falco-v3-ultraleve-branco
+        alerts: [below_target]
+
+  - name: an unknown word and the GTIN of the product
+    steps:
+      - offers:
+          - {page: loja-norte.example/mouse-zentro-falco-v3, title: Mouse Zentro Falco V3, gtin: "7891234567895", price: "389.00", match: true}
+          - {page: loja-sul.example/mouse-zentro-falco-v3-ergoforma, title: Mouse Zentro Falco V3 Ergoforma, gtin: "7891234567895", price: "290.00", match: true}
+        pick: loja-sul.example/mouse-zentro-falco-v3-ergoforma
+        alerts: [below_target]

@@ -61,6 +61,7 @@ services:
       # Hosts whose sitemap is read to find products, and where their page
       # lists are kept.
       OCG_DISCOVERY_STORES: ${OCG_DISCOVERY_STORES:-}
+      OCG_STORES: ${OCG_STORES:-}
       OCG_DISCOVERY_DIR: /var/lib/opencommerce/discovery
       OCG_WATCH_INTERVAL: ${OCG_WATCH_INTERVAL:-}
       OCG_MAX_WATCHES: ${OCG_MAX_WATCHES:-}

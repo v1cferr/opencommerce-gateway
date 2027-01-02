@@ -62,6 +62,9 @@ type SearchQuery struct {
 	Region Region
 	CEP    commerce.CEP
 	Limit  int
+	// Brief is one of many searches for the same answer, such as a shopping
+	// list: it leaves time for the others.
+	Brief bool
 }
 
 // Searcher finds offers for free text.
