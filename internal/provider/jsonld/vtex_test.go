@@ -218,6 +218,22 @@ func TestFastStoreSaysWhatACardPays(t *testing.T) {
 	}
 }
 
+// A price that the page hides until it knows the region is for nobody yet, also
+// when the data of the page has it.
+func TestVTEXHidesAPriceUntilItKnowsTheRegion(t *testing.T) {
+	const ask = `<p>Informe seu CEP para ver os preços</p>`
+	io := ioPage(one(ioSeller{name: "Loja", price: "30.99", spot: "27.89", pix: "27.89", quantity: 10, parts: 3}))
+	for name, body := range map[string]string{
+		"IO":        strings.Replace(io, "<body>", "<body>"+ask, 1),
+		"FastStore": fastPage("50.58", `{"price":50.58,"sellingPrice":52.69}`, ask),
+	} {
+		o := vtexOffer(t, vtexURL, body)
+		if o.ListPrice.Status != commerce.StatusUnknown || o.PixPrice.Status != commerce.StatusUnknown || o.Installments.Status != commerce.StatusUnknown {
+			t.Errorf("%s: list %+v, Pix %+v, plan %+v", name, o.ListPrice, o.PixPrice, o.Installments)
+		}
+	}
+}
+
 // Some stores escape the text in their structured data as if it were HTML.
 func TestTitleWithoutEntities(t *testing.T) {
 	body := strings.Replace(shopPage("100.00", "", ""), "Mouse Exemplo M3", "Monitor 24&quot; &amp; Cabo", 1)
