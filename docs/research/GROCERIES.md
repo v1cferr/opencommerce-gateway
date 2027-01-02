@@ -1,8 +1,8 @@
 # A supermarket for a whole basket
 
-Looked at on 2027-01-01, for issues #46 and #51. The question: can this gateway price a complete grocery list at one supermarket in Brazil, within that shop's rules?
+Looked at on 2027-01-01, for issues #46 and #51. The part on the interior of São Paulo is of 2027-01-02. The question: can this gateway price a complete grocery list at one supermarket in Brazil, within that shop's rules?
 
-**Yes for the items, and not yet for what is paid.** Comper and Fort Atacadista gave all of a list of ten common things, with price, stock and pack size. Their delivery and service fees are not on the pages that were read, so the gateway gives no total, and says why. Neither sells in the interior of São Paulo.
+**Yes for the items, and not yet for what is paid.** Comper and Fort Atacadista gave all of a list of ten common things, with price, stock and pack size. Their delivery and service fees are not on the pages that were read, so the gateway gives no total, and says why. Neither sells in the interior of São Paulo. There the best lead is [Shopper](#shopper-the-one-to-try-first), and nobody has tried it yet.
 
 ## The best candidate
 
@@ -14,11 +14,60 @@ Looked at on 2027-01-01, for issues #46 and #51. The question: can this gateway 
 
 Both show the price of a shop that the site picks for a visitor who chose none, in Mato Grosso do Sul and in Santa Catarina. Somebody elsewhere pays another price, or cannot buy.
 
-## The cheapest way to the interior of São Paulo
+## The interior of São Paulo
 
-**A written permission of Super Pague Menos.** Its [terms](https://www.superpaguemenos.com.br/termos-e-condicoes-de-uso) allow no other use of its content. It is the only shop whose flat delivery fee was found: R$ 17.90, within 7.5 km ([policy](https://www.superpaguemenos.com.br/politica-de-entrega-e-retirada)), so its list could have a real total. Whether its product pages can be read was not tried.
+Read on 2027-01-02. No account was made, no terms were accepted, and no postal code was sent to a shop. So no list was priced here.
 
-After it: São Vicente, whose terms are silent and whose sitemap answers with an error, and Coop, whose page of terms is empty. Savegnago and Covabra are in another piece of work.
+| Way                                     | What it gives                                                       | What is missing                                                                     | Verdict                          |
+| --------------------------------------- | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------- | -------------------------------- |
+| Shopper, by its own app in an assistant | Products, price, stock, delivery windows, and the fee in the basket | That it serves the postal code, and the right to connect another client             | **First**                        |
+| A person's own list and receipts        | What that person paid, with shop and day                            | A way to type it in. It is never an offer                                           | Good next to any of them         |
+| A fee that the operator types in        | A total for a shop whose fee is public but not on the page          | An ADR: source, day, region and an end date, and the total says who stated it       | After the first shop with prices |
+| Tenda, with its agreement               | The full list, delivery and pickup                                  | The price of the region, the fee, the smallest order, and answers to open questions | Second                           |
+| Atacadão, with its agreement            | The full list, delivery and pickup                                  | Permission, and whether it delivers groceries there                                 | Third                            |
+| Jaú Serve, Pão de Açúcar, Oba           | Delivery or pickup in part of the interior                          | Permission, or terms that could be read                                             | If the first three say no        |
+| Super Pague Menos                       | A flat delivery fee                                                 | Permission, and a shop near enough: the fee is for 7.5 km                           | No longer first                  |
+| Leaflets of offers                      | A few prices for a few days                                         | Most of the list, and any fee                                                       | No                               |
+| Prices of receipts, by the state        | -                                                                   | São Paulo publishes none that was found                                             | No                               |
+
+### Shopper: the one to try first
+
+[Shopper](https://shopper.com.br/termos-de-uso) is an online supermarket. Its terms are of 2026-11-24.
+
+- **It has an official app inside ChatGPT and Claude** (clause 10, and [section 16 of its privacy policy](https://shopper.com.br/politica-de-privacidade)). The app finds products, prices, stock, baskets and delivery dates. Payment stays on Shopper's own site. This is the first supermarket we found that opens itself to the assistants of buyers.
+- **The smallest order and the service fee are in its terms:**
+
+| Shop inside Shopper | Smallest order | Service fee | No service fee from               |
+| ------------------- | -------------- | ----------- | --------------------------------- |
+| Compra Programada   | R$ 149.90      | R$ 19.90    | R$ 299.90 to R$ 349.90, by region |
+| Programada Fresh    | R$ 79.90       | R$ 14.90    | R$ 149.90                         |
+| Pet.Shopper         | R$ 59.90       | R$ 14.90    | R$ 149.90                         |
+| Compra Única        | R$ 149.90      | R$ 19.90    | R$ 399.90                         |
+| Shopper Now         | R$ 29.99       | R$ 4.99     | Not stated, and freight varies    |
+
+- **The total still needs the basket.** A region may add a fixed amount of R$ 0 to R$ 39.90, and a delivery window may cost more. Only the checkout says so. The app's price, stock and fee are valid when the basket confirms them.
+- **The ten items above may be too few.** They cost about R$ 100 elsewhere, and Compra Programada starts at R$ 149.90.
+- **A planned purchase repeats by itself** (3.2). Whoever tries it has to suspend the next ones.
+- **The app can also write.** It changes baskets, dates and addresses, and sends the assistant the first name, the addresses and the orders of the account.
+- **Coverage is not verified.** [The press gave a list of cities in 2021](https://gironews.com/varejo-digital/shopper-em-mais-30-cidades-65176/), with part of the interior of São Paulo. No current list of Shopper was found.
+- **Not said:** whether a client other than ChatGPT and Claude may connect, whether answers may be kept, and whether prices may be compared with those of others. Its terms do not mention robots. Its site has no robots.txt. The address of its server is not published, and we did not look for it in other ways.
+
+**The smallest step needs no code.** A person connects Shopper's app and this gateway to the same assistant, types the postal code, and asks for the ten items. Shopper gives the supermarket, and the gateway gives the rest. Then a written question to Shopper settles whether the gateway may be a client. If the answer is yes, the adapter allows only tools that read, and keeps nothing until Shopper says for how long ([ADR 0033](../adr/0033-a-rule-for-each-source.md)).
+
+### The others
+
+- **Tenda** has [delivery, and pickup at a chosen shop](https://www.tendaatacado.com.br/institucional/tipos-de-entrega), a [guide for language models](https://www.tendaatacado.com.br/llms.txt) and a list of 8,045 pages. The page asks a visitor for a postal code before it shows a price, and says that prices vary by region. The fee and the smallest order are not stated. It stays off, and it is not proposed until the store answers.
+- **Atacadão** has [terms](https://www.atacadao.com.br/institucional/termos) that reserve its content: no use without authorization (11). Its [delivery policy](https://www.atacadao.com.br/institucional/entrega) offers delivery and pickup by region. Freight depends on address, size and weight, so no flat fee exists.
+- **Pão de Açúcar**: current terms were not found. Its robots.txt closes search and lists no product pages.
+- **Oba and Jaú Serve** stay as in the table below. Savegnago, Covabra and Tauste were not asked anything.
+- **Magalu** started [a delivery service with supermarkets](https://mercadoeconsumo.com.br/02/09/2026/noticias/magalu-lanca-servico-de-delivery-em-mais-de-400-cidades/) in September 2026, by press. No interface for it was found.
+- **iFood**: its portal still leads from a sandbox to an approval. Nothing new against [what was read](IFOOD.md).
+
+### Receipts
+
+[All retail in São Paulo issues the electronic receipt NFC-e since 2026-01-01](https://portal.fazenda.sp.gov.br/servicos/nfce/Paginas/Sobre.aspx). Whoever has the code of a receipt can see its items on the site of the state, by the excerpts of a search. We found no search of prices by product and no open data. Other states take part in [Menor Preço Brasil](https://www.sef.sc.gov.br/servicos/instalar-o-aplicativo-menor-preco-brasil), also by excerpts. We found nothing that says that São Paulo does.
+
+So a receipt serves the person who has it: what was paid, where and when. Reading the page of the state with a program was not looked at, and is not proposed.
 
 ## The lists
 
@@ -59,13 +108,13 @@ Each has a test that failed first, and none names a store:
 
 ## What is missing for a complete basket
 
-| What                          | Who can unlock it                                                                                    |
-| ----------------------------- | ---------------------------------------------------------------------------------------------------- |
-| Delivery and service fee      | The shop, by stating it. A fee that an operator types in, with its source and day, would need an ADR |
-| The price of the right region | The shop, with an address for each region that programs may read                                     |
-| The interior of São Paulo     | Super Pague Menos, with a permission                                                                 |
-| Speed on VTEX                 | The work on VTEX: a search that gives price, stock and size, where robots.txt allows it              |
-| Goods sold by weight          | This project: a price for each kilo is not read yet                                                  |
+| What                          | Who can unlock it                                                                        |
+| ----------------------------- | ---------------------------------------------------------------------------------------- |
+| Delivery and service fee      | The shop, by stating it. Shopper does. A fee that an operator types in would need an ADR |
+| The price of the right region | The shop, with an address for each region that programs may read                         |
+| The interior of São Paulo     | Shopper, after a person tries its app, and then its written answer                       |
+| Speed on VTEX                 | The work on VTEX: a search that gives price, stock and size, where robots.txt allows it  |
+| Goods sold by weight          | This project: a price for each kilo is not read yet                                      |
 
 ## Platforms
 
@@ -87,42 +136,45 @@ What one adapter could reach. The counts come from news found by a search, the a
 4. [Mercado&Consumo, November 2020](https://mercadoeconsumo.com.br/13/11/2020/supermercados/linx-anuncia-aquisicao-da-mercadapp-especializada-no-setor-de-supermercados/)
 5. [E-Commerce Brasil, on 2024](https://ecommercebrasil.com.br/noticias/ifood-mercado-escalada-de-pedidos-e-expressiva-em-2024)
 
-No supermarket platform was found with a public API or MCP for buyers' agents.
+No supermarket **platform** was found with a public API or MCP for buyers' agents. One supermarket has an app for them: [Shopper](#shopper-the-one-to-try-first).
 
 ## The shops
 
-95 addresses were asked for their robots.txt, and 67 of them gave a home page. Not all are supermarkets, and some do not exist any more. These are the ones that say something. The platform is a guess from marks in the page. "Open in part" means that robots.txt has rules, and nobody checked what they say of product pages. Tauste and Mercadinhos São Luiz are two of the 67, though their robots.txt closes everything: their home pages should not have been read, and [the order changed](POLICY-FIRST.md). "Silent" means that the terms were read, and say nothing of robots or of the use of content.
+On 2027-01-01, 95 addresses were asked for their robots.txt, and 67 of them gave a home page. Shopper, Atacadão and Pão de Açúcar are of 2027-01-02. Not all are supermarkets, and some do not exist any more. These are the ones that say something. The platform is a guess from marks in the page. "Open in part" means that robots.txt has rules, and nobody checked what they say of product pages. Tauste and Mercadinhos São Luiz are two of the 67, though their robots.txt closes everything: their home pages should not have been read, and [the order changed](POLICY-FIRST.md). "Silent" means that the terms were read, and say nothing of robots or of the use of content.
 
-| Shop                                                                                                                    | Where                  | Platform    | robots.txt      | Terms                      | Price without a CEP or login | Result                |
-| ----------------------------------------------------------------------------------------------------------------------- | ---------------------- | ----------- | --------------- | -------------------------- | ---------------------------- | --------------------- |
-| Comper                                                                                                                  | MS, MT, DF             | Osuper      | allows products | silent                     | yes, of one shop             | **works**             |
-| Fort Atacadista                                                                                                         | SC and others          | Osuper      | allows products | silent                     | yes, of one shop             | **works**             |
-| Condor                                                                                                                  | PR                     | Osuper      | allows products | silent                     | yes, of one shop             | works, 9 of 10        |
-| Mambo                                                                                                                   | São Paulo city         | VTEX        | allows          | silent                     | yes                          | works, 9 of 10, slow  |
-| Coop                                                                                                                    | ABC and interior of SP | VTEX        | allows products | page is empty              | yes, of one region           | works, terms to ask   |
-| Super Pague Menos                                                                                                       | interior of SP         | VTEX        | open in part    | no other use of content    | not looked at                | needs permission      |
-| São Vicente                                                                                                             | interior of SP         | Salesforce  | none            | silent                     | yes, on the home page        | its list answers 500  |
-| Tenda                                                                                                                   | SP                     | own         | allows products | none found                 | no: asks for a CEP           | no price to take      |
-| Confiança                                                                                                               | interior of SP         | Oracle      | open in part    | could not be read          | not looked at                | terms to read         |
-| Tauste                                                                                                                  | interior of SP         | Magento     | closes all      | not read                   | not looked at                | out                   |
-| Jaú Serve                                                                                                               | interior of SP         | Salesforce  | none            | no reproduction of texts   | not looked at                | needs permission      |
-| Tonin                                                                                                                   | interior of SP and MG  | unknown     | allows          | no reproduction            | not looked at                | needs permission      |
-| Good Bom                                                                                                                | interior of SP         | own         | allows          | says it blocks robots      | yes                          | out                   |
-| Nagumo                                                                                                                  | SP                     | Salesforce  | none            | no use of content          | not looked at                | out                   |
-| Oba                                                                                                                     | SP, DF, GO             | VTEX        | none            | limits the purpose         | not looked at                | terms to ask          |
-| Super Koch                                                                                                              | SC                     | Osuper      | allows products | no commercial use          | not looked at                | needs permission      |
-| Bistek                                                                                                                  | SC                     | VTEX        | allows products | silent                     | yes                          | 8 pages, no offer     |
-| Giassi                                                                                                                  | SC                     | VTEX        | allows          | only filler text           | no: asks for a login         | out                   |
-| Super Muffato                                                                                                           | PR, SP                 | VTEX        | open in part    | personal use               | not looked at                | needs permission      |
-| Supermercados BH                                                                                                        | MG                     | own         | allows          | forbids robots             | not looked at                | out                   |
-| Redemix                                                                                                                 | MG                     | Instabuy    | closes to AI    | forbids robots             | not looked at                | out                   |
-| Mercadinhos São Luiz                                                                                                    | CE                     | Mercadapp   | closes all      | not read                   | not looked at                | out                   |
-| SuperPrix, D'avó, Rossi, Verdemar                                                                                       | RJ, SP, MG             | VipCommerce | closes products | not read                   | not looked at                | answers 403           |
-| Hortifruti, Natural da Terra                                                                                            | RJ, SP and others      | VTEX        | closes to AI    | not read                   | not looked at                | out                   |
-| Assaí, Trimais, Casa Santa Luzia                                                                                        | SP and others          | unknown     | varies          | not read                   | not looked at                | answers 403           |
-| Amigão                                                                                                                  | SP                     | unknown     | answers 429     | not read                   | not looked at                | stopped               |
-| Zaffari                                                                                                                 | RS, SP                 | VTEX        | open in part    | not read                   | not looked at                | answered 429, stopped |
-| Atacadão, Pão de Açúcar, Zona Sul, Super Nosso, Prezunic, GBarbosa, Bretas, Hiperideal, Festval, Mundial, Apoio Entrega | several                | VTEX, own   | allows          | none in the links followed | not looked at                | next to look at       |
+| Shop                                                                                           | Where                  | Platform    | robots.txt      | Terms                                      | Price without a CEP or login | Result                           |
+| ---------------------------------------------------------------------------------------------- | ---------------------- | ----------- | --------------- | ------------------------------------------ | ---------------------------- | -------------------------------- |
+| Comper                                                                                         | MS, MT, DF             | Osuper      | allows products | silent                                     | yes, of one shop             | **works**                        |
+| Fort Atacadista                                                                                | SC and others          | Osuper      | allows products | silent                                     | yes, of one shop             | **works**                        |
+| Condor                                                                                         | PR                     | Osuper      | allows products | silent                                     | yes, of one shop             | works, 9 of 10                   |
+| Mambo                                                                                          | São Paulo city         | VTEX        | allows          | silent                                     | yes                          | works, 9 of 10, slow             |
+| Coop                                                                                           | ABC and interior of SP | VTEX        | allows products | page is empty                              | yes, of one region           | works, terms to ask              |
+| Super Pague Menos                                                                              | interior of SP         | VTEX        | open in part    | no other use of content                    | not looked at                | needs permission                 |
+| Shopper                                                                                        | SP and others          | own         | none            | silent, with an app for ChatGPT and Claude | not looked at                | **to try by hand**               |
+| São Vicente                                                                                    | interior of SP         | Salesforce  | none            | silent                                     | yes, on the home page        | its list answers 500             |
+| Tenda                                                                                          | SP                     | own         | allows products | none found                                 | no: asks for a CEP           | no price to take, questions open |
+| Confiança                                                                                      | interior of SP         | Oracle      | open in part    | could not be read                          | not looked at                | terms to read                    |
+| Tauste                                                                                         | interior of SP         | Magento     | closes all      | not read                                   | not looked at                | out                              |
+| Jaú Serve                                                                                      | interior of SP         | Salesforce  | none            | no reproduction of texts                   | not looked at                | needs permission                 |
+| Tonin                                                                                          | interior of SP and MG  | unknown     | allows          | no reproduction                            | not looked at                | needs permission                 |
+| Good Bom                                                                                       | interior of SP         | own         | allows          | says it blocks robots                      | yes                          | out                              |
+| Nagumo                                                                                         | SP                     | Salesforce  | none            | no use of content                          | not looked at                | out                              |
+| Oba                                                                                            | SP, DF, GO             | VTEX        | none            | limits the purpose                         | not looked at                | terms to ask                     |
+| Super Koch                                                                                     | SC                     | Osuper      | allows products | no commercial use                          | not looked at                | needs permission                 |
+| Bistek                                                                                         | SC                     | VTEX        | allows products | silent                                     | yes                          | 8 pages, no offer                |
+| Giassi                                                                                         | SC                     | VTEX        | allows          | only filler text                           | no: asks for a login         | out                              |
+| Super Muffato                                                                                  | PR, SP                 | VTEX        | open in part    | personal use                               | not looked at                | needs permission                 |
+| Supermercados BH                                                                               | MG                     | own         | allows          | forbids robots                             | not looked at                | out                              |
+| Redemix                                                                                        | MG                     | Instabuy    | closes to AI    | forbids robots                             | not looked at                | out                              |
+| Mercadinhos São Luiz                                                                           | CE                     | Mercadapp   | closes all      | not read                                   | not looked at                | out                              |
+| SuperPrix, D'avó, Rossi, Verdemar                                                              | RJ, SP, MG             | VipCommerce | closes products | not read                                   | not looked at                | answers 403                      |
+| Hortifruti, Natural da Terra                                                                   | RJ, SP and others      | VTEX        | closes to AI    | not read                                   | not looked at                | out                              |
+| Assaí, Trimais, Casa Santa Luzia                                                               | SP and others          | unknown     | varies          | not read                                   | not looked at                | answers 403                      |
+| Amigão                                                                                         | SP                     | unknown     | answers 429     | not read                                   | not looked at                | stopped                          |
+| Zaffari                                                                                        | RS, SP                 | VTEX        | open in part    | not read                                   | not looked at                | answered 429, stopped            |
+| Atacadão                                                                                       | all states             | VTEX        | allows          | no use without permission                  | not looked at                | needs permission                 |
+| Pão de Açúcar                                                                                  | SP and others          | own         | closes search   | not found                                  | not looked at                | terms to find                    |
+| Zona Sul, Super Nosso, Prezunic, GBarbosa, Bretas, Hiperideal, Festval, Mundial, Apoio Entrega | several                | VTEX, own   | allows          | none in the links followed                 | not looked at                | next to look at                  |
 
 ## What this does not say
 
