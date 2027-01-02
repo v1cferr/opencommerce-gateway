@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,7 +20,7 @@ import (
 )
 
 const storesUsage = `usage:
-  gateway stores                             the stores that the gateway knows, and why some are left out
+  gateway stores                             the stores that the gateway knows, if each may be used, and which are on
   gateway stores check [-pages N] [-dir D] STORE...
                                              read a few real pages of each, by its id or its host
 
@@ -43,7 +44,7 @@ type checked struct {
 
 func runStores(ctx context.Context, args []string, getenv func(string) string, out, stderr io.Writer, o app.Options) error {
 	if len(args) == 0 {
-		return listStores(out)
+		return listStores(out, getenv)
 	}
 	f := flag.NewFlagSet("check", flag.ContinueOnError)
 	f.SetOutput(io.Discard)
@@ -113,15 +114,28 @@ func checkStore(ctx context.Context, s stores.Store, dir string, pages int, logg
 	return end(err)
 }
 
-func listStores(out io.Writer) error {
+// listStores shows apart what a store can do, what is advised, and what this
+// gateway is set to read.
+func listStores(out io.Writer, getenv func(string) string) error {
 	all, err := stores.Catalog()
 	if err != nil {
 		return err
 	}
+	named := map[string]bool{}
+	for _, list := range []string{"OCG_STORES", "OCG_DISCOVERY_STORES"} {
+		for _, n := range strings.Split(strings.ToLower(getenv(list)), ",") {
+			named[strings.TrimSpace(n)] = true
+		}
+	}
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
-	_, _ = fmt.Fprintln(w, "ID\tSTATUS\tTERMS\tCHECKED\tSELLS\tNOTE")
+	_, _ = fmt.Fprintln(w, "ID\tON\tSTATUS\tADVICE\tTERMS\tCHECKED\tSELLS\tNOTE")
 	for _, s := range all {
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", s.ID, s.Status, s.Terms, s.Checked, strings.Join(s.Sells, ","), s.Note)
+		on := "-"
+		if named[s.ID] || named[s.Host] {
+			on = "on"
+		}
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", s.ID, on, s.Status, cmp.Or(string(s.Advice), "-"), s.Terms, s.Checked,
+			strings.Join(s.Sells, ","), strings.TrimSpace(s.Why+" "+s.Note))
 	}
 	return w.Flush()
 }
