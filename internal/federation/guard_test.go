@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/url"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
@@ -31,25 +32,27 @@ func host(raw string) string {
 func ref(h string) provider.OfferRef { return provider.OfferRef{URL: "https://" + h + "/p/1"} }
 
 func TestLookupRefusesAtTheLimitOfAStore(t *testing.T) {
-	p := &pages{}
-	l := NewLookup(p, Policy{Timeout: time.Second, RatePerSecond: 0.001, Burst: 2, FailureThreshold: 3, Cooldown: time.Minute}, host)
-	for range 2 {
-		if _, err := l.LookupOffer(t.Context(), ref("a.example")); err != nil {
-			t.Fatal(err)
+	synctest.Test(t, func(t *testing.T) {
+		p := &pages{}
+		l := NewLookup(p, Policy{Timeout: time.Second, RatePerSecond: 0.001, Burst: 2, FailureThreshold: 3, Cooldown: time.Minute}, host)
+		for range 2 {
+			if _, err := l.LookupOffer(t.Context(), ref("a.example")); err != nil {
+				t.Fatal(err)
+			}
 		}
-	}
-	start := time.Now()
-	_, err := l.LookupOffer(t.Context(), ref("a.example"))
-	if !errors.Is(err, provider.ErrRateLimited) || !errors.Is(err, ErrNotAsked) || p.asked != 2 || time.Since(start) > 100*time.Millisecond {
-		t.Fatalf("err = %v after %d requests and %s", err, p.asked, time.Since(start))
-	}
-	// One store's limit is not another's.
-	if _, err := l.LookupOffer(t.Context(), ref("b.example")); err != nil {
-		t.Errorf("another store: %v", err)
-	}
-	if l.Info().ID != "pages" {
-		t.Errorf("info = %+v", l.Info())
-	}
+		start := time.Now()
+		_, err := l.LookupOffer(t.Context(), ref("a.example"))
+		if !errors.Is(err, provider.ErrRateLimited) || !errors.Is(err, ErrNotAsked) || p.asked != 2 || time.Since(start) != 0 {
+			t.Fatalf("err = %v after %d requests and %s", err, p.asked, time.Since(start))
+		}
+		// One store's limit is not another's.
+		if _, err := l.LookupOffer(t.Context(), ref("b.example")); err != nil {
+			t.Errorf("another store: %v", err)
+		}
+		if l.Info().ID != "pages" {
+			t.Errorf("info = %+v", l.Info())
+		}
+	})
 }
 
 func TestLookupPausesAStoreThatFails(t *testing.T) {

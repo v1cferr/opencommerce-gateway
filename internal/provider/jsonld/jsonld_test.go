@@ -650,24 +650,28 @@ func TestMicrodataRepeatedProperties(t *testing.T) {
 
 // The work a page causes must not grow with repeats times size.
 func TestHostileMicrodataIsCheap(t *testing.T) {
-	filler := strings.Repeat("x ", 500_000)
 	offer := `<div itemscope itemtype="` + org + `Product"><div itemprop="offers" itemscope itemtype="` + org + `Offer">`
-	start := time.Now()
-	for name, body := range map[string]string{
-		"repeated names": offer + `<b itemprop="` + strings.Repeat("price ", 20_000) + `">` + filler + `</b></div></div>`,
-		"many values":    offer + strings.Repeat(`<b itemprop="price">1`, 400) + filler + `</div></div>`,
+	filler := func(n int) string { return strings.Repeat("x ", 5000*n) }
+	for name, body := range map[string]func(n int) string{
+		"repeated names": func(n int) string {
+			return offer + `<b itemprop="` + strings.Repeat("price ", 200*n) + `">` + filler(n) + `</b></div></div>`
+		},
+		"many values": func(n int) string {
+			return offer + strings.Repeat(`<b itemprop="price">1`, 4*n) + filler(n) + `</div></div>`
+		},
 	} {
-		if o := lookupPage(t, body); o.ListPrice.Status == commerce.StatusVerified {
-			t.Errorf("%s: price %+v", name, o.ListPrice)
-		}
+		t.Run(name, func(t *testing.T) {
+			growsWithSize(t, func(n int) {
+				if o := lookupPage(t, body(n)); o.ListPrice.Status == commerce.StatusVerified {
+					t.Errorf("price %+v", o.ListPrice)
+				}
+			})
+		})
 	}
 	// Too long to read is not the same as not stated, nor as its beginning.
 	o := lookupPage(t, offer+`<meta itemprop="priceCurrency" content="BRL"><b itemprop="price">`+strings.Repeat(" ", maxText-3)+`1999.90</b></div></div>`)
 	if o.ListPrice.Status != commerce.StatusUnknown {
 		t.Errorf("cut price: %+v", o.ListPrice)
-	}
-	if d := time.Since(start); d > 5*time.Second {
-		t.Errorf("took %s", d)
 	}
 }
 
@@ -699,14 +703,12 @@ func TestWhatCannotBeReadIsNotGuessed(t *testing.T) {
 // The page is untrusted: thousands of blocks must not cost quadratic time.
 func TestManyBlocksOfOneProductAreCheap(t *testing.T) {
 	const pageURL = "https://loja.example/p/fone/135891/"
-	body := strings.Repeat(`<script type="application/ld+json">{"@type":"Product","sku":"135891","gtin":"7891234567895"}</script>`, 15000)
-	start := time.Now()
-	if _, err := lookupAt(t, pageURL, "", body); err != nil {
-		t.Fatal(err)
-	}
-	if d := time.Since(start); d > 5*time.Second {
-		t.Errorf("took %s", d)
-	}
+	growsWithSize(t, func(n int) {
+		body := strings.Repeat(`<script type="application/ld+json">{"@type":"Product","sku":"135891","gtin":"7891234567895"}</script>`, 150*n)
+		if _, err := lookupAt(t, pageURL, "", body); err != nil {
+			t.Fatal(err)
+		}
+	})
 }
 
 // A page can say until when its price holds. After that it is an old price,
