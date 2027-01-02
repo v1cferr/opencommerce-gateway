@@ -39,7 +39,7 @@ What the offers of a few pages stated, from all over the list of each store. A s
 | `colombo`          | `silent`    | 10     | 10    | 0   | 0           | 9     | 0    | 10          | 10        |
 | `guerra-digital`   | `not-found` | 10     | 10    | 0   | 10          | 10    | 0    | 0           | 0         |
 | `havan`            | `silent`    | 10     | 8     | 0   | 8           | 8     | 0    | 0           | 0         |
-| `ibyte`            | `not-found` | 10     | 5     | 0   | 0           | 0     | 0    | 10          | 0         |
+| `ibyte`            | `not-found` | 10     | 10    | 4   | 0           | 10    | 0    | 10          | 10        |
 | `kabum`            | `silent`    | 10     | 10    | 10  | 10          | 10    | 0    | 0           | 0         |
 | `oficina-dos-bits` | `not-found` | 10     | 10    | 3   | 0           | 10    | 9    | 0           | 10        |
 | `patoloco`         | `silent`    | 9      | 9     | 9   | 0           | 9     | 0    | 0           | 0         |
@@ -47,6 +47,13 @@ What the offers of a few pages stated, from all over the list of each store. A s
 Delivery was stated by none of them.
 
 `guerra-digital` is on the platform Nuvemshop, whose stores answer searches from agents. The gateway asks that endpoint instead of reading pages: one request gives up to 20 offers with price and stock, and no instalments. Why, and what it never does there, is in [ADR 0029](adr/0029-search-of-the-store.md). To read its sitemap instead, name its host in `OCG_DISCOVERY_STORES`.
+
+## Groceries
+
+No grocery is `live` yet. Two were read with success on 2027-01-01, and neither is ready:
+
+- `sams-club` found milk, condensed milk and cream with price and stock, and then answered 429 in the middle of a list of eight things. The gateway stopped, and said that the list is incomplete.
+- `savegnago` states price and stock on its pages. Its terms could not be read by a program, so somebody has to read them first.
 
 ## Look at a store
 
