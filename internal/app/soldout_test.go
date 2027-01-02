@@ -13,6 +13,7 @@ import (
 	"github.com/v1cferr/opencommerce-gateway/internal/commerce"
 	"github.com/v1cferr/opencommerce-gateway/internal/config"
 	"github.com/v1cferr/opencommerce-gateway/internal/egress"
+	"github.com/v1cferr/opencommerce-gateway/internal/monitor"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider/jsonld"
 	"github.com/v1cferr/opencommerce-gateway/internal/service"
@@ -162,5 +163,60 @@ func TestSoldOutCardsAreFound(t *testing.T) {
 			s.now, s.listed, s.stock[card.url()] = day.AddDate(0, 0, 2), []listing{another}, "OutOfStock"
 			wants(t, gatewayOf(t, s, dir), card, service.FoundSoldOut)
 		})
+	}
+}
+
+// "Tell me when it is back", for a card that is sold out and that the store does
+// not list: by its page, by its name and part number, and by its name alone.
+func TestAWatchTellsWhenASoldOutCardIsBack(t *testing.T) {
+	day := time.Date(2027, 1, 2, 12, 0, 0, 0, time.UTC)
+	for _, card := range []listing{steelLegend, challenger} {
+		for name, in := range map[string]service.WatchInput{
+			"its page":             {URL: card.url()},
+			"name and part number": {Query: "Intel Arc B580", MPN: card.mpn},
+			"name alone":           {Query: "Intel Arc B580"},
+		} {
+			t.Run(card.mpn+" by "+name, func(t *testing.T) {
+				s := &forSale{now: day, listed: []listing{another}, stock: map[string]string{another.url(): "InStock", steelLegend.url(): "OutOfStock", challenger.url(): "OutOfStock"}}
+				svc := gatewayOf(t, s, t.TempDir())
+				svc.Store = before{[]provider.Listing{{URL: steelLegend.url(), Title: steelLegend.title}, {URL: challenger.url(), Title: challenger.title}}}
+				st := monitor.NewMemoryStore()
+				svc.Monitor, svc.WatchInterval = st, time.Hour
+				w, err := svc.WatchProduct(t.Context(), in)
+				if err != nil {
+					t.Fatal(err)
+				}
+				look := &monitor.Scheduler{Store: st, Check: svc.CheckWatch, Now: func() time.Time { return s.now }}
+				later := func(stock string) []monitor.Alert {
+					t.Helper()
+					s.now, s.stock[card.url()] = s.now.Add(monitor.MaxIntervalFactor*time.Hour), stock
+					if n, err := look.Tick(t.Context()); err != nil || n.Checked != 1 {
+						t.Fatalf("%+v, %v", n, err)
+					}
+					out, err := svc.ListAlerts(t.Context(), service.ListAlertsInput{})
+					if err != nil {
+						t.Fatal(err)
+					}
+					return out.Alerts
+				}
+				for range 2 {
+					if got := later("OutOfStock"); len(got) != 0 {
+						t.Fatalf("it is still sold out: %+v", got)
+					}
+				}
+				got := later("InStock")
+				if len(got) != 1 || got[0].Kind != monitor.AlertBackInStock || got[0].WatchID != w.Watch.ID || !strings.Contains(got[0].OfferID, card.path) ||
+					got[0].Price == nil || got[0].Price.AmountMinor != 189990 {
+					t.Fatalf("it is back: %+v", got)
+				}
+				if got := later("InStock"); len(got) != 1 {
+					t.Errorf("told again while nothing changed: %+v", got)
+				}
+				later("OutOfStock")
+				if got := later("InStock"); len(got) != 2 || got[1].Kind != monitor.AlertBackInStock {
+					t.Errorf("it came back a second time: %+v", got)
+				}
+			})
+		}
 	}
 }
