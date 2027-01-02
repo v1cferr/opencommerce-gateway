@@ -64,6 +64,39 @@ Delivery was stated by none of them.
 
 `guerra-digital` is on the platform Nuvemshop, whose stores answer searches from agents. The gateway asks that endpoint instead of reading pages: one request gives up to 20 offers with price and stock, and no instalments. Why, and what it never does there, is in [ADR 0029](adr/0029-search-of-the-store.md). To read its sitemap instead, name its host in `OCG_DISCOVERY_STORES`.
 
+### On Tray
+
+The stores of this platform answer searches too, each on its own domain. One adapter reads all of them, so **a new one is one entry of the catalog** with `"search": "tray"`. These are what one search of each stated on 2027-01-01. The gateway confirms the three cheapest products that fit, and only those state stock, Pix, instalments and GTIN. Variants state their own stock and GTIN.
+
+| Store            | Terms       | Search          | Offers | Price | Pix | Instalments | Stock | GTIN | Time  |
+| ---------------- | ----------- | --------------- | ------ | ----- | --- | ----------- | ----- | ---- | ----- |
+| `andaraki`       | `not-found` | tenis           | 155    | 155   | 0   | 0           | 155   | 134  | 0.7 s |
+| `ciapc`          | `not-found` | ssd 1tb         | 2      | 2     | 1   | 1           | 1     | 1    | 0.9 s |
+| `comclick`       | `not-found` | controle remoto | 20     | 20    | 0   | 0           | 3     | 3    | 1.6 s |
+| `concordia`      | `silent`    | monitor         | 20     | 20    | 3   | 3           | 3     | 3    | 1.3 s |
+| `mastercell`     | `not-found` | jbl             | 5      | 5     | 3   | 3           | 3     | 3    | 1.7 s |
+| `mundoware`      | `not-found` | toner           | 20     | 20    | 0   | 3           | 3     | 3    | 1.8 s |
+| `mypcstore`      | `silent`    | ssd 1tb         | 20     | 20    | 3   | 3           | 3     | 0    | 1.6 s |
+| `oth`            | `not-found` | notebook dell   | 20     | 20    | 3   | 3           | 3     | 0    | 1.4 s |
+| `papelaria-juda` | `silent`    | caderno         | 66     | 66    | 0   | 0           | 64    | 5    | 1.3 s |
+
+None of them stated a part number, the condition or delivery.
+
+All stores on Tray share one limit, of 60 calls a minute for your IP address. So turn on those that sell what you look for, and not all of them. Why it works like this is in [ADR 0031](adr/0031-stores-on-tray.md).
+
+**How many stores one adapter can reach.** There are [21,399 stores on Tray in Brazil](https://ecommercebase.com.br/blog/market-share-plataformas-ecommerce-brasil-2026) (October 2026). We looked at 22, from the success stories of the platform and public lists of its stores:
+
+| Of 22 stores                                       | Stores |
+| -------------------------------------------------- | ------ |
+| Live in the catalog                                | 9      |
+| Answer with prices, and are not live               | 2      |
+| Answer without prices, or found nothing            | 2      |
+| Have no endpoint                                   | 2      |
+| Not asked, for their terms or because not open yet | 5      |
+| Offline                                            | 2      |
+
+So 11 of the 17 that were asked or were offline gave offers with prices. If that held for all, the adapter could read some 9,000 to 18,000 stores in Brazil. This range has only the error of a small sample (95%). The sample is not random: it has the larger and better known stores.
+
 ## Groceries
 
 No grocery is `live` yet. Two were read with success on 2027-01-01, and neither is ready:
@@ -81,5 +114,14 @@ gateway stores check -dir data/discovery www.store.example  # or any other, by i
 ```
 
 It reads robots.txt and the sitemap, and then up to 20 product pages, one at a time. It ends at the first refusal. The answer says how many pages had an offer and what they stated. The list of a large store takes minutes.
+
+A store whose platform answers searches is looked at with a search, which takes a second or two. `-by` is for a store that is not in the catalog yet:
+
+```sh
+gateway stores check -query "ssd 1tb" ciapc
+gateway stores check -query "ssd 1tb" -by tray www.store.example
+```
+
+To know if a store is on Tray, look for `tcdn.com.br` in its home page. Use the host that its home page ends at, with or without `www.`.
 
 To add a store, put its entry in the catalog with that answer under `shows`, where its terms are and the day. The tests refuse a store that is `live` with terms that forbid it, or that nobody read. Without an `advice` it cannot be turned on by name.

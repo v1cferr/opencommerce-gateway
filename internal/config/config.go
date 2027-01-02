@@ -57,11 +57,12 @@ type Config struct {
 	// DiscoveryStores are hosts whose sitemap is read to find products.
 	// Each must be covered by EgressAllowedDomains. Their page lists are
 	// kept in DiscoveryDir. OCG_STORES names some of the catalog, and adds
-	// them here, or to NuvemshopStores, and to EgressAllowedDomains.
+	// them here, or to AgentStores, and to EgressAllowedDomains.
 	DiscoveryStores []string
 	DiscoveryDir    string
-	// NuvemshopStores are hosts of that platform, which answer searches.
-	NuvemshopStores []string
+	// AgentStores are hosts whose platform answers searches of agents, by the
+	// name of the platform.
+	AgentStores map[stores.Search][]string
 
 	// MelhorEnvioToken enables quote_shipping. The API requires a
 	// User-Agent naming the application and a contact e-mail.
@@ -194,12 +195,14 @@ func load(getenv func(string) string, needDB bool) (Config, error) {
 		if slices.Contains(cfg.DiscoveryStores, s.Host) {
 			continue // the operator chose the sitemap
 		}
-		if s.Search == stores.Nuvemshop {
-			if !slices.Contains(cfg.NuvemshopStores, s.Host) {
-				cfg.NuvemshopStores = append(cfg.NuvemshopStores, s.Host)
-			}
-		} else {
+		switch {
+		case s.Search == "":
 			cfg.DiscoveryStores = append(cfg.DiscoveryStores, s.Host)
+		case !slices.Contains(cfg.AgentStores[s.Search], s.Host):
+			if cfg.AgentStores == nil {
+				cfg.AgentStores = map[stores.Search][]string{}
+			}
+			cfg.AgentStores[s.Search] = append(cfg.AgentStores[s.Search], s.Host)
 		}
 	}
 

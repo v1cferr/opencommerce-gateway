@@ -43,6 +43,7 @@ func (v *Verifier) Listing(ctx context.Context, u *url.URL) ([]Listed, error) {
 	if resp.URL == nil {
 		resp.URL = u
 	}
+	resp.Body = inUTF8(resp.Body)
 	l := lister{page: resp.URL, at: map[string]int{}}
 	blocks(resp.Body, l.walk)
 	if len(l.out) == 0 {

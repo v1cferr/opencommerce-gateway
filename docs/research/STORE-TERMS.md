@@ -1,28 +1,38 @@
 # May the gateway read these stores?
 
-Read on 2027-01-01, for issue #47: the legal pages and robots.txt of ten stores, and the terms of the platforms some of them run on. An agent read them and recommends. **The maintainer decides.** This is not legal advice.
+Read on 2027-01-01, for issue #47: the legal pages and robots.txt of nineteen stores, and the terms of the platforms some of them run on. An agent read them and recommends. **The maintainer decides.** This is not legal advice.
 
 ## In short
 
-| Merchant         | Terms found                      | On robots, copies or price comparison | robots.txt for us         | Recommendation         | How sure |
-| ---------------- | -------------------------------- | ------------------------------------- | ------------------------- | ---------------------- | -------- |
-| KaBuM            | Site policy, 2026-12-21          | Nothing                               | Open, and invites search  | `activate`             | High     |
-| Patoloco         | Terms of use, no date            | Nothing                               | Open                      | `activate with limits` | Medium   |
-| Bringit          | General conditions, no date      | Nothing                               | Open, not `/api`          | `activate with limits` | Medium   |
-| Colombo          | Sales policy, no date            | Nothing                               | Open, not its search      | `activate with limits` | Medium   |
-| Havan            | Site policy, no date             | Nothing                               | Open, not its search      | `activate with limits` | Medium   |
-| Guerra Digital   | Privacy policy with rules of use | Nothing. Asks for "proper use"        | Open, not its search page | `activate with limits` | Medium   |
-| iByte            | None. Other policies were read   | Nothing                               | Open, `/api` is unclear   | `activate with limits` | Low      |
-| Oficina dos Bits | None. Other policies were read   | Nothing                               | Open, but see below       | `ask first`            | Medium   |
-| Savegnago        | Yes, and a program may not read  | **Not known**                         | Open, not its search      | `do not activate` yet  | High     |
-| Covabra          | One file was not read            | Nothing in the others                 | Open, not its search      | `do not activate` yet  | High     |
-| Nuvemshop        | Terms of use, 2026-12-14         | Copies need consent. See below        | Depends on the store      | `activate with limits` | Medium   |
+| Merchant         | Terms found                         | On robots, copies or price comparison | robots.txt for us         | Recommendation         | How sure |
+| ---------------- | ----------------------------------- | ------------------------------------- | ------------------------- | ---------------------- | -------- |
+| KaBuM            | Site policy, 2026-12-21             | Nothing                               | Open, and invites search  | `activate`             | High     |
+| Patoloco         | Terms of use, no date               | Nothing                               | Open                      | `activate with limits` | Medium   |
+| Bringit          | General conditions, no date         | Nothing                               | Open, not `/api`          | `activate with limits` | Medium   |
+| Colombo          | Sales policy, no date               | Nothing                               | Open, not its search      | `activate with limits` | Medium   |
+| Havan            | Site policy, no date                | Nothing                               | Open, not its search      | `activate with limits` | Medium   |
+| Guerra Digital   | Privacy policy with rules of use    | Nothing. Asks for "proper use"        | Open, not its search page | `activate with limits` | Medium   |
+| iByte            | None. Other policies were read      | Nothing                               | Open, `/api` is unclear   | `activate with limits` | Low      |
+| Oficina dos Bits | None. Other policies were read      | Nothing                               | Open, but see below       | `ask first`            | Medium   |
+| Savegnago        | Yes, and a program may not read     | **Not known**                         | Open, not its search      | `do not activate` yet  | High     |
+| Covabra          | One file was not read               | Nothing in the others                 | Open, not its search      | `do not activate` yet  | High     |
+| Andaraki         | None. Other policies were read      | Nothing                               | Open                      | `activate with limits` | Low      |
+| CIAPC            | None. Other policies were read      | Nothing                               | Open                      | `activate with limits` | Low      |
+| Comclick         | None. Other policies were read      | Nothing                               | Open                      | `activate with limits` | Low      |
+| Concórdia        | Policies of sale, no date           | Nothing                               | Open                      | `activate with limits` | Medium   |
+| Mastercell       | Named in a policy, and not shown    | **Not known**                         | Open                      | `ask first`            | Medium   |
+| Mundoware        | None. Other policies were read      | Nothing                               | Open                      | `activate with limits` | Low      |
+| My PC Store      | Terms of use, no date               | Nothing                               | Open                      | `activate with limits` | Medium   |
+| OTH              | None. Other policies were read      | Nothing                               | Open                      | `activate with limits` | Low      |
+| Papelaria Judá   | Terms and conditions, no date       | Nothing                               | Open                      | `activate with limits` | Medium   |
+| Nuvemshop        | Terms of use, 2026-12-14            | Copies need consent. See below        | Depends on the store      | `activate with limits` | Medium   |
+| Tray             | Contract with merchants, 2026-09-30 | Nothing. See below                    | Depends on the store      | `activate with limits` | Medium   |
 
 "How sure" is about the recommendation, and not about what a court would say.
 
 ### What silence means
 
-None of the eight live stores forbids this, and none allows it in words. Their pages are public, and no rule against reading them was found. That is less than consent. So:
+In what was read, none of the seventeen live stores forbids this, and none allows it in words. Their pages are public, and no rule against reading them was found. That is less than consent. So:
 
 - a store that asks us to stop is turned off, whatever this table says;
 - terms change: they are read again when `checked` in the catalog is three months old (our proposal);
@@ -33,7 +43,7 @@ None of the eight live stores forbids this, and none allows it in words. Their p
 `activate with limits` means all of these. The first three are what the gateway does today.
 
 1. robots.txt is obeyed on each page, with the gateway's own name, and a refusal ends the reading.
-2. At most one page a second, and only pages that a question or a watched price leads to. Never a copy of the whole catalogue.
+2. At most one page a second, or the limit of the platform's endpoint, and only pages that a question or a watched price leads to. Never a copy of the whole catalogue.
 3. No account, cart or checkout.
 4. Facts only: name, price, stock, identifiers, link and time. No descriptions, photos or reviews shown as ours.
 5. Each price is shown with its time and a link to the store. KaBuM, Havan, Colombo and iByte all say that the price that counts is the one on their site.
@@ -59,7 +69,7 @@ None of the eight live stores forbids this, and none allows it in words. Their p
 
 ### Bringit
 
-- [General conditions](https://www.bringit.com.br/condicoes-gerais), no date, a short page on delivery and payment, and its [privacy policy](https://www.bringit.com.br/politica-de-privacidade). Nothing on the subject.
+- [General conditions](https://www.bringit.com.br/condicoes-gerais), no date, a short page on delivery and payment, and its [privacy policy](https://www.bringit.com.br/politica-de-privacidade), [returns](https://www.bringit.com.br/trocas-e-devolucoes), [delivery](https://www.bringit.com.br/politica-de-entrega) and [questions](https://www.bringit.com.br/perguntas-frequentes). Nothing on the subject.
 - [robots.txt](https://www.bringit.com.br/robots.txt): open. It closes `/api`, `/catalog/` and `/brand/`.
 - Not clear: partners with a CNPJ see other prices after signing in. We read the public ones only.
 - Contact: <atendimento@bringit.com.br>.
@@ -75,7 +85,7 @@ None of the eight live stores forbids this, and none allows it in words. Their p
 
 ### Havan
 
-- [Site policy](https://www.havan.com.br/politica-do-site) and [security page](https://www.havan.com.br/politicas-e-seguranca), no date. Nothing on the subject. Prices may change in a short time, it warns, and the link has the current one.
+- [Site policy](https://www.havan.com.br/politica-do-site) and [security page](https://www.havan.com.br/politicas-e-seguranca), no date, and its pages on [returns](https://www.havan.com.br/politica-de-trocas), [delivery](https://www.havan.com.br/politica-de-entregas) and [privacy](https://www.havan.com.br/politica-de-privacidade). Nothing on the subject. Prices may change in a short time, it warns, and the link has the current one.
 - [robots.txt](https://www.havan.com.br/robots.txt): open for product pages. It closes search, filters, `/catalog/` and `*.php`.
 - Contact: its [service portal](https://portalcliente.havan.com.br/atendimento).
 - **`activate with limits`**: silent terms, open robots.txt. Prices here should grow old quickly.
@@ -125,6 +135,71 @@ None of the eight live stores forbids this, and none allows it in words. Their p
 - Contact: <sac@covabra.com.br>.
 - **`do not activate`** yet, for two reasons: that file, and that none of 16 pages had product data, so there is nothing to turn on. Another way in, such as the search of VTEX, should be asked first.
 
+### The nine stores on Tray
+
+What they have in common, so that it is said once:
+
+- They run on [Tray](#tray), and the gateway asks the endpoint for agents.
+- **robots.txt**: eight have the one of the platform. It lets many robots in by name, AI agents too, and then everybody: `Allow: /`. It closes the cart, the checkout, shipping quotes, `/loja/comparador.php` and `/pricing/`. None closes `/mcp-app/`, the path of the endpoint. Mundoware has its own.
+- Where no terms of use were found, they are not in the links of the home page. The address `/termos-de-uso`, where My PC Store has its own, shows no terms in the six others where it was tried.
+- `limits` means the limits above and [those of Tray](#tray).
+
+### Andaraki
+
+- No terms of use. Its [privacy policy](https://www.andaraki.com.br/PoliticaDePrivacidade) and [returns](https://www.andaraki.com.br/TrocaseDevolucoes), no date, are about customers only. [robots.txt](https://www.andaraki.com.br/robots.txt).
+- Contact: <sac@andaraki.com.br>.
+- **`activate with limits`**: nothing against it, and no rule to read.
+
+### CIAPC
+
+- No terms of use. Its [privacy policy](https://www.ciapc.com.br/privacidade), [security](https://www.ciapc.com.br/seguranca) and [returns](https://www.ciapc.com.br/trocas-e-devolucoes), no date, say nothing on the subject. [robots.txt](https://www.ciapc.com.br/robots.txt).
+- Contact: <contato@ciapc.com.br>.
+- **`activate with limits`**: nothing against it, and no rule to read.
+
+### Comclick
+
+- No terms of use. Its [privacy policy](https://www.comclick.com.br/politica-de-privacidade), no date, once calls itself a policy "de Privacidade e Uso" (of privacy and use), and has no rule on use. It says that visits are logged, to look into fraud. [Security](https://www.comclick.com.br/seguranca), [questions](https://www.comclick.com.br/duvidas-frequentes) and [returns](https://www.comclick.com.br/politica-troca-devolucao) say nothing on the subject. [robots.txt](https://www.comclick.com.br/robots.txt).
+- Contact: <contato@comclick.com.br>.
+- **`activate with limits`**: nothing against it, and no rule to read.
+
+### Concórdia
+
+- [Policies](https://www.concordia.inf.br/politicas), no date: returns, warranty, used goods and refunds. Nothing on the subject, and the same in [how to buy](https://www.concordia.inf.br/como-comprar). [robots.txt](https://www.concordia.inf.br/robots.txt).
+- Contact: <concordia@concordia.inf.br>.
+- **`activate with limits`**: silent policies, open robots.txt.
+
+### Mastercell
+
+- Its [privacy policy](https://www.mastercell.com.br/politica-privacidade), of 2020-05-08, says that it is part of the "termos de uso da Loja" (terms of use of the store), which a customer accepts when signing up. **The site does not link to those terms**, and a web search did not find them. They may be in the sign-up, where we do not go.
+- That policy and its [returns](https://www.mastercell.com.br/garantia) say nothing on the subject. [robots.txt](https://www.mastercell.com.br/robots.txt).
+- Contact: <shop@mastercell.com.br>.
+- **`ask first`**: there are terms that nobody here read. Ask for them. If they say nothing, it is a case like My PC Store's.
+
+### Mundoware
+
+- No terms of use. Its [privacy policy](https://www.mundoware.com.br/politica-de-privacidade), no date, and [returns](https://www.mundoware.com.br/garantia-troca-e-devolucao) say nothing on the subject.
+- [robots.txt](https://www.mundoware.com.br/robots.txt): its own. `Allow: /` for everybody. The cart and the checkout are closed under Bing's robot only, so by the letter not for us. We keep out of them anyway.
+- Contact: <contato@mundoware.com.br>.
+- **`activate with limits`**: nothing against it, and no rule to read.
+
+### My PC Store
+
+- [Terms of use](https://www.mypcstore.com.br/termos-de-uso), no date, for whoever uses the store: accounts, orders, prices. Prices and stock change without notice, and count when the order is closed. Nothing on the subject, and the same in [privacy](https://www.mypcstore.com.br/privacidade), [security](https://www.mypcstore.com.br/seguranca) and [returns](https://www.mypcstore.com.br/trocas-e-devolucoes). [robots.txt](https://www.mypcstore.com.br/robots.txt).
+- Contact: <atendimento@mypcstore.com.br>.
+- **`activate with limits`**: silent terms, open robots.txt. The clearest of the nine.
+
+### OTH
+
+- No terms of use. Its [privacy policy](https://www.oth.com.br/privacidade), of 2023-01-01, and [returns](https://www.oth.com.br/trocas-devolucoes) are **pictures of text**, which a search for words does not see. They were read by eye, and say nothing on the subject. Who does not agree with the privacy policy is asked not to use the site. [robots.txt](https://www.oth.com.br/robots.txt).
+- Contact: <comercial@oth.com.br>.
+- **`activate with limits`**: nothing against it, and no rule to read.
+
+### Papelaria Judá
+
+- [Terms and conditions](https://www.papelariajuda.com.br/termos-e-condicoes), no date: what the customer and the store promise each other in a purchase. Nothing on the subject, and the same in [security](https://www.papelariajuda.com.br/seguranca) and [returns](https://www.papelariajuda.com.br/devolucoes-trocas). [robots.txt](https://www.papelariajuda.com.br/robots.txt).
+- Contact: <vendas@papelariajuda.com>.
+- **`activate with limits`**: silent terms, open robots.txt.
+
 ## Platforms
 
 ### Nuvemshop
@@ -153,6 +228,32 @@ Not clear: whether answers may be kept, compared or put in a history. Contact: <
 - no trying of addresses in bulk to find stores;
 - no price history from it before an answer;
 - each store still needs its own review: a merchant who forbids it is not overruled by the platform.
+
+### Tray
+
+What it documents, in [MCP Storefront](https://developers.tray.com.br/ia/mcp-storefront), no date:
+
+- Each store has the endpoint on its own domain, with no key and no sign-up. That is so on purpose: "é isso que permite conectores em nuvem e agentes de terceiros sem chave" (it is what lets cloud connectors and agents of others in without a key).
+- It gives only what the store already shows to visitors.
+- 60 calls a minute for each IP address, over all stores together. After a 429, wait for the time in `Retry-After`.
+- Of its seven tools, one writes: `add-to-cart` makes a real cart. Its [good practices](https://developers.tray.com.br/ia/boas-praticas) ask for the shopper's yes before each call. We never call it.
+
+What its terms say:
+
+- The [contract with merchants](https://tray.com.br/contratos-e-politicas), a file of 2026-09-30. Nothing on robots, agents, visitors or the endpoint. It forbids merchants to copy or take apart the software (17.3), and not the data of the stores.
+- [Legal aspects](https://tray.com.br/aspectos-legais), no date: Tray does not answer for the content of the stores. So the one to ask is the merchant.
+- No terms of use for the endpoint were found, neither on its page nor in a web search.
+- Not read: the contracts for partners who make applications or integrations. They are for the API with keys, which we do not use.
+
+Not clear: whether answers may be kept, compared or put in a history, and whether merchants know that the endpoint is on. Contact: its [contact page](https://tray.com.br/contato).
+
+**`activate with limits`**. Tray publishes the endpoint for this kind of client, more plainly than Nuvemshop does. Besides the limits above:
+
+- only `product-search`, and `products` for one product, for a question that somebody asked. No cart;
+- below the 60 calls a minute, over all stores, as today;
+- no listing of a whole store with `products`, which would allow it, and no trying of addresses in bulk to find stores;
+- no price history from it before an answer;
+- each store still needs its own review.
 
 ### VTEX
 
@@ -184,7 +285,11 @@ For a store marked `ask first`. Nobody sent it. The maintainer fills in the name
 
 ## How it was read
 
-- With `curl --compressed` and the gateway's own name, at about one request a second, and with web searches for legal pages. No product page was opened, no endpoint for agents was called, and no form or account was used.
+- With `curl --compressed` and the gateway's own name, at about one request a second, and with web searches for legal pages. No product page was opened, no endpoint for agents was called, and no form or account was used. In stores on Tray, at most six requests each, and four more for the pictures of OTH, which are on Tray's host for images.
+- **Scripts were searched too.** Some stores keep their terms in the data of a script and not in the visible text. So for the seventeen live stores the whole HTML of each page that was kept was searched again, scripts included, with its escapes undone. Nothing new turned up. The same was done with the pages kept of Savegnago, Covabra and Nuvemshop.
+- Separate terms of sale were looked for in the links and scripts of the same pages. None was found for the seventeen, except those that Mastercell names. Pages on returns, delivery and warranty that had not been opened before were read in Bringit, Patoloco, Havan, iByte and Oficina dos Bits.
+- Some pages about how to buy, delivery or warranty of the stores on Tray were seen in the menu and not opened.
+- The hosts of Tray's contracts answered 403 when asked for their robots.txt, so nothing more was asked of them. The contract with merchants was read in a copy that the work on the adapter had downloaded earlier the same day.
 - "Nothing" means that a search of the whole text for words on robots, automatic collection, copies, databases, comparison, links and commercial use found no rule. The terms of use of Nuvemshop and part E of its partner terms were read line by line.
 - Two mistakes. The first pages of the two addresses of Savegnago's privacy centre were requested in the same step as the robots.txt that closes one of them. Both came without text. And a second file of Covabra was requested right after the first 429. Nothing else was asked of those hosts.
 - Sites change, and terms may be in places that we did not see, such as the screens of an account.

@@ -111,6 +111,7 @@ func (v *Verifier) LookupOffer(ctx context.Context, ref provider.OfferRef) (comm
 	if err := statusErr(resp.StatusCode); err != nil {
 		return commerce.Offer{}, err
 	}
+	resp.Body = inUTF8(resp.Body)
 	products, method := extract(resp.Body)
 	if len(products) == 0 {
 		if resp.URL != nil && strings.TrimSuffix(resp.URL.Path, "/") != strings.TrimSuffix(u.Path, "/") {

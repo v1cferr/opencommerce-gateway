@@ -6,6 +6,7 @@ package app
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"log/slog"
 	"math"
 	"net/url"
@@ -20,8 +21,11 @@ import (
 	"github.com/v1cferr/opencommerce-gateway/internal/provider/melhorenvio"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider/nuvemshop"
 	"github.com/v1cferr/opencommerce-gateway/internal/provider/sitemap"
+	"github.com/v1cferr/opencommerce-gateway/internal/provider/storefront"
+	"github.com/v1cferr/opencommerce-gateway/internal/provider/tray"
 	"github.com/v1cferr/opencommerce-gateway/internal/resolve"
 	"github.com/v1cferr/opencommerce-gateway/internal/service"
+	"github.com/v1cferr/opencommerce-gateway/internal/stores"
 )
 
 // Options replace what is outside the gateway. The zero value is the real
@@ -83,6 +87,13 @@ var nuvemshopPolicy = federation.Policy{
 	Answers: []error{jsonld.ErrDisallowed},
 }
 
+// trayPolicy leaves the limit to the adapter, which has one for all stores of
+// the platform. The time is for a search and the products that it confirms.
+var trayPolicy = federation.Policy{
+	Timeout: 10 * time.Second, RatePerSecond: 1, Burst: tray.PerMinute, FailureThreshold: 3, Cooldown: 30 * time.Second,
+	Answers: []error{jsonld.ErrDisallowed},
+}
+
 // quotePolicy stays under the limit of the carriers in any 60 seconds, a burst
 // included. It is never loosened: nothing but the real API answers quotes.
 var quotePolicy = federation.Policy{
@@ -134,19 +145,15 @@ func newSearchRouter(cfg config.Config, logger *slog.Logger, o Options) (*federa
 		pol.RatePerSecond, pol.Burst = 20, 200
 		opts = append(opts, federation.WithPolicy(st.Info().ID, o.loosen(pol)))
 	}
-	if len(cfg.NuvemshopStores) > 0 {
-		pages, _ := clients(cfg.EgressAllowedDomains, o)
-		post, ok := o.fetcher(egress.Config{AllowedDomains: cfg.EgressAllowedDomains}).(nuvemshop.Poster)
-		if !ok {
-			return nil, nil, errors.New("app: this fetcher cannot ask the stores that answer searches")
+	asked, err := storefronts(cfg, o)
+	if err != nil {
+		return nil, nil, err
+	}
+	for st, pol := range asked {
+		if err := reg.Register(st); err != nil {
+			return nil, nil, err
 		}
-		for _, h := range cfg.NuvemshopStores {
-			st := nuvemshop.New(h, post, pages)
-			if err := reg.Register(st); err != nil {
-				return nil, nil, err
-			}
-			opts = append(opts, federation.WithPolicy(st.Info().ID, nuvemshopPolicy))
-		}
+		opts = append(opts, federation.WithPolicy(st.Info().ID, pol))
 	}
 	var ids []string
 	for _, p := range reg.Searchers() {
@@ -168,6 +175,43 @@ const basketTime = 25 * time.Second
 func clients(domains []string, o Options) (pages *jsonld.Verifier, files jsonld.Fetcher) {
 	return jsonld.New(o.fetcher(egress.Config{AllowedDomains: domains})),
 		o.fetcher(egress.Config{AllowedDomains: domains, MaxBodyBytes: 32 << 20, Timeout: time.Minute})
+}
+
+// storefronts returns a provider, and how to treat it, for each store whose
+// platform answers searches.
+func storefronts(cfg config.Config, o Options) (map[provider.Searcher]federation.Policy, error) {
+	out := map[provider.Searcher]federation.Policy{}
+	if len(cfg.AgentStores) == 0 {
+		return out, nil
+	}
+	pages, _ := clients(cfg.EgressAllowedDomains, o)
+	post, ok := o.fetcher(egress.Config{AllowedDomains: cfg.EgressAllowedDomains}).(storefront.Poster)
+	if !ok {
+		return nil, errors.New("app: this fetcher cannot ask the stores that answer searches")
+	}
+	trays := tray.New(post, pages, func(query, title string) bool { return service.AddressFit(query, title) == sitemap.Fits })
+	for platform, hosts := range cfg.AgentStores {
+		for _, h := range hosts {
+			switch platform {
+			case stores.Nuvemshop:
+				out[nuvemshop.New(h, post, pages)] = nuvemshopPolicy
+			case stores.Tray:
+				out[trays.Store(h)] = trayPolicy
+			default:
+				return nil, fmt.Errorf("app: nobody knows how to search %q", platform)
+			}
+		}
+	}
+	return out, nil
+}
+
+// Storefront is one store whose platform answers searches, to look at it alone.
+func Storefront(platform stores.Search, host string, domains []string, o Options) (provider.Searcher, error) {
+	all, err := storefronts(config.Config{AgentStores: map[stores.Search][]string{platform: {host}}, EgressAllowedDomains: domains}, o)
+	for st := range all {
+		return st, err
+	}
+	return nil, err
 }
 
 // Store is one store as searches see it, to look at it alone.

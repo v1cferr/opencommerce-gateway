@@ -148,7 +148,7 @@ func TestVariantsAreOffersOfTheirOwn(t *testing.T) {
 	if err != nil || len(got) != 2 {
 		t.Fatalf("%d offers, %v", len(got), err)
 	}
-	if *got[0].Title.Value != "Camiseta (Cor: Preto, Tamanho: M)" || *got[1].Title.Value != "Camiseta (Cor: Preto, Tamanho: G)" || got[0].ID == got[1].ID || got[0].VariantID == got[1].VariantID {
+	if *got[0].Title.Value != "Camiseta (Cor: Preto, Tamanho: M)" || *got[1].Title.Value != "Camiseta (Cor: Preto, Tamanho: G)" || got[0].ID == got[1].ID || got[0].ID != "nuvemshop:loja.example:1:11" || got[0].VariantID != "nuvemshop:loja.example:11" || got[1].VariantID != "nuvemshop:loja.example:12" {
 		t.Errorf("%s, %s", *got[0].Title.Value, *got[1].Title.Value)
 	}
 }
