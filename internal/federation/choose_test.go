@@ -188,7 +188,7 @@ func TestComprehensiveAsksAgain(t *testing.T) {
 	}{{provider.Fast, 1}, {provider.Balanced, 1}, {provider.Comprehensive, 2}} {
 		q.Strategy = x.strategy
 		search(t, r, q)
-		if got := fs[3].calls.Load(); int32(got) != x.calls {
+		if got := fs[3].calls.Load(); got != x.calls {
 			t.Errorf("%d: asked %d times, want %d", i, got, x.calls)
 		}
 	}
