@@ -214,7 +214,7 @@ func TestAPriceThatIsNotShownYetIsNotKnown(t *testing.T) {
 		`Faça login para ver o preço`:                                                                          0,
 		`Informe seu CEP para visualizar o preço <i>Total: R$ 0,00</i>`:                                        0,
 		`<b>R$ 100,00</b> Informe seu CEP para ver os preços da sua região`:                                    10000, // it is shown
-		`Informe seu CEP para calcular o frete`:                                                                10000,
+		`Informe seu CEP para ver o frete`:                                                                     10000,
 		`Informe seu CEP. Entregamos em todo o Brasil. Cadastre-se e receba ofertas com preço baixo no e-mail`: 10000,
 		`Mouse Exemplo`: 10000,
 	} {
